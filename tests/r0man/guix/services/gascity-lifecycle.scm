@@ -48,11 +48,18 @@
   ;; A stand-in for `gc': it appends its arguments to `gc.log', fails `import
   ;; check' / `import install' / `reload' while `check-fails' /
   ;; `install-fails' / `reload-fails' exist, and makes `init' create the
-  ;; runtime scaffold the provision program checks for.
+  ;; runtime scaffold the provision program checks for, record the
+  ;; environment it runs in (`gc.env') and, like the real one, rewrite the
+  ;; workspace identity of the site binding.
   (let ((file (path "gc")))
     (call-with-output-file file
       (lambda (port)
         (format port "#!~a
+# `init --help' is how the provision program asks whether --adopt-store exists.
+case \"$1 $2\" in
+  'init --help') [ -e ~a ] || echo '      --adopt-store   initialize over a store'
+                 exit 0 ;;
+esac
 echo \"$*\" >> ~a
 case \"$1 $2\" in
   'import check') [ -e ~a ] && exit 1 ;;
@@ -60,16 +67,26 @@ case \"$1 $2\" in
   'reload --soft') [ -e ~a ] && exit 1 ;;
   'init --file')
     for city; do :; done
+    if [ -e ~a ]; then
+      # The stable gc: no store refusal, and an unknown flag is an error.
+      case \"$*\" in *--adopt-store*) exit 1 ;; esac
+    elif [ -e \"$city/.gc/store\" ] && [ ! -e \"$city/.gc/runtime\" ]; then
+      # The newer gc refuses a store binding without the runtime scaffold.
+      case \"$*\" in *--adopt-store*) ;; *) exit 1 ;; esac
+    fi
     ~a -p \"$city/.gc/runtime\"
-    ~a \"$city/.gc/events.jsonl\" ;;
+    ~a \"$city/.gc/events.jsonl\"
+    echo \"USER=$USER LOGNAME=$LOGNAME EXTRA=$GASCITY_TEST_EXTRA PATH=$PATH\" > ~a
+    echo 'workspace_name = \"renamed-by-gc\"' > \"$city/.gc/site.toml\" ;;
 esac
 exit 0
 "
                 (search-path (parse-path (getenv "PATH")) "sh")
+                (path "gc-is-stable")
                 %gc-log (path "check-fails") (path "install-fails")
-                (path "reload-fails")
+                (path "reload-fails") (path "gc-is-stable")
                 ;; The programs replace PATH.
-                (which "mkdir") (which "touch"))))
+                (which "mkdir") (which "touch") (path "gc.env"))))
     (chmod file #o755)
     file))
 
@@ -260,6 +277,152 @@ status.  Its output goes to the test log when it fails."
         (gc-calls)
         status))))
 
+(test-group "Dolt identity"
+  ;; The activations above ran without `dolt-user-name'/`dolt-user-email'.
+  (define file (path "state/.dolt/config_global.json"))
+
+  (define (write-file content)
+    (call-with-output-file file
+      (lambda (port) (display content port))))
+
+  (define (with-identity . fields)
+    ;; The supervisor of the other groups, with FIELDS, a list of
+    ;; (FIELD VALUE), declared: `name' and/or `email'.
+    (let ((base (supervisor)))
+      (gascity-supervisor-configuration
+       (inherit base)
+       (dolt-user-name (or (assq-ref fields 'name) 'unset))
+       (dolt-user-email (or (assq-ref fields 'email) 'unset)))))
+
+  ;; What `dolt' itself writes: one line, keys sorted, no trailing newline.
+  (define dolt-file
+    (string-append "{\"sqlserver.global.server_uuid\":"
+                   "\"e53ad8f5-f085-4395-8769-bef531936cfc\","
+                   "\"user.email\":\"old@example.com\","
+                   "\"user.name\":\"Old Name\"}"))
+
+  (test-equal "a fresh state directory gets the default identity, mode 0600"
+    (list (gascity-dolt-config-global-json "Gas City" "gascity@localhost")
+          #o600)
+    (list (read-file file) (stat:perms (stat file))))
+
+  (test-equal "both fields unset leave an existing file byte for byte"
+    (list 0 dolt-file)
+    (begin
+      (write-file dolt-file)
+      (list (activate (supervisor)) (read-file file))))
+
+  ;; Genesis needs an identity, so a file without one gets the default even
+  ;; when none is declared; what the file does hold is kept.
+  (test-equal "both fields unset still fill in an identity the file lacks"
+    (list 0
+          (string-append
+           "{\n"
+           "  \"sqlserver.global.server_uuid\": \"e53a\",\n"
+           "  \"user.name\": \"Gas City\",\n"
+           "  \"user.email\": \"gascity@localhost\"\n"
+           "}\n"))
+    (begin
+      (write-file "{\"sqlserver.global.server_uuid\":\"e53a\"}")
+      (list (activate (supervisor)) (read-file file))))
+
+  (test-equal "both fields unset replace a blank name and keep the e-mail"
+    (string-append
+     "{\n"
+     "  \"user.name\": \"Gas City\",\n"
+     "  \"user.email\": \"own@example.com\"\n"
+     "}\n")
+    (begin
+      (write-file "{\"user.name\":\"\",\"user.email\":\"own@example.com\"}")
+      (activate (supervisor))
+      (read-file file)))
+
+  (test-equal "a symbolic link is left alone, and so is what it points to"
+    (list 0 'symlink dolt-file)
+    (let ((target (path "state/.dolt/provided.json")))
+      (delete-file file)
+      (call-with-output-file target
+        (lambda (port) (display dolt-file port)))
+      (symlink target file)
+      (let* ((status (activate (with-identity '(name . "Alice Liddell"))))
+             (result (list status (stat:type (lstat file))
+                           (read-file target))))
+        (delete-file file)
+        (delete-file target)
+        result)))
+
+  (test-equal "an explicit identity keeps Dolt's server_uuid"
+    (list 0
+          (string-append
+           "{\n"
+           "  \"sqlserver.global.server_uuid\": "
+           "\"e53ad8f5-f085-4395-8769-bef531936cfc\",\n"
+           "  \"user.email\": \"alice@example.com\",\n"
+           "  \"user.name\": \"Alice Liddell\"\n"
+           "}\n")
+          #o600)
+    (begin
+      (write-file dolt-file)
+      (chmod file #o644)
+      (let ((status (activate (with-identity '(name . "Alice Liddell")
+                                             '(email . "alice@example.com")))))
+        (list status (read-file file) (stat:perms (stat file))))))
+
+  (test-assert "a second activation with the same identity does not rewrite it"
+    (let ((inode (stat:ino (stat file))))
+      (activate (with-identity '(name . "Alice Liddell")
+                               '(email . "alice@example.com")))
+      (= inode (stat:ino (stat file)))))
+
+  (test-equal "a file dolt wrote that already holds the identity is left alone"
+    dolt-file
+    (begin
+      (write-file dolt-file)
+      (activate (with-identity '(name . "Old Name")
+                               '(email . "old@example.com")))
+      (read-file file)))
+
+  (test-assert "declaring only the name keeps the e-mail the file has"
+    (begin
+      (write-file dolt-file)
+      (activate (with-identity '(name . "Alice Liddell")))
+      (let ((content (read-file file)))
+        (and (string-contains content "\"user.name\": \"Alice Liddell\"")
+             (string-contains content
+                              "\"user.email\": \"old@example.com\"")
+             (string-contains content "e53ad8f5-f085-4395-8769-bef531936cfc")))))
+
+  (test-assert "declaring only the name defaults an e-mail the file lacks"
+    (begin
+      (write-file "{\"sqlserver.global.server_uuid\":\"e53a\"}")
+      (activate (with-identity '(name . "Alice Liddell")))
+      (let ((content (read-file file)))
+        (and (string-contains content "\"user.name\": \"Alice Liddell\"")
+             (string-contains content
+                              "\"user.email\": \"gascity@localhost\"")
+             (string-contains
+              content "\"sqlserver.global.server_uuid\": \"e53a\"")))))
+
+  (test-equal "an empty file is filled in"
+    (gascity-dolt-config-global-json "Alice Liddell" "alice@example.com")
+    (begin
+      (write-file "")
+      (activate (with-identity '(name . "Alice Liddell")
+                               '(email . "alice@example.com")))
+      (read-file file)))
+
+  (test-equal "an unparseable file is kept aside, not destroyed"
+    (list 0
+          (gascity-dolt-config-global-json "Alice Liddell" "alice@example.com")
+          '("{\"sqlserver.global.server_uuid\":\"e53a\","))
+    (begin
+      (write-file "{\"sqlserver.global.server_uuid\":\"e53a\",")
+      (let* ((status (activate (with-identity '(name . "Alice Liddell")
+                                              '(email . "alice@example.com"))))
+             (backups (find-files (path "state/.dolt")
+                                  "^config_global\\.json\\.unparseable-")))
+        (list status (read-file file) (map read-file backups))))))
+
 (test-group "provision"
   (delete-file-recursively (path "city"))
   (delete-file-recursively (path "state"))
@@ -273,6 +436,16 @@ status.  Its output goes to the test log when it fails."
       (activate config)
       (gc-calls)
       (list (provision config) (gc-calls))))
+
+  (test-assert "gc init runs as the account: USER and LOGNAME name it"
+    (string-prefix? "USER=gascity LOGNAME=gascity EXTRA= PATH="
+                    (read-file (path "gc.env"))))
+
+  (test-equal "the declared site binding is put back after gc init"
+    (string-append "[[rig]]\n"
+                   "name = \"app\"\n"
+                   "path = \"" (path "rig") "\"\n")
+    (read-file (path "city/.gc/site.toml")))
 
   (test-equal "a rerun with the same inputs still checks the imports"
     (list 0 (list (string-append "import check --city " (path "city"))))
@@ -304,7 +477,79 @@ status.  Its output goes to the test log when it fails."
     (list 0 (list (string-append "init --file " (path "city/city.toml")
                                  " --preserve-existing --no-start"
                                  " --skip-provider-readiness " (path "city"))))
-    (list (provision (supervisor)) (gc-calls))))
+    (list (provision (supervisor)) (gc-calls)))
+
+  (test-assert "environment-variables reach gc init and override the service's"
+    (begin
+      ;; A wiped runtime scaffold makes genesis run again.
+      (delete-file-recursively (path "city/.gc/runtime"))
+      (provision (gascity-supervisor-configuration
+                  (inherit (supervisor))
+                  (path-directories '("/run/current-system/profile/bin"))
+                  (environment-variables '("USER=alice"
+                                           "GASCITY_TEST_EXTRA=yes"))))
+      (gc-calls)
+      (let ((environment (string-trim-right (read-file (path "gc.env")))))
+        (and (string-prefix? "USER=alice LOGNAME=gascity EXTRA=yes PATH="
+                             environment)
+             (string-suffix? ":/run/current-system/profile/bin"
+                             environment))))))
+
+(test-group "provision over a split-storage city"
+  ;; A gc that knows `.gc/store' refuses to initialize a directory that
+  ;; holds one but no runtime scaffold unless it is told to adopt the store.
+  (define init
+    (string-append "init --file " (path "city/city.toml")
+                   " --preserve-existing --no-start"
+                   " --skip-provider-readiness "))
+
+  (define (provision-log)
+    (read-file (path "log/supervisor-provision.log")))
+
+  (test-equal "genesis adopts the store of the city declared for the directory"
+    (list 0 (list (string-append init "--adopt-store " (path "city"))))
+    (begin
+      (mkdir-p (path "city/.gc/store"))
+      (delete-file-recursively (path "city/.gc/runtime"))
+      (list (provision (supervisor)) (gc-calls))))
+
+  (test-assert "it says so in the provision log"
+    (string-contains (provision-log) "--adopt-store"))
+
+  (test-assert "the store is still there"
+    (file-exists? (path "city/.gc/store")))
+
+  (test-equal "a store next to an intact scaffold is not adopted"
+    ;; gc answers \"already initialized\" there; nothing to override.
+    (list 0 (list (string-append init (path "city"))))
+    (begin
+      (delete-file (path "state/.gc/.gascity-provision-stamp"))
+      (list (provision (supervisor)) (gc-calls))))
+
+  (test-equal "a gc without the flag (the stable one) is never given it"
+    (list 0 (list (string-append init (path "city"))))
+    (begin
+      (touch (path "gc-is-stable"))
+      (delete-file-recursively (path "city/.gc/runtime"))
+      (let ((result (list (provision (supervisor)) (gc-calls))))
+        (delete-file (path "gc-is-stable"))
+        result)))
+
+  (test-equal "a city without a store is initialized without the flag"
+    (list 0 (list (string-append init (path "city"))))
+    (begin
+      (rmdir (path "city/.gc/store"))
+      (delete-file-recursively (path "city/.gc/runtime"))
+      (list (provision (supervisor)) (gc-calls))))
+
+  (test-equal "gascity-gc-init-supports? reads the help text"
+    '(#t #f #f)
+    (let ((new (gascity-gc-init-supports? %gc "--adopt-store"))
+          (other (gascity-gc-init-supports? %gc "--no-such-flag")))
+      (touch (path "gc-is-stable"))
+      (let ((stable (gascity-gc-init-supports? %gc "--adopt-store")))
+        (delete-file (path "gc-is-stable"))
+        (list new other stable)))))
 
 (test-end "gascity-lifecycle")
 

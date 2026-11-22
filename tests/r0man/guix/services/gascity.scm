@@ -15,6 +15,11 @@
   #:use-module (gnu system accounts)
   #:use-module (guix diagnostics)
   #:use-module (guix gexp)
+  #:use-module ((guix packages) #:select (package-name))
+  #:use-module ((r0man guix packages task-management)
+                #:select (gascity gascity-next beads))
+  #:use-module ((r0man guix packages golang-dolthub) #:select (dolt))
+  #:use-module ((gnu packages base) #:select (hello))
   #:use-module (r0man guix services gascity)
   #:use-module (r0man guix toml)
   #:use-module (srfi srfi-1)
@@ -116,8 +121,8 @@ approximated too and store items replaced by a placeholder file name."
 
 (test-group "golden swarm city.toml"
   (test-equal "the §11 swarm mapping"
+    ;; The workspace `name' is site identity: it goes to `.gc/site.toml'.
     (string-append "[workspace]\n"
-                   "name = \"swarm\"\n"
                    "provider = \"claude\"\n"
                    "\n"
                    "[providers]\n"
@@ -226,7 +231,13 @@ approximated too and store items replaced by a placeholder file name."
 
 (test-group "the §11 agent example, on the typed core"
   (test-equal "an agent in pack.toml, in schema declaration order"
-    (string-append "[[agent]]\n"
+    ;; A pack.toml needs the name and the schema of its `[pack]' table: gc
+    ;; does not load one without them.
+    (string-append "[pack]\n"
+                   "name = \"swarm\"\n"
+                   "schema = 2\n"
+                   "\n"
+                   "[[agent]]\n"
                    "name = \"mayor\"\n"
                    "scope = \"city\"\n"
                    "prompt_template = \"agents/mayor/prompt.template.md\"\n"
@@ -239,6 +250,8 @@ approximated too and store items replaced by a placeholder file name."
     (eval-gexp
      (gascity-pack->toml-string
       (gascity-pack-configuration
+       (name "swarm")
+       (schema 2)
        (agents
         (list (gascity-agent-configuration
                (name "mayor")
@@ -252,12 +265,10 @@ approximated too and store items replaced by a placeholder file name."
                (env '(("GC_TARGET_BRANCH" . "$GC_TARGET_BRANCH")))))))))))
 
 (test-group "golden gastown city.toml"
-  (test-equal "typed core plus extra-config for the mail table"
+  ;; The "City: the gastown example" of docs/gascity-service.org.
+  (test-equal "fragments for every agent, default rig imports, patches, mail"
     (string-append "[workspace]\n"
-                   "name = \"gastown\"\n"
                    "provider = \"claude\"\n"
-                   "global_fragments = [\"command-glossary\", "
-                   "\"operational-awareness\"]\n"
                    "\n"
                    "[providers]\n"
                    "\n"
@@ -283,6 +294,10 @@ approximated too and store items replaced by a placeholder file name."
                    "restart_window = \"1h\"\n"
                    "shutdown_timeout = \"5s\"\n"
                    "\n"
+                   "[mail]\n"
+                   "provider = \"exec:scripts/deliver-mail\"\n"
+                   "retention_ttl = \"168h\"\n"
+                   "\n"
                    "[defaults]\n"
                    "\n"
                    "[defaults.rig]\n"
@@ -294,17 +309,19 @@ approximated too and store items replaced by a placeholder file name."
                    "/tree/main/gastown\"\n"
                    "version = \"sha:33d3a430a67d1782ad364556cb566bdb01d0afe3\"\n"
                    "\n"
-                   "[mail]\n"
-                   "provider = \"smtp\"\n")
+                   "[agent_defaults]\n"
+                   "append_fragments = [\"command-glossary\", "
+                   "\"operational-awareness\"]\n")
     (eval-gexp
      (gascity-city->toml-string
       (gascity-city-configuration
        (name "gastown")
        (workspace (gascity-workspace-configuration
                    (name "gastown")
-                   (provider "claude")
-                   (global-fragments '("command-glossary"
-                                       "operational-awareness"))))
+                   (provider "claude")))
+       (agent-defaults (gascity-agent-defaults-configuration
+                        (append-fragments '("command-glossary"
+                                            "operational-awareness"))))
        (providers
         (list (cons "claude"
                     (gascity-provider-configuration (base "builtin:claude")))))
@@ -331,9 +348,25 @@ approximated too and store items replaced by a placeholder file name."
                                 (name "deacon")
                                 (max-session-age "6h")
                                 (max-session-age-jitter "15m"))))))
-       (extra-config (list (toml-table 'mail (toml-field 'provider "smtp")))))))))
+       (mail (gascity-mail-configuration
+              (provider "exec:scripts/deliver-mail")
+              (retention-ttl "168h")))))))
 
-
+  ;; gc warns about `[workspace] global_fragments' but still loads it, so the
+  ;; record keeps the field and renders it.
+  (test-equal "a deprecated, warn-only key still renders"
+    (string-append "[workspace]\n"
+                   "provider = \"claude\"\n"
+                   "global_fragments = [\"command-glossary\"]\n")
+    (eval-gexp
+     (gascity-city->toml-string
+      (gascity-city-configuration
+       (name "legacy")
+       (workspace (gascity-workspace-configuration
+                   (provider "claude")
+                   (global-fragments '("command-glossary")))))))))
+
+
 ;;;
 ;;; Escape hatches.
 ;;;
@@ -342,8 +375,22 @@ approximated too and store items replaced by a placeholder file name."
   (test-equal "a field at the same key replaces the generated field and a \
 table merges recursively"
     (string-append "[workspace]\n"
-                   "name = \"b\"\n"
-                   "provider = \"claude\"\n")
+                   "timezone = \"CET\"\n"
+                   "max_active_sessions = 4\n")
+    (eval-gexp
+     (gascity-city->toml-string
+      (gascity-city-configuration
+       (name "m")
+       (workspace (gascity-workspace-configuration
+                   (timezone "UTC")
+                   (max-active-sessions 4)))
+       (extra-config
+        (list (toml-table "workspace" (toml-field "timezone" "CET"))))))))
+
+  (test-equal "extra-config can put the workspace identity back into city.toml"
+    (string-append "[workspace]\n"
+                   "provider = \"claude\"\n"
+                   "name = \"b\"\n")
     (eval-gexp
      (gascity-city->toml-string
       (gascity-city-configuration
@@ -379,24 +426,176 @@ without extra-config"
 (test-group "extra-toml"
   (test-equal "a raw string is appended verbatim after the generated document"
     (string-append "[workspace]\n"
-                   "name = \"t\"\n"
+                   "timezone = \"UTC\"\n"
                    "[extra_table]\n"
                    "k = 1\n")
     (eval-gexp
      (gascity-city->toml-string
       (gascity-city-configuration
        (name "t")
-       (workspace (gascity-workspace-configuration (name "t")))
+       (workspace (gascity-workspace-configuration (timezone "UTC")))
        (extra-toml "[extra_table]\nk = 1\n")))))
 
   (test-equal "no extra-toml appends nothing"
-    "[workspace]\nname = \"t\"\n"
+    "[workspace]\ntimezone = \"UTC\"\n"
+    (eval-gexp
+     (gascity-city->toml-string
+      (gascity-city-configuration
+       (name "t")
+       (workspace (gascity-workspace-configuration (timezone "UTC")))
+       (extra-toml #f))))))
+
+(test-group "provider catalog"
+  ;; gc: "provider catalog is missing referenced providers"; `gc init' then
+  ;; exits 1 and the supervisor never starts (checked with gc 1.5.1 and
+  ;; gascity-next).
+  (define (validate . fields)
+    (guard (c ((formatted-message? c)
+               (apply format #f (formatted-message-string c)
+                      (formatted-message-arguments c))))
+      (gascity-supervisor-configurations
+       (list (gascity-supervisor-configuration
+              (cities (list (apply (lambda* (#:key (workspace 'unset)
+                                             (providers 'unset)
+                                             (imports 'unset)
+                                             (include 'unset)
+                                             (pack 'unset)
+                                             (extra-config '())
+                                             (extra-toml #f))
+                                     (gascity-city-configuration
+                                      (name "town")
+                                      (workspace workspace)
+                                      (providers providers)
+                                      (imports imports)
+                                      (include include)
+                                      (pack pack)
+                                      (extra-config extra-config)
+                                      (extra-toml extra-toml)))
+                                   fields))))))
+      #t))
+
+  (define claude-workspace
+    (gascity-workspace-configuration (provider "claude")))
+
+  (test-assert "a workspace provider nothing declares is an error"
+    (let ((message (validate #:workspace claude-workspace)))
+      (and (string? message)
+           (string-contains message "city 'town'")
+           (string-contains message "\"claude\"")
+           (string-contains message "builtin:claude"))))
+
+  (test-equal "a declared provider, or a source gc composes, is accepted"
+    '(#t #t #t #t #t #t #t)
+    (list
+     (validate #:workspace claude-workspace
+               #:providers (list (cons "claude"
+                                       (gascity-provider-configuration
+                                        (base "builtin:claude")))))
+     (validate #:workspace claude-workspace
+               #:extra-config
+               (list (toml-table "providers"
+                                 (toml-table "claude"
+                                             (toml-field "base"
+                                                         "builtin:claude")))))
+     ;; A pack, an import, a fragment or raw TOML may declare it: gc decides.
+     (validate #:workspace claude-workspace
+               #:pack (gascity-pack-configuration
+                       (name "town") (schema 2)))
+     (validate #:workspace claude-workspace
+               #:imports (list (cons "gc" (gascity-import-configuration
+                                           (source "./packs/gc")))))
+     (validate #:workspace claude-workspace #:include '("providers.toml"))
+     (validate #:workspace claude-workspace
+               #:extra-toml "[providers.claude]\nbase = \"builtin:claude\"\n")
+     ;; No provider named at all.
+     (validate #:workspace (gascity-workspace-configuration
+                            (timezone "UTC"))))))
+
+(test-group "the shape of the service value"
+  (define (message thunk)
+    (guard (c ((formatted-message? c)
+               (string-trim-right
+                (apply format #f (formatted-message-string c)
+                       (formatted-message-arguments c)))))
+      (thunk)
+      #f))
+
+  (test-equal "a record instead of a list names its type and the remedy"
+    (string-append
+     "gascity: the service value must be a list of "
+     "<gascity-supervisor-configuration> records, got a "
+     "<gascity-city-configuration> record; write (list "
+     "(gascity-supervisor-configuration ...)) or use gascity-service-config")
+    (message (lambda ()
+               (gascity-supervisor-configurations
+                (gascity-city-configuration (name "ops"))))))
+
+  (test-equal "a non-record in cities is described, not dumped"
+    (string-append
+     "gascity: gascity-supervisor: 'cities' must be a list of "
+     "<gascity-city-configuration> records, got a list of "
+     "a <gascity-workspace-configuration> record, \"ops\"")
+    (message (lambda ()
+               (gascity-supervisor-configurations
+                (list (gascity-supervisor-configuration
+                       (cities (list (gascity-workspace-configuration)
+                                     "ops"))))))))
+
+  (test-assert "a long value is cut short"
+    (< (string-length
+        (message (lambda ()
+                   (gascity-supervisor-configurations
+                    (list (gascity-supervisor-configuration
+                           (bind (make-string 500 #\x))
+                           (port "8372")))))))
+       200)))
+
+(test-group "workspace identity"
+  ;; gc >= 1.5 warns on every configuration load of a schema-2 city whose
+  ;; city.toml carries `[workspace].name' or `.prefix', and reads
+  ;; `.gc/site.toml' first for every schema.
+  (define city
+    (gascity-city-configuration
+     (name "swarm")
+     (workspace (gascity-workspace-configuration
+                 (name "swarm")
+                 (prefix "sw")
+                 (provider "claude")
+                 (timezone "UTC")))))
+
+  (test-equal "city.toml keeps every [workspace] field but name and prefix"
+    (string-append "[workspace]\n"
+                   "provider = \"claude\"\n"
+                   "timezone = \"UTC\"\n")
+    (eval-gexp (gascity-city->toml-string city)))
+
+  (test-equal "the name and the prefix go to .gc/site.toml"
+    (string-append "workspace_name = \"swarm\"\n"
+                   "workspace_prefix = \"sw\"\n")
+    (eval-gexp (gascity-city-site->toml-string city)))
+
+  (test-equal "a [workspace] holding only the identity is not emitted at all"
+    ""
+    (eval-gexp
+     (gascity-city->toml-string
+      (gascity-city-configuration
+       (name "t")
+       (workspace (gascity-workspace-configuration
+                   (name "t")
+                   (prefix "tt")))))))
+
+  (test-equal "a rig keeps its own prefix"
+    (string-append "[[rigs]]\n"
+                   "name = \"checkout\"\n"
+                   "prefix = \"cs\"\n")
     (eval-gexp
      (gascity-city->toml-string
       (gascity-city-configuration
        (name "t")
        (workspace (gascity-workspace-configuration (name "t")))
-       (extra-toml #f))))))
+       (rigs (list (gascity-rig-configuration
+                    (name "checkout")
+                    (prefix "cs")))))))))
 
 (test-group "files and rig-files"
   (test-assert "files and rig-files are accepted data and are never emitted"
@@ -794,6 +993,27 @@ without extra-config"
            (string=? "gascity"
                      (user-group-name (car (filter user-group? created)))))))
 
+  (test-assert "the account has a usable login shell, not nologin"
+    ;; gc runs every agent in a tmux session and tmux's `default-shell'
+    ;; falls back to the account's login shell: with `nologin' each pane
+    ;; exits 1 at once and no agent ever starts.
+    (let ((accounts (filter user-account?
+                            (gascity-supervisor-accounts
+                             (list (gascity-supervisor-configuration
+                                    (id "a") (port 8372))
+                                   (gascity-supervisor-configuration
+                                    (id "b") (user "other") (group "other")
+                                    (gc-home "/gc-b") (port 8373)))))))
+      (and (= 2 (length accounts))
+           (every (lambda (account)
+                    (let ((shell (user-account-shell account)))
+                      (and (file-append? shell)
+                           (string=? "bash" (package-name
+                                             (file-append-base shell)))
+                           (equal? '("/bin/bash")
+                                   (file-append-suffix shell)))))
+                  accounts))))
+
   (test-equal "the account's home is the state directory"
     "/var/lib/gascity"
     (let ((created (gascity-supervisor-accounts
@@ -938,6 +1158,200 @@ without extra-config"
     (test-assert "no GIT_CONFIG_GLOBAL without git-config"
       (not (string-contains source "GIT_CONFIG_GLOBAL"))))
 
+  (test-equal "USER and LOGNAME name the account the supervisor runs as"
+    '("gascity" "gascity" "agent" "agent")
+    (let ((default (gascity-supervisor-static-environment
+                    (gascity-supervisor-configuration)))
+          (agent (gascity-supervisor-static-environment
+                  (gascity-supervisor-configuration (user "agent")))))
+      (list (assoc-ref default "USER") (assoc-ref default "LOGNAME")
+            (assoc-ref agent "USER") (assoc-ref agent "LOGNAME"))))
+
+  (let ((source (environment (gascity-supervisor-configuration
+                              (user "agent")))))
+    (test-assert "the Shepherd environment carries USER and LOGNAME"
+      (and (string-contains source "\"USER=agent\"")
+           (string-contains source "\"LOGNAME=agent\""))))
+
+  (let ((source (environment (gascity-supervisor-configuration
+                              (environment-variables
+                               '("USER=alice" "SSL_CERT_FILE=/etc/own.pem"
+                                 "EXTRA=1"))))))
+    (test-assert "an environment-variables entry replaces the service's own"
+      (and (string-contains source "\"USER=alice\"")
+           (not (string-contains source "\"USER=gascity\""))
+           ;; LOGNAME is not overridden, so it stays.
+           (string-contains source "\"LOGNAME=gascity\"")))
+    (test-assert "an override also drops the entry resolved at startup"
+      ;; The names the startup-resolved entries are filtered by.
+      (string-contains source "(\"USER\" \"SSL_CERT_FILE\" \"EXTRA\")")))
+
+  (test-equal "every name appears once in the Shepherd environment"
+    '("HOME=/var/lib/gascity" "LOGNAME=gascity" "USER=alice")
+    (let* ((entries (eval (approximate-deeply
+                           (gascity-supervisor-environment
+                            (gascity-supervisor-configuration
+                             (environment-variables
+                              '("USER=alice" "SSL_CERT_FILE=/etc/own.pem")))))
+                          (current-module)))
+           (names (map (lambda (entry)
+                         (substring entry 0 (string-index entry #\=)))
+                       entries)))
+      (and (equal? names (delete-duplicates names))
+           (member "SSL_CERT_FILE=/etc/own.pem" entries)
+           (sort (filter (lambda (entry)
+                           (any (lambda (prefix)
+                                  (string-prefix? prefix entry))
+                                '("HOME=" "USER=" "LOGNAME=")))
+                         entries)
+                 string<?))))
+
+  ;; A variable a field decides cannot be set through the environment: the
+  ;; activation would keep using the field while the supervisor followed the
+  ;; variable.
+  (test-equal "environment-variables cannot set what a field decides"
+    '(("HOME" "home-directory") ("GC_HOME" "gc-home")
+      ("XDG_RUNTIME_DIR" "gc-home") ("DOLT_ROOT_PATH" "state-directory")
+      ("TMPDIR" "state-directory") ("PATH" "path-directories")
+      ("GIT_CONFIG_GLOBAL" "git-config"))
+    (filter-map
+     (lambda (expected)
+       (let ((message (error-message
+                       (lambda ()
+                         (gascity-supervisor-configurations
+                          (list (gascity-supervisor-configuration
+                                 (environment-variables
+                                  (list (string-append (car expected)
+                                                       "=/x"))))))))))
+         (and message
+              (string-contains message "environment-variables")
+              (string-contains message (car expected))
+              (string-contains message (cadr expected))
+              expected)))
+     '(("HOME" "home-directory") ("GC_HOME" "gc-home")
+       ("XDG_RUNTIME_DIR" "gc-home") ("DOLT_ROOT_PATH" "state-directory")
+       ("TMPDIR" "state-directory") ("PATH" "path-directories")
+       ("GIT_CONFIG_GLOBAL" "git-config"))))
+
+  (test-assert "the variables without a field stay overridable"
+    (pair? (gascity-supervisor-configurations
+            (list (gascity-supervisor-configuration
+                   (environment-variables
+                    '("USER=gascity" "LOGNAME=gascity" "GIT_TERMINAL_PROMPT=1"
+                      "SSL_CERT_FILE=/etc/own.pem" "SSL_CERT_DIR=/etc/own"
+                      "GIT_SSL_CAINFO=/etc/own.pem" "GUIX_LOCPATH=/l"
+                      "GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL=0"
+                      "ANYTHING_ELSE=1")))))))
+
+  (test-assert "a name set twice in environment-variables is an error"
+    (let ((message (error-message
+                    (lambda ()
+                      (gascity-supervisor-configurations
+                       (list (gascity-supervisor-configuration
+                              (environment-variables '("A=1" "B=2" "A=3")))))))))
+      (and message
+           (string-contains message "A more than once"))))
+
+  (test-equal "a malformed environment-variables entry is an error"
+    '(#t #t #t #t)
+    (map (lambda (entry)
+           (and (string-contains
+                 (or (error-message
+                      (lambda ()
+                        (gascity-supervisor-configurations
+                         (list (gascity-supervisor-configuration
+                                (environment-variables (list entry)))))))
+                     "")
+                 "NAME=value")
+                #t))
+         '("NOEQUALS" "=value" "1A=x" "A B=x")))
+
+  (test-assert "path-directories follow the package bin directories on PATH"
+    (let* ((config (gascity-supervisor-configuration
+                    (path-directories '("/run/current-system/profile/bin"
+                                        "/run/privileged/bin"))))
+           (path (format #f "~s"
+                         (approximate-deeply
+                          (gexp->approximate-sexp
+                           (assoc-ref
+                            (gascity-supervisor-static-environment config)
+                            "PATH")))))
+           (expected (string-append
+                      "\"/nonexistent\" \"/run/current-system/profile/bin\""
+                      " \"/run/privileged/bin\") \":\")")))
+      ;; `approximate-deeply' turns each package bin directory into
+      ;; "/nonexistent": the two directories come after the last of them.
+      (string-suffix? expected path)))
+
+  ;; PATH is first-wins and starts with `package' and what it propagates.
+  (test-equal "the gc package and what it propagates head PATH, before packages"
+    '("gascity-next" "beads-for-gascity-next" "dolt-next")
+    (let ((names (map package-name
+                      ((@@ (r0man guix services gascity)
+                           gascity-supervisor-path-packages)
+                       (gascity-supervisor-configuration
+                        (package gascity-next)
+                        (packages (list hello)))))))
+      (and (< (list-index (lambda (name) (string=? name "dolt-next")) names)
+              (list-index (lambda (name) (string=? name "hello")) names))
+           (list-head names 3))))
+
+  (test-assert "another build of a propagated tool in packages is refused"
+    (let ((message (error-message
+                    (lambda ()
+                      (gascity-supervisor-configurations
+                       (list (gascity-supervisor-configuration
+                              (package gascity-next)
+                              (packages (list hello beads dolt)))))))))
+      (and message
+           (string-contains message "'packages' lists beads@")
+           (string-contains message "beads-for-gascity-next@")
+           (string-contains message "drop it"))))
+
+  (test-assert "the other gc in packages is refused too"
+    (let ((message (error-message
+                    (lambda ()
+                      (gascity-supervisor-configurations
+                       (list (gascity-supervisor-configuration
+                              (package gascity-next)
+                              (packages (list gascity)))))))))
+      (and message (string-contains message "'packages' lists gascity@"))))
+
+  (test-assert "the very packages gc propagates may be listed, and others too"
+    ;; What a configuration written for the stable gc does: harmless.
+    (pair? (gascity-supervisor-configurations
+            (list (gascity-supervisor-configuration
+                   (package gascity)
+                   (packages (list gascity beads dolt hello)))))))
+
+  (test-assert "PATH is the package bin directories alone by default"
+    (not (string-contains
+          (environment (gascity-supervisor-configuration))
+          "/run/current-system/profile/bin")))
+
+  (test-assert "path-directories must be absolute and free of ':'"
+    (and (string-contains
+          (error-message
+           (lambda ()
+             (gascity-supervisor-configurations
+              (list (gascity-supervisor-configuration
+                     (path-directories '("bin")))))))
+          "path-directories")
+         (string-contains
+          (error-message
+           (lambda ()
+             (gascity-supervisor-configurations
+              (list (gascity-supervisor-configuration
+                     (path-directories '("/a:/b")))))))
+          "path-directories")
+         (string-contains
+          (error-message
+           (lambda ()
+             (gascity-supervisor-configurations
+              (list (gascity-supervisor-configuration
+                     (path-directories "/run/privileged/bin"))))))
+          "path-directories")))
+
   (test-assert "an explicit home-directory becomes HOME"
     (string-contains
      (environment (gascity-supervisor-configuration
@@ -965,6 +1379,8 @@ without extra-config"
                              (gascity-supervisor-configuration
                               (git-config "/etc/gascity/gitconfig"))))))))
       (and (string-contains source "/var/lib/gascity/tmp")
+           (string-contains source "(setenv \"USER\" \"gascity\")")
+           (string-contains source "(setenv \"LOGNAME\" \"gascity\")")
            (string-contains source "TMPDIR")
            (string-contains source "DOLT_ROOT_PATH")
            (string-contains source "GUIX_LOCPATH")
@@ -1100,48 +1516,6 @@ inspection."
 ;;;
 
 (test-group "Dolt author identity"
-  (test-equal "an explicit name and email become Dolt JSON"
-    (string-append "{\n"
-                   "  \"user.name\": \"Alice Liddell\",\n"
-                   "  \"user.email\": \"alice@example.com\"\n"
-                   "}\n")
-    (gascity-supervisor-dolt-config-global
-     (gascity-supervisor-configuration
-      (dolt-user-name "Alice Liddell")
-      (dolt-user-email "alice@example.com"))
-     #f))
-
-  (test-equal "the default identity is written when both are unset and no file exists"
-    (string-append "{\n"
-                   "  \"user.name\": \"Gas City\",\n"
-                   "  \"user.email\": \"gascity@localhost\"\n"
-                   "}\n")
-    (gascity-supervisor-dolt-config-global
-     (gascity-supervisor-configuration) #f))
-
-  (test-equal "an existing file is preserved when both are unset (no clobber)"
-    #f
-    (gascity-supervisor-dolt-config-global
-     (gascity-supervisor-configuration) #t))
-
-  (test-equal "a set name defaults the email"
-    (string-append "{\n"
-                   "  \"user.name\": \"Alice Liddell\",\n"
-                   "  \"user.email\": \"gascity@localhost\"\n"
-                   "}\n")
-    (gascity-supervisor-dolt-config-global
-     (gascity-supervisor-configuration (dolt-user-name "Alice Liddell"))
-     #f))
-
-  (test-equal "a set email defaults the name and still wins over an existing file"
-    (string-append "{\n"
-                   "  \"user.name\": \"Gas City\",\n"
-                   "  \"user.email\": \"alice@example.com\"\n"
-                   "}\n")
-    (gascity-supervisor-dolt-config-global
-     (gascity-supervisor-configuration (dolt-user-email "alice@example.com"))
-     #t))
-
   (test-equal "the identity file lives under the state directory"
     "/var/lib/gascity/.dolt/config_global.json"
     (gascity-supervisor-dolt-config-file (gascity-supervisor-configuration)))
@@ -1164,6 +1538,256 @@ inspection."
 
   (test-equal "JSON strings escape quotes, backslashes and control characters"
     "\"a\\\"b\\\\c\\n\""
-    (gascity-json-string "a\"b\\c\n")))
+    (gascity-json-string "a\"b\\c\n"))
+
+  (test-equal "the identity the activation merges, and which keys are defaults"
+    '((("user.name" . "Gas City") ("user.email" . "gascity@localhost"))
+      ("user.name" "user.email")
+      (("user.name" . "Alice") ("user.email" . "gascity@localhost"))
+      ("user.email")
+      (("user.name" . "Alice") ("user.email" . "alice@example.com"))
+      ())
+    (append-map
+     (lambda (config)
+       (list (gascity-supervisor-dolt-identity config)
+             (gascity-supervisor-dolt-identity-defaults config)))
+     (list (gascity-supervisor-configuration)
+           (gascity-supervisor-configuration (dolt-user-name "Alice"))
+           (gascity-supervisor-configuration
+            (dolt-user-name "Alice")
+            (dolt-user-email "alice@example.com"))))))
+
+;; Dolt keeps `sqlserver.global.server_uuid' next to the identity in
+;; `config_global.json' (guix-channel-qpb.10.13).
+(test-group "JSON object merge"
+  (define identity
+    '(("user.name" . "Alice Liddell") ("user.email" . "alice@example.com")))
+
+  (define (merge-error text)
+    (catch 'gascity-json-error
+      (lambda ()
+        (gascity-json-object-merge text identity)
+        #f)
+      (lambda (key message position) message)))
+
+  (test-equal "a missing file becomes the object of the updates"
+    (gascity-dolt-config-global-json "Alice Liddell" "alice@example.com")
+    (gascity-json-object-merge #f identity))
+
+  (test-equal "a blank file is an empty object"
+    (gascity-dolt-config-global-json "Alice Liddell" "alice@example.com")
+    (gascity-json-object-merge " \n" identity))
+
+  (test-equal "an existing server_uuid survives an explicit identity"
+    (string-append
+     "{\n"
+     "  \"sqlserver.global.server_uuid\": \"e53ad8f5-f085\",\n"
+     "  \"user.email\": \"alice@example.com\",\n"
+     "  \"user.name\": \"Alice Liddell\"\n"
+     "}\n")
+    (gascity-json-object-merge
+     (string-append "{\"sqlserver.global.server_uuid\":\"e53ad8f5-f085\","
+                    "\"user.email\":\"old@example.com\","
+                    "\"user.name\":\"Old\"}")
+     identity))
+
+  (test-equal "missing keys are appended after the existing ones"
+    (string-append
+     "{\n"
+     "  \"sqlserver.global.server_uuid\": \"e53a\",\n"
+     "  \"user.name\": \"Alice Liddell\",\n"
+     "  \"user.email\": \"alice@example.com\"\n"
+     "}\n")
+    (gascity-json-object-merge "{\"sqlserver.global.server_uuid\":\"e53a\"}"
+                               identity))
+
+  (test-assert "an object that already holds the updates is returned as it is"
+    (let ((text (string-append "{\"user.name\":\"Alice Liddell\",\n"
+                               " \"a\":1, \"user.email\" : "
+                               "\"alice@example.com\"}")))
+      (eq? text (gascity-json-object-merge text identity))))
+
+  (test-assert "an escaped spelling of the same value is not a change"
+    (let ((text (string-append "{\"user.name\":\"\\u0041lice Liddell\","
+                               "\"user.email\":\"alice@example.com\"}")))
+      (eq? text (gascity-json-object-merge text identity))))
+
+  (test-equal "other values keep their source text, whatever their type"
+    (string-append
+     "{\n"
+     "  \"nested\": {\"a\" : [1, 2.5e3, {\"b\":null}], \"c\":\"}\\\"]\"},\n"
+     "  \"flag\": true,\n"
+     "  \"k\\u00e9y\": \"caf\\u00e9 \\ud83d\\ude00\",\n"
+     "  \"user.name\": \"Alice Liddell\",\n"
+     "  \"user.email\": \"alice@example.com\"\n"
+     "}\n")
+    (gascity-json-object-merge
+     (string-append
+      "{ \"nested\" : {\"a\" : [1, 2.5e3, {\"b\":null}], \"c\":\"}\\\"]\"},\n"
+      "  \"flag\":true,\t\"k\\u00e9y\": \"caf\\u00e9 \\ud83d\\ude00\" }\n")
+     identity))
+
+  (test-equal "a non-string value of an updated key is replaced"
+    "{\n  \"user.name\": \"Alice Liddell\"\n}\n"
+    (gascity-json-object-merge "{\"user.name\": 42}"
+                               '(("user.name" . "Alice Liddell"))))
+
+  (test-equal "a duplicated key is set once"
+    "{\n  \"user.name\": \"Alice Liddell\",\n  \"a\": 1\n}\n"
+    (gascity-json-object-merge
+     "{\"user.name\":\"x\",\"a\":1,\"user.name\":\"Alice Liddell\"}"
+     '(("user.name" . "Alice Liddell"))))
+
+  (test-equal "a default replaces a blank or non-string value"
+    ;; Genesis needs an identity: "" and null are none.
+    (make-list 3 "{\n  \"user.email\": \"alice@example.com\"\n}\n")
+    (map (lambda (text)
+           (gascity-json-object-merge
+            text '(("user.email" . "alice@example.com"))
+            #:keep-existing '("user.email")))
+         '("{\"user.email\":\"\"}" "{\"user.email\": \"  \"}"
+           "{\"user.email\":null}")))
+
+  (test-equal "a lone surrogate is U+FFFD, as for Go, not a parse error"
+    (string-append "{\n"
+                   "  \"k\\ud800\": \"v\\udc00x\",\n"
+                   "  \"user.name\": \"Alice Liddell\",\n"
+                   "  \"user.email\": \"alice@example.com\"\n"
+                   "}\n")
+    (gascity-json-object-merge "{\"k\\ud800\":\"v\\udc00x\"}" identity))
+
+  (test-assert "a value holding a lone surrogate compares as U+FFFD"
+    (let ((text "{\"user.name\":\"a\\ud800b\"}"))
+      (eq? text (gascity-json-object-merge
+                 text '(("user.name" . "a\ufffdb"))))))
+
+  (test-equal "a keep-existing key is only a default"
+    (list
+     ;; Present: left alone, and with nothing else to set, nothing changes.
+     "{\"user.email\":\"own@example.com\"}"
+     ;; Absent: set.
+     "{\n  \"a\": 1,\n  \"user.email\": \"alice@example.com\"\n}\n")
+    (list (gascity-json-object-merge
+           "{\"user.email\":\"own@example.com\"}"
+           '(("user.email" . "alice@example.com"))
+           #:keep-existing '("user.email"))
+          (gascity-json-object-merge
+           "{\"a\":1}"
+           '(("user.email" . "alice@example.com"))
+           #:keep-existing '("user.email"))))
+
+  (test-equal "values are escaped and non-ASCII text is kept"
+    "{\n  \"user.name\": \"Zo\u00eb \\\"Z\\\" \\\\ M\u00fcller\"\n}\n"
+    (gascity-json-object-merge
+     #f '(("user.name" . "Zo\u00eb \"Z\" \\ M\u00fcller"))))
+
+  (test-equal "text that is not one JSON object is an error, never a guess"
+    '("expected an object" "expected an object" "expected a string key"
+      "expected a string key" "expected a colon" "text after the object"
+      "expected a value" "unterminated string" "unterminated value")
+    (map merge-error
+         '("[1]" "garbage" "{" "{\"a\":1,}" "{\"a\" 1}" "{} {}"
+           "{\"a\":tru}" "{\"a\":\"b}" "{\"a\":[1,2")))
+
+  (test-equal "installing into a file: written, unchanged, moved aside"
+    (list 'written 'unchanged 'written 'replaced
+          "{\"sqlserver.global.server_uuid\":\"e53a\""
+          #o600 #t
+          ;; No temporary file is left behind.
+          '("config_global.json"))
+    (let* ((directory (string-append (or (getenv "TMPDIR") "/tmp")
+                                     "/gascity-json-test-"
+                                     (number->string (getpid))))
+           (file (string-append directory "/config_global.json"))
+           (logged '())
+           (log (lambda (fmt . args)
+                  (set! logged (cons (apply format #f fmt args) logged))))
+           (read (lambda (file)
+                   (call-with-input-file file
+                     (@ (ice-9 textual-ports) get-string-all))))
+           (write (lambda (content)
+                    (call-with-output-file file
+                      (lambda (port) (display content port))))))
+      (mkdir directory)
+      (let* ((first (gascity-install-json-object file identity log))
+             (second (gascity-install-json-object file identity log))
+             (third (begin
+                      (write "{\"sqlserver.global.server_uuid\":\"e53a\"}")
+                      (chmod file #o644)
+                      (gascity-install-json-object file identity log)))
+             (merged? (string-contains (read file)
+                                       "\"sqlserver.global.server_uuid\""))
+             (fourth (begin
+                       (write "{\"sqlserver.global.server_uuid\":\"e53a\"")
+                       (gascity-install-json-object file identity log)))
+             (backups (filter (lambda (name)
+                                (string-contains name ".unparseable-"))
+                              (or ((@ (ice-9 ftw) scandir) directory) '())))
+             (result
+              (list first second third fourth
+                    (and (= 1 (length backups))
+                         (read (string-append directory "/" (car backups))))
+                    (stat:perms (stat file))
+                    (and merged?
+                         (= 1 (length logged))
+                         (string=? (read file)
+                                   (gascity-dolt-config-global-json
+                                    "Alice Liddell" "alice@example.com")))
+                    (remove (lambda (name)
+                              (or (member name '("." ".."))
+                                  (member name backups)))
+                            ((@ (ice-9 ftw) scandir) directory)))))
+        (for-each (lambda (name)
+                    (delete-file (string-append directory "/" name)))
+                  (cons "config_global.json" backups))
+        (rmdir directory)
+        result)))
+
+  ;; A link belongs to whoever made it (a secrets manager): it is neither
+  ;; replaced by a regular file nor written through.
+  (test-equal "a symbolic link is never replaced nor written through"
+    (list 'skipped 'symlink "{\"a\":1}" 1
+          'unchanged 'symlink 0
+          'skipped "not json" 1)
+    (let* ((directory (string-append (or (getenv "TMPDIR") "/tmp")
+                                     "/gascity-json-link-test-"
+                                     (number->string (getpid))))
+           (file (string-append directory "/config_global.json"))
+           (target (string-append directory "/target.json"))
+           (logged '())
+           (log (lambda (fmt . args)
+                  (set! logged (cons (apply format #f fmt args) logged))))
+           (read (lambda (file)
+                   (call-with-input-file file
+                     (@ (ice-9 textual-ports) get-string-all))))
+           (write (lambda (content)
+                    (call-with-output-file target
+                      (lambda (port) (display content port)))))
+           (type (lambda () (stat:type (lstat file))))
+           (count (lambda ()
+                    (let ((n (length logged)))
+                      (set! logged '())
+                      n))))
+      (mkdir directory)
+      (write "{\"a\":1}")
+      (symlink target file)
+      (let* ((lacking (gascity-install-json-object file identity log))
+             (lacking-result (list lacking (type) (read target) (count)))
+             (complete (begin
+                         (write (gascity-dolt-config-global-json
+                                 "Alice Liddell" "alice@example.com"))
+                         (gascity-install-json-object file identity log)))
+             (complete-result (list complete (type) (count)))
+             (broken (begin
+                       (write "not json")
+                       (gascity-install-json-object file identity log)))
+             (broken-result (list broken (read target) (count)))
+             (names ((@ (ice-9 ftw) scandir) directory)))
+        (for-each (lambda (name)
+                    (unless (member name '("." ".."))
+                      (delete-file (string-append directory "/" name))))
+                  names)
+        (rmdir directory)
+        (append lacking-result complete-result broken-result)))))
 
 (test-end "gascity")

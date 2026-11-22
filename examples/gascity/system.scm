@@ -37,8 +37,7 @@
              (gnu system linux-initrd)
              (gnu tests)
              (guix utils)
-             (r0man guix services gascity)
-             (r0man guix toml))
+             (r0man guix services gascity))
 
 ;;; On aarch64 `guix system vm' boots with no default machine and the plain
 ;;; `console=ttyS0' kernel argument, but QEMU's `virt' machine wires its PL011
@@ -87,10 +86,11 @@
                 (pack (gascity-pack-configuration
                        (name "swarm")
                        (schema 2)
-                       ;; The builtin `core' and `bd' packs provide the bead
-                       ;; script `gc init' runs at genesis.  The gc binary
-                       ;; pre-seeds these pinned versions offline, so
-                       ;; `install-packs? #f' still fetches nothing.
+                       ;; The builtin `core' and `bd' packs provide the bead script
+                       ;; `gc init' runs at genesis.  gc resolves this pin from the
+                       ;; copy it ships, so `install-packs? #f' fetches nothing; it
+                       ;; is a pin both the stable gascity and gascity-next accept
+                       ;; (each writes a newer one of its own when it creates a pack).
                        (imports
                         (list
                          (cons "core"
@@ -101,14 +101,13 @@
                                (gascity-import-configuration
                                 (source "https://github.com/gastownhall/gascity.git//examples/bd")
                                 (version "sha:f895c0ff47d6ee9334ed282a416387eb5b084d24")))))))
-                ;; The extra-config escape hatch adds tables that have no
-                ;; typed record yet; both are known to the city schema.
-                (extra-config
-                 (list (toml-table 'mail
-                                   (toml-field 'provider "smtp")
-                                   (toml-field 'retention_ttl "24h"))
-                       (toml-table 'api
-                                   (toml-field 'bind "127.0.0.1")))))))))))
+                ;; Read mail is purged a day after it was read; mail itself stays
+                ;; with the default provider (beads).
+                (mail (gascity-mail-configuration
+                       (retention-ttl "24h")))
+                ;; The city API listens on the loopback interface only.
+                (api (gascity-api-configuration
+                      (bind "127.0.0.1"))))))))))
  ;; Load the virtio NIC driver before shepherd starts; on aarch64 -M virt the
  ;; NIC is virtio-net-pci.  Without this the `%qemu-static-networking' device
  ;; has no driver and the `networking' provision never comes up.

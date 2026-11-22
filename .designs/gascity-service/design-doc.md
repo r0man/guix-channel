@@ -12,6 +12,53 @@ plus a new `modules/r0man/guix/toml.scm`.
 
 ---
 
+## Status (2026-11-22)
+
+This document is the design record and is not kept in step with the code.
+The current reference is `docs/gascity-service.org`.  Where the two disagree,
+the implementation does the following, and the sections below are historical:
+
+- **Records are written by hand, not generated.**  There is no generated
+  record module and no generator script.  The records live in
+  `services/gascity.scm` (supervisor, city, pack), `services/gascity/records.scm`,
+  `services/gascity/records/operations.scm` and
+  `services/gascity/records/services.scm`, on the helpers and validators of
+  `services/gascity/fields.scm`.  Every key of `city.toml` and `pack.toml` has
+  a record field; `extra-config` is an escape hatch for future keys only
+  (this supersedes §0 and §12).
+- **Schema coverage is a test, not a drift check of generated code.**
+  `tests/r0man/guix/services/gascity-records.scm` checks every type and key of
+  the committed schemas against the records, one field at a time, and every
+  schema enum value.  `make check-gascity-schemas` compares the committed
+  schemas with the packaged `gc`.
+- **Validation against the real `gc` is version-gated.**  The records test
+  loads a maximal city in `gc config show --validate`, but only with the `gc`
+  version the records model; `make check-gascity-gc` runs it with the
+  packaged binary and fails if it cannot.
+- **Records validate at build time** what `gc` rejects at load (closed value
+  sets, Go durations, required and unique names, cross-field rules), with an
+  error that names the city, the table path, the record and the TOML key.
+- **Dolt identity is merged, not written once.**  The description in §8 and
+  §16.18 ("a default identity is written only when no file exists yet") and
+  any mention of `gascity-supervisor-dolt-config-global` are superseded: the
+  activation merges the identity into an existing
+  `<state-directory>/.dolt/config_global.json`, an explicit
+  `dolt-user-name`/`dolt-user-email` wins, and a default only fills a key that
+  is missing.
+- **Workspace identity lives in `.gc/site.toml` only.**  The workspace `name`
+  and `prefix` and the `path` of each rig are written there and stripped from
+  the generated `city.toml`, which is what schema-2 `gc` expects.
+- **The supervisor environment has rules.**  `PATH` is derived from
+  `packages` and `path-directories`; `environment-variables` may not set it
+  and may not carry a literal secret.
+- **PackV1 surfaces are refused.**  City-level `agents`, non-builtin workspace
+  `includes` and `default-rig-includes` are rejected when the system or home
+  is built unless the city declares a schema-1 pack, because `gc` no longer
+  loads them; a rig must have a `path`.  Examples in this document that put
+  `[[agent]]` tables in `city.toml` are historical.
+
+---
+
 ## 0. TL;DR
 
 We add a Guix **system service** and a **derived home service** that run the
@@ -1196,9 +1243,15 @@ without deleting data; a changed `port` restarts the supervisor.
 
 ### Phase 4 — schema-driven code generation (decided, §13.10)
 
+> **Superseded.** The generator and the generated module were removed: all
+> records are hand-written (`gascity/fields.scm`, `gascity/records.scm`), and
+> the schemas are the reference a coverage test checks them against
+> (`tests/r0man/guix/services/gascity-records.scm`).  The plan below is kept
+> for the record.
+
 Deliverables:
 
-- A generator (e.g. `scripts/generate-gascity-records.scm`, using `(json)`)
+- A generator (a Guile script under `scripts/`, using `(json)`)
   that reads `docs/reference/schema/{city,pack}-schema.json` and emits the
   leaf record definitions and serializers into a generated module
   (`modules/r0man/guix/services/gascity/records.scm` or equivalent), plus a

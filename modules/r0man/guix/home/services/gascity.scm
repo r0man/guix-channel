@@ -75,9 +75,14 @@ registry, settings, control socket and instance lock of a user supervisor."
   "Return the <gascity-supervisor-configuration> CONFIG with the Home path
 defaults filled in: `state-directory' and `log-directory' default to
 $XDG_STATE_HOME/gascity, `home-directory' to $HOME (the user's real home) and
-`gc-home' to $HOME/.gc.  The `user', `group' and `create-account?' fields are
+`gc-home' to $HOME/.gc.  The `group' and `create-account?' fields are
 ignored: a Home environment has no system accounts, and the supervisor runs as
-the user that owns it."
+the user that owns it (see `home-gascity-supervisor-configurations' for
+`user').
+
+These paths are resolved from $HOME and $XDG_STATE_HOME when the Home
+environment is built, so it must be built by, or with the environment of, the
+user it is for."
   (gascity-supervisor-configuration
    (inherit config)
    (state-directory
@@ -97,12 +102,23 @@ the user that owns it."
   "Return the normalized, home-defaulted supervisor configurations of the
 Home service VALUE, validating it as the system service does.  The paths of
 each configuration default to the Home paths; an invalid VALUE is passed on
-unchanged so that the system validation raises the same error."
-  (gascity-supervisor-configurations
-   (if (and (list? value)
-            (every gascity-supervisor-configuration? value))
-       (map home-gascity-supervisor-configuration value)
-       value)))
+unchanged so that the system validation raises the same error.
+
+The `user' of each configuration becomes `current', whatever it was: the
+supervisor runs as the user who owns the Home environment, and its USER and
+LOGNAME must name that user.  Who that is is looked up when the supervisor
+and the provision one-shot start, not here: a home can be built by another
+account (root running `guix system reconfigure' with a `guix-home' service,
+`guix deploy', a build machine) than the one it runs for."
+  (map (lambda (config)
+         (gascity-supervisor-configuration
+          (inherit config)
+          (user 'current)))
+       (gascity-supervisor-configurations
+        (if (and (list? value)
+                 (every gascity-supervisor-configuration? value))
+            (map home-gascity-supervisor-configuration value)
+            value))))
 
 
 ;;;

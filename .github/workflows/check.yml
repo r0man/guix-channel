@@ -29,10 +29,18 @@ jobs:
           fetch-depth: 1
       - name: Guix version
         run: guix --version
-      - name: Build and test (bootstrap, configure, make check)
+      - name: Build and test (make check, schema drift, gc validation)
         run: |
+          # Build gc and fetch its source with the runner's guix: the guix
+          # of the development shell may be another revision and would
+          # build them from scratch.
+          GASCITY_GC="$(guix build -L modules gascity-next)/bin/gc"
+          GASCITY_SOURCE="$(guix build -L modules -S gascity-next)"
+          export GASCITY_GC GASCITY_SOURCE
           guix shell -D -f ./guix.scm -- sh -c '
             ./bootstrap &&
             ./configure &&
-            make check
+            make check &&
+            make check-gascity-schemas &&
+            make check-gascity-gc
           '

@@ -1,4 +1,4 @@
-;;; gascity.scm --- Gas City records and TOML serialization
+;;; gascity.scm --- Gas City service, root records and TOML documents
 ;;; Copyright © 2026 Roman Scherer <roman@burningswell.com>
 ;;;
 ;;; This file is part of the r0man Guix channel.
@@ -16,35 +16,23 @@
 ;;; You should have received a copy of the GNU General Public License along
 ;;; with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+
 ;;; Commentary:
 ;;;
-;;; The record model and TOML serialization layer for the Gas City service.
-;;; This is the Phase 2 "identity/structure" surface: the service/identity
-;;; records (`<gascity-supervisor-configuration>',
-;;; `<gascity-city-configuration>', `<gascity-pack-configuration>') and the
-;;; structural records the service and the worked examples need.  The full
-;;; `city.toml'/`pack.toml' field surface is generated in Phase 4; fields with
-;;; no record yet are reachable through the `extra-config' escape hatch.
+;;; The Gas City service: the root records
+;;; (`<gascity-supervisor-configuration>', `<gascity-city-configuration>',
+;;; `<gascity-pack-configuration>'), the `city.toml'/`pack.toml' document
+;;; builders, and the system service type with its activation and provision
+;;; programs.
 ;;;
-;;; Records are plain `define-record-type*' records (like
-;;; `(r0man guix services github-actions)'), not `define-configuration', and
-;;; each has an explicit `->toml' procedure that returns an ordered list of
-;;; TOML IR nodes for its body.  Declaration order is emission order.
-;;;
-;;; Conventions:
-;;;
-;;;   - a Scheme field name is the TOML key with `_' replaced by `-'; where
-;;;     Gas City spells an array table in the singular (`[[agent]]',
-;;;     `[[named_session]]') the record field is plural (`agents',
-;;;     `named-sessions'), the TOML key is not;
-;;;   - every field is optional; the absent marker is the symbol `unset';
-;;;   - strings that may embed a store path are `maybe-string-or-gexp', i.e. a
-;;;     string, a gexp, or `unset' (the IR treats a gexp as a first-class TOML
-;;;     value kind and splices it between the surrounding quotes);
-;;;   - tri-state booleans use `unset'/`#t'/`#f'; the serializer emits nothing,
-;;;     `true' or `false';
-;;;   - string maps are alists `(("K" . "v") ...)' serialized as TOML inline
-;;;     tables; ordered lists of strings serialize to TOML arrays.
+;;; The records for the tables below the document roots live in
+;;; `(r0man guix services gascity records)' and its two submodules,
+;;; `(r0man guix services gascity records operations)' and
+;;; `(r0man guix services gascity records services)', and the field
+;;; conventions, serializer helpers and validators in
+;;; `(r0man guix services gascity fields)'.  This module re-exports the public
+;;; bindings of all of them, so importing it alone provides the whole surface:
+;;; every key of `city.toml' and `pack.toml' has a record field.
 ;;;
 ;;; The escape hatches are:
 ;;;
@@ -59,8 +47,8 @@
 ;;;     it cannot add a root scalar after a table header or extend a table the
 ;;;     generator already emitted (that would be a duplicate-table error);
 ;;;   - `files' and `rig-files', `(destination . file-like)' pairs that the
-;;;     Phase 3 activation copies into the city and rig roots.  They are data
-;;;     only here; they are never emitted to TOML.
+;;;     activation copies into the city and rig roots.  They are data only
+;;;     here; they are never emitted to TOML.
 ;;;
 ;;; No literal secret may appear in a record, the generated TOML, `files', or
 ;;; the shepherd `environment-variables': the document builders call
@@ -88,38 +76,18 @@
   #:use-module (guix packages)
   #:use-module (guix records)
   #:use-module (r0man guix packages task-management)
+  #:use-module (r0man guix services gascity fields)
+  #:use-module (r0man guix services gascity records)
+  #:use-module (r0man guix services gascity records operations)
+  #:use-module (r0man guix services gascity records services)
   #:use-module (r0man guix services gascity script)
   #:use-module (r0man guix toml)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-9)
-  #:use-module (srfi srfi-13)
-  #:use-module (srfi srfi-14)
   #:use-module (srfi srfi-34)
-  #:export (gascity-tri-state?
-            gascity-maybe-string?
-            gascity-maybe-string-or-gexp?
-
-            gascity-serialize-string
-            gascity-serialize-maybe-string
-            gascity-serialize-string-or-gexp
-            gascity-serialize-boolean
-            gascity-serialize-maybe-boolean
-            gascity-serialize-tri-state
-            gascity-serialize-integer
-            gascity-serialize-maybe-integer
-            gascity-serialize-real
-            gascity-serialize-maybe-real
-            gascity-serialize-list-of-strings
-            gascity-serialize-string-map
-            gascity-serialize-subtable
-            gascity-serialize-subtables
-            gascity-serialize-alist-subtables
-            gascity-empty-serializer
-
-            gascity-merge-extra-config
-
-            gascity-secret-value?
-            gascity-sanitize-and-validate
+  #:export (;; Record types, for `match-record' and introspection.
+            <gascity-city-configuration>
+            <gascity-pack-configuration>
 
             gascity-supervisor-configuration
             gascity-supervisor-configuration?
@@ -136,6 +104,7 @@
             gascity-supervisor-configuration-port
             gascity-supervisor-configuration-settings
             gascity-supervisor-configuration-packages
+            gascity-supervisor-configuration-path-directories
             gascity-supervisor-configuration-environment-variables
             gascity-supervisor-configuration-secrets-file
             gascity-supervisor-configuration-dolt-user-name
@@ -193,8 +162,24 @@
             gascity-city-configuration-dolt
             gascity-city-configuration-storage
             gascity-city-configuration-beads
+            gascity-city-configuration-ops
             gascity-city-configuration-session
+            gascity-city-configuration-mail
+            gascity-city-configuration-events
+            gascity-city-configuration-usage
+            gascity-city-configuration-formulas
+            gascity-city-configuration-orders
+            gascity-city-configuration-api
+            gascity-city-configuration-chat-sessions
             gascity-city-configuration-session-sleep
+            gascity-city-configuration-convergence
+            gascity-city-configuration-doctor
+            gascity-city-configuration-maintenance
+            gascity-city-configuration-services
+            gascity-city-configuration-webhooks
+            gascity-city-configuration-webhook-policy
+            gascity-city-configuration-github
+            gascity-city-configuration-extmsg
             gascity-city-configuration-defaults
             gascity-city-configuration-agent-defaults
             gascity-city-configuration-pricing
@@ -222,6 +207,8 @@
             gascity-pack-configuration-agent-defaults
             gascity-pack-configuration-agents
             gascity-pack-configuration-named-sessions
+            gascity-pack-configuration-services
+            gascity-pack-configuration-webhooks
             gascity-pack-configuration-providers
             gascity-pack-configuration-upstreams
             gascity-pack-configuration-runtimes
@@ -231,490 +218,10 @@
             gascity-pack-configuration-global
             gascity-pack-configuration-pricing
 
-            gascity-workspace-configuration
-            gascity-workspace-configuration?
-            gascity-workspace-configuration-name
-            gascity-workspace-configuration-prefix
-            gascity-workspace-configuration-provider
-            gascity-workspace-configuration-timezone
-            gascity-workspace-configuration-start-command
-            gascity-workspace-configuration-suspended?
-            gascity-workspace-configuration-suspended-on-start?
-            gascity-workspace-configuration-max-active-sessions
-            gascity-workspace-configuration-session-template
-            gascity-workspace-configuration-install-agent-hooks
-            gascity-workspace-configuration-global-fragments
-            gascity-workspace-configuration-includes
-            gascity-workspace-configuration-default-rig-includes
-            gascity-workspace-configuration-env
-
-            gascity-provider-configuration
-            gascity-provider-configuration?
-            gascity-provider-configuration-base
-            gascity-provider-configuration-display-name
-            gascity-provider-configuration-command
-            gascity-provider-configuration-args
-            gascity-provider-configuration-args-append
-            gascity-provider-configuration-options-schema-merge
-            gascity-provider-configuration-prompt-mode
-            gascity-provider-configuration-prompt-flag
-            gascity-provider-configuration-ready-delay-ms
-            gascity-provider-configuration-ready-prompt-prefix
-            gascity-provider-configuration-process-names
-            gascity-provider-configuration-emits-permission-warning
-            gascity-provider-configuration-accept-startup-dialogs?
-            gascity-provider-configuration-env
-            gascity-provider-configuration-path-check
-            gascity-provider-configuration-supports-acp?
-            gascity-provider-configuration-supports-hooks?
-            gascity-provider-configuration-instructions-file
-            gascity-provider-configuration-resume-flag
-            gascity-provider-configuration-resume-style
-            gascity-provider-configuration-resume-command
-            gascity-provider-configuration-session-id-flag
-            gascity-provider-configuration-fork-flag
-            gascity-provider-configuration-option-defaults
-            gascity-provider-configuration-print-args
-            gascity-provider-configuration-title-model
-            gascity-provider-configuration-acp-command
-            gascity-provider-configuration-acp-args
-
-            gascity-provider-patch-configuration
-            gascity-provider-patch-configuration?
-            gascity-provider-patch-configuration-name
-            gascity-provider-patch-configuration-base
-            gascity-provider-patch-configuration-command
-            gascity-provider-patch-configuration-acp-command
-            gascity-provider-patch-configuration-args
-            gascity-provider-patch-configuration-acp-args
-            gascity-provider-patch-configuration-args-append
-            gascity-provider-patch-configuration-options-schema-merge
-            gascity-provider-patch-configuration-prompt-mode
-            gascity-provider-patch-configuration-prompt-flag
-            gascity-provider-patch-configuration-ready-delay-ms
-            gascity-provider-patch-configuration-accept-startup-dialogs?
-            gascity-provider-patch-configuration-env
-            gascity-provider-patch-configuration-env-remove
-            gascity-provider-patch-configuration-replace?
-
-            gascity-import-configuration
-            gascity-import-configuration?
-            gascity-import-configuration-source
-            gascity-import-configuration-version
-
-            gascity-agent-configuration
-            gascity-agent-configuration?
-            gascity-agent-configuration-name
-            gascity-agent-configuration-description
-            gascity-agent-configuration-dir
-            gascity-agent-configuration-work-dir
-            gascity-agent-configuration-tmux-alias
-            gascity-agent-configuration-scope
-            gascity-agent-configuration-suspended?
-            gascity-agent-configuration-pre-start
-            gascity-agent-configuration-prompt-template
-            gascity-agent-configuration-nudge
-            gascity-agent-configuration-session
-            gascity-agent-configuration-provider
-            gascity-agent-configuration-upstream
-            gascity-agent-configuration-start-command
-            gascity-agent-configuration-lifecycle
-            gascity-agent-configuration-args
-            gascity-agent-configuration-prompt-mode
-            gascity-agent-configuration-prompt-flag
-            gascity-agent-configuration-ready-delay-ms
-            gascity-agent-configuration-ready-prompt-prefix
-            gascity-agent-configuration-process-names
-            gascity-agent-configuration-emits-permission-warning
-            gascity-agent-configuration-env
-            gascity-agent-configuration-option-defaults
-            gascity-agent-configuration-max-active-sessions
-            gascity-agent-configuration-min-active-sessions
-            gascity-agent-configuration-scale-check
-            gascity-agent-configuration-drain-timeout
-            gascity-agent-configuration-on-boot
-            gascity-agent-configuration-on-death
-            gascity-agent-configuration-namepool
-            gascity-agent-configuration-work-query
-            gascity-agent-configuration-sling-query
-            gascity-agent-configuration-idle-timeout
-            gascity-agent-configuration-max-session-age
-            gascity-agent-configuration-max-session-age-jitter
-            gascity-agent-configuration-assigned-work-defer-limit
-            gascity-agent-configuration-sleep-after-idle
-            gascity-agent-configuration-auto-reclaim-stale-claims?
-            gascity-agent-configuration-install-agent-hooks
-            gascity-agent-configuration-skills
-            gascity-agent-configuration-mcp
-            gascity-agent-configuration-hooks-installed?
-            gascity-agent-configuration-session-setup
-            gascity-agent-configuration-session-setup-script
-            gascity-agent-configuration-session-live
-            gascity-agent-configuration-overlay-dir
-            gascity-agent-configuration-default-sling-formula
-            gascity-agent-configuration-inject-fragments
-            gascity-agent-configuration-append-fragments
-            gascity-agent-configuration-inject-assigned-skills
-            gascity-agent-configuration-attach?
-            gascity-agent-configuration-depends-on
-            gascity-agent-configuration-resume-command
-            gascity-agent-configuration-wake-mode
-            gascity-agent-configuration-mouse-mode
-
-            gascity-agent-defaults-configuration
-            gascity-agent-defaults-configuration?
-            gascity-agent-defaults-configuration-provider
-            gascity-agent-defaults-configuration-model
-            gascity-agent-defaults-configuration-upstream
-            gascity-agent-defaults-configuration-wake-mode
-            gascity-agent-defaults-configuration-default-sling-formula
-            gascity-agent-defaults-configuration-allow-overlay
-            gascity-agent-defaults-configuration-allow-env-override
-            gascity-agent-defaults-configuration-append-fragments
-            gascity-agent-defaults-configuration-skills
-            gascity-agent-defaults-configuration-mcp
-
-            gascity-agent-override-configuration
-            gascity-agent-override-configuration?
-            gascity-agent-override-configuration-agent
-            gascity-agent-override-configuration-dir
-            gascity-agent-override-configuration-work-dir
-            gascity-agent-override-configuration-tmux-alias
-            gascity-agent-override-configuration-scope
-            gascity-agent-override-configuration-suspended?
-            gascity-agent-override-configuration-env
-            gascity-agent-override-configuration-env-remove
-            gascity-agent-override-configuration-pre-start
-            gascity-agent-override-configuration-prompt-template
-            gascity-agent-override-configuration-session
-            gascity-agent-override-configuration-provider
-            gascity-agent-override-configuration-upstream
-            gascity-agent-override-configuration-args
-            gascity-agent-override-configuration-start-command
-            gascity-agent-override-configuration-lifecycle
-            gascity-agent-override-configuration-nudge
-            gascity-agent-override-configuration-idle-timeout
-            gascity-agent-override-configuration-max-session-age
-            gascity-agent-override-configuration-max-session-age-jitter
-            gascity-agent-override-configuration-assigned-work-defer-limit
-            gascity-agent-override-configuration-sleep-after-idle
-            gascity-agent-override-configuration-auto-reclaim-stale-claims?
-            gascity-agent-override-configuration-install-agent-hooks
-            gascity-agent-override-configuration-skills
-            gascity-agent-override-configuration-mcp
-            gascity-agent-override-configuration-hooks-installed?
-            gascity-agent-override-configuration-inject-assigned-skills
-            gascity-agent-override-configuration-session-setup
-            gascity-agent-override-configuration-session-setup-script
-            gascity-agent-override-configuration-session-live
-            gascity-agent-override-configuration-overlay-dir
-            gascity-agent-override-configuration-default-sling-formula
-            gascity-agent-override-configuration-inject-fragments
-            gascity-agent-override-configuration-append-fragments
-            gascity-agent-override-configuration-pre-start-append
-            gascity-agent-override-configuration-session-setup-append
-            gascity-agent-override-configuration-session-live-append
-            gascity-agent-override-configuration-install-agent-hooks-append
-            gascity-agent-override-configuration-skills-append
-            gascity-agent-override-configuration-mcp-append
-            gascity-agent-override-configuration-inject-fragments-append
-            gascity-agent-override-configuration-attach?
-            gascity-agent-override-configuration-depends-on
-            gascity-agent-override-configuration-resume-command
-            gascity-agent-override-configuration-wake-mode
-            gascity-agent-override-configuration-mouse-mode
-            gascity-agent-override-configuration-max-active-sessions
-            gascity-agent-override-configuration-min-active-sessions
-            gascity-agent-override-configuration-scale-check
-            gascity-agent-override-configuration-option-defaults
-
-            gascity-agent-patch-configuration
-            gascity-agent-patch-configuration?
-            gascity-agent-patch-configuration-name
-            gascity-agent-patch-configuration-dir
-            gascity-agent-patch-configuration-rig
-            gascity-agent-patch-configuration-work-dir
-            gascity-agent-patch-configuration-tmux-alias
-            gascity-agent-patch-configuration-scope
-            gascity-agent-patch-configuration-suspended?
-            gascity-agent-patch-configuration-env
-            gascity-agent-patch-configuration-env-remove
-            gascity-agent-patch-configuration-pre-start
-            gascity-agent-patch-configuration-prompt-template
-            gascity-agent-patch-configuration-session
-            gascity-agent-patch-configuration-provider
-            gascity-agent-patch-configuration-upstream
-            gascity-agent-patch-configuration-args
-            gascity-agent-patch-configuration-start-command
-            gascity-agent-patch-configuration-lifecycle
-            gascity-agent-patch-configuration-nudge
-            gascity-agent-patch-configuration-idle-timeout
-            gascity-agent-patch-configuration-max-session-age
-            gascity-agent-patch-configuration-max-session-age-jitter
-            gascity-agent-patch-configuration-assigned-work-defer-limit
-            gascity-agent-patch-configuration-sleep-after-idle
-            gascity-agent-patch-configuration-auto-reclaim-stale-claims?
-            gascity-agent-patch-configuration-install-agent-hooks
-            gascity-agent-patch-configuration-skills
-            gascity-agent-patch-configuration-mcp
-            gascity-agent-patch-configuration-skills-append
-            gascity-agent-patch-configuration-mcp-append
-            gascity-agent-patch-configuration-hooks-installed?
-            gascity-agent-patch-configuration-inject-assigned-skills
-            gascity-agent-patch-configuration-session-setup
-            gascity-agent-patch-configuration-session-setup-script
-            gascity-agent-patch-configuration-session-live
-            gascity-agent-patch-configuration-overlay-dir
-            gascity-agent-patch-configuration-default-sling-formula
-            gascity-agent-patch-configuration-inject-fragments
-            gascity-agent-patch-configuration-append-fragments
-            gascity-agent-patch-configuration-attach?
-            gascity-agent-patch-configuration-depends-on
-            gascity-agent-patch-configuration-resume-command
-            gascity-agent-patch-configuration-wake-mode
-            gascity-agent-patch-configuration-mouse-mode
-            gascity-agent-patch-configuration-pre-start-append
-            gascity-agent-patch-configuration-session-setup-append
-            gascity-agent-patch-configuration-session-live-append
-            gascity-agent-patch-configuration-install-agent-hooks-append
-            gascity-agent-patch-configuration-inject-fragments-append
-            gascity-agent-patch-configuration-max-active-sessions
-            gascity-agent-patch-configuration-min-active-sessions
-            gascity-agent-patch-configuration-scale-check
-            gascity-agent-patch-configuration-option-defaults
-
-            gascity-named-session-configuration
-            gascity-named-session-configuration?
-            gascity-named-session-configuration-name
-            gascity-named-session-configuration-template
-            gascity-named-session-configuration-scope
-            gascity-named-session-configuration-dir
-            gascity-named-session-configuration-mode
-
-            gascity-rig-configuration
-            gascity-rig-configuration?
-            gascity-rig-configuration-name
-            gascity-rig-configuration-path
-            gascity-rig-configuration-prefix
-            gascity-rig-configuration-default-branch
-            gascity-rig-configuration-suspended?
-            gascity-rig-configuration-suspended-on-start?
-            gascity-rig-configuration-formulas-dir
-            gascity-rig-configuration-includes
-            gascity-rig-configuration-imports
-            gascity-rig-configuration-max-active-sessions
-            gascity-rig-configuration-overrides
-            gascity-rig-configuration-patches
-            gascity-rig-configuration-default-sling-target
-            gascity-rig-configuration-default-sling-targets
-            gascity-rig-configuration-session-sleep
-            gascity-rig-configuration-dolt-host
-            gascity-rig-configuration-dolt-port
-            gascity-rig-configuration-formula-vars
-
-            gascity-rig-patch-configuration
-            gascity-rig-patch-configuration?
-            gascity-rig-patch-configuration-name
-            gascity-rig-patch-configuration-path
-            gascity-rig-patch-configuration-prefix
-            gascity-rig-patch-configuration-default-branch
-            gascity-rig-patch-configuration-suspended?
-            gascity-rig-patch-configuration-suspended-on-start?
-            gascity-rig-patch-configuration-formula-vars
-
-            gascity-patches-configuration
-            gascity-patches-configuration?
-            gascity-patches-configuration-agents
-            gascity-patches-configuration-rigs
-            gascity-patches-configuration-providers
-
-            gascity-pack-defaults-configuration
-            gascity-pack-defaults-configuration?
-            gascity-pack-defaults-configuration-rig
-
-            gascity-pack-rig-defaults-configuration
-            gascity-pack-rig-defaults-configuration?
-            gascity-pack-rig-defaults-configuration-imports
-
-            gascity-daemon-configuration
-            gascity-daemon-configuration?
-            gascity-daemon-configuration-formula-v2
-            gascity-daemon-configuration-graph-workflows?
-            gascity-daemon-configuration-patrol-interval
-            gascity-daemon-configuration-max-restarts
-            gascity-daemon-configuration-restart-window
-            gascity-daemon-configuration-session-circuit-breaker?
-            gascity-daemon-configuration-session-circuit-breaker-max-restarts
-            gascity-daemon-configuration-session-circuit-breaker-window
-            gascity-daemon-configuration-session-circuit-breaker-reset-after
-            gascity-daemon-configuration-shutdown-timeout
-            gascity-daemon-configuration-dolt-stop-timeout
-            gascity-daemon-configuration-dolt-start-address-in-use-retry-window
-            gascity-daemon-configuration-wisp-gc-interval
-            gascity-daemon-configuration-wisp-ttl
-            gascity-daemon-configuration-drift-drain-timeout
-            gascity-daemon-configuration-observe-paths
-            gascity-daemon-configuration-probe-concurrency
-            gascity-daemon-configuration-max-wakes-per-tick
-            gascity-daemon-configuration-nudge-dispatcher
-            gascity-daemon-configuration-auto-restart-on-drift?
-            gascity-daemon-configuration-auto-reap-closed-bead-worktrees?
-            gascity-daemon-configuration-auto-reap-closed-bead-worktrees-dry-run?
-            gascity-daemon-configuration-auto-reap-closed-bead-worktrees-min-age-minutes
-            gascity-daemon-configuration-start-ready-timeout
-            gascity-daemon-configuration-tick-debounce
-            gascity-daemon-configuration-auto-prune-worker-dir?
-
-            gascity-dolt-configuration
-            gascity-dolt-configuration?
-            gascity-dolt-configuration-port
-            gascity-dolt-configuration-host
-            gascity-dolt-configuration-archive-level
-            gascity-dolt-configuration-auto-gc-enabled?
-            gascity-dolt-configuration-max-connections
-            gascity-dolt-configuration-read-timeout-millis
-            gascity-dolt-configuration-write-timeout-millis
-            gascity-dolt-configuration-wait-timeout-seconds
-            gascity-dolt-configuration-dolt-lock-release-timeout
-
-            gascity-storage-configuration
-            gascity-storage-configuration?
-            gascity-storage-configuration-classes
-
-            gascity-storage-classes-configuration
-            gascity-storage-classes-configuration?
-            gascity-storage-classes-configuration-work
-            gascity-storage-classes-configuration-graph
-            gascity-storage-classes-configuration-sessions
-            gascity-storage-classes-configuration-messaging
-            gascity-storage-classes-configuration-orders
-            gascity-storage-classes-configuration-nudges
-
-            gascity-beads-configuration
-            gascity-beads-configuration?
-            gascity-beads-configuration-provider
-            gascity-beads-configuration-backend
-            gascity-beads-configuration-event-hooks?
-            gascity-beads-configuration-bd-compatibility
-            gascity-beads-configuration-conditional-writes
-            gascity-beads-configuration-guarded-release
-
-            gascity-session-configuration
-            gascity-session-configuration?
-            gascity-session-configuration-provider
-            gascity-session-configuration-setup-timeout
-            gascity-session-configuration-setup-max-timeout
-            gascity-session-configuration-nudge-ready-timeout
-            gascity-session-configuration-nudge-retry-interval
-            gascity-session-configuration-nudge-poll-interval
-            gascity-session-configuration-nudge-lock-timeout
-            gascity-session-configuration-debounce-ms
-            gascity-session-configuration-display-ms
-            gascity-session-configuration-startup-timeout
-            gascity-session-configuration-progress-stall-timeout
-            gascity-session-configuration-claim-holder-stall-timeout
-            gascity-session-configuration-socket
-            gascity-session-configuration-remote-match
-
-            gascity-session-sleep-configuration
-            gascity-session-sleep-configuration?
-            gascity-session-sleep-configuration-interactive-resume
-            gascity-session-sleep-configuration-interactive-fresh
-            gascity-session-sleep-configuration-noninteractive
-
-            gascity-upstream-configuration
-            gascity-upstream-configuration?
-            gascity-upstream-configuration-description
-            gascity-upstream-configuration-base-url
-            gascity-upstream-configuration-api-key
-            gascity-upstream-configuration-auth-token
-            gascity-upstream-configuration-base-url-env
-            gascity-upstream-configuration-api-key-env
-            gascity-upstream-configuration-auth-token-env
-            gascity-upstream-configuration-env
-
-            gascity-model-pricing-configuration
-            gascity-model-pricing-configuration?
-            gascity-model-pricing-configuration-provider
-            gascity-model-pricing-configuration-model
-            gascity-model-pricing-configuration-tier
-            gascity-model-pricing-configuration-last-verified
-
-            gascity-pricing-tier-configuration
-            gascity-pricing-tier-configuration?
-            gascity-pricing-tier-configuration-prompt-usd-per-1m
-            gascity-pricing-tier-configuration-completion-usd-per-1m
-            gascity-pricing-tier-configuration-cache-read-usd-per-1m
-            gascity-pricing-tier-configuration-cache-creation-usd-per-1m
-
-            gascity-pack-requirement-configuration
-            gascity-pack-requirement-configuration?
-            gascity-pack-requirement-configuration-scope
-            gascity-pack-requirement-configuration-agent
-
-            gascity-pack-patches-configuration
-            gascity-pack-patches-configuration?
-            gascity-pack-patches-configuration-agents
-
-            gascity-pack-global-configuration
-            gascity-pack-global-configuration?
-            gascity-pack-global-configuration-session-live
-
-            gascity-pack-runtime-entry-configuration
-            gascity-pack-runtime-entry-configuration?
-            gascity-pack-runtime-entry-configuration-command
-            gascity-pack-runtime-entry-configuration-protocol
-            gascity-pack-runtime-entry-configuration-prompt-delivery
-
-            gascity-pack-doctor-entry-configuration
-            gascity-pack-doctor-entry-configuration?
-            gascity-pack-doctor-entry-configuration-name
-            gascity-pack-doctor-entry-configuration-script
-            gascity-pack-doctor-entry-configuration-description
-            gascity-pack-doctor-entry-configuration-fix
-            gascity-pack-doctor-entry-configuration-warmup?
-
-            gascity-pack-command-entry-configuration
-            gascity-pack-command-entry-configuration?
-            gascity-pack-command-entry-configuration-name
-            gascity-pack-command-entry-configuration-description
-            gascity-pack-command-entry-configuration-long-description
-            gascity-pack-command-entry-configuration-script
-
             gascity-supervisor-configuration->toml
             gascity-supervisor-settings-configuration->toml
             gascity-city-configuration->toml
             gascity-pack-configuration->toml
-            gascity-workspace-configuration->toml
-            gascity-provider-configuration->toml
-            gascity-provider-patch-configuration->toml
-            gascity-import-configuration->toml
-            gascity-agent-configuration->toml
-            gascity-agent-defaults-configuration->toml
-            gascity-agent-override-configuration->toml
-            gascity-agent-patch-configuration->toml
-            gascity-named-session-configuration->toml
-            gascity-rig-configuration->toml
-            gascity-rig-patch-configuration->toml
-            gascity-patches-configuration->toml
-            gascity-pack-defaults-configuration->toml
-            gascity-pack-rig-defaults-configuration->toml
-            gascity-daemon-configuration->toml
-            gascity-dolt-configuration->toml
-            gascity-storage-configuration->toml
-            gascity-storage-classes-configuration->toml
-            gascity-beads-configuration->toml
-            gascity-session-configuration->toml
-            gascity-session-sleep-configuration->toml
-            gascity-upstream-configuration->toml
-            gascity-model-pricing-configuration->toml
-            gascity-pricing-tier-configuration->toml
-            gascity-pack-requirement-configuration->toml
-            gascity-pack-patches-configuration->toml
-            gascity-pack-global-configuration->toml
-            gascity-pack-runtime-entry-configuration->toml
-            gascity-pack-doctor-entry-configuration->toml
-            gascity-pack-command-entry-configuration->toml
 
             gascity-supervisor-settings->toml-document
             gascity-city->toml-document
@@ -723,7 +230,7 @@
             gascity-city->toml-string
             gascity-pack->toml-string
 
-            ;; System service type and lifecycle (Phase 3).
+            ;; System service type and lifecycle.
             gascity-service-config
             gascity-service-type
             gascity-supervisor-configurations
@@ -741,10 +248,11 @@
             gascity-supervisor-dolt-user-email
             gascity-supervisor-dolt-identity-explicit?
             gascity-supervisor-dolt-config-file
-            gascity-supervisor-dolt-config-global
+            gascity-supervisor-dolt-identity
+            gascity-supervisor-dolt-identity-defaults
             gascity-dolt-config-global-json
-            gascity-json-string
             gascity-supervisor-log-file
+            gascity-supervisor-static-environment
             gascity-supervisor-environment
             gascity-city-directory
             gascity-city-site->toml-string
@@ -756,275 +264,28 @@
   ;; (r0man guix services gascity script); re-exported so a caller of this
   ;; module (and its unit tests) sees them where they always were.
   #:re-export (gascity-cities-toml-merge
+               gascity-json-string
+               gascity-json-object-merge
+               gascity-install-json-object
+               gascity-gc-init-supports?
                gascity-soft-reload
                gascity-sync-packs))
 
-
-;;;
-;;; Field value conventions.
-;;;
-
-(define (gascity-tri-state? value)
-  "Return #t if VALUE is a tri-state boolean: `unset', #t or #f."
-  (memq value '(unset #t #f)))
-
-(define (gascity-maybe-string? value)
-  "Return #t if VALUE is a string or `unset'."
-  (or (eq? value 'unset) (string? value)))
-
-(define (gascity-maybe-string-or-gexp? value)
-  "Return #t if VALUE is a string, a gexp or `unset'."
-  (or (eq? value 'unset) (string? value) (gexp? value)))
-
-
-;;;
-;;; Serializer helpers.
-;;;
-
-;; Each helper returns an ordered list of TOML IR nodes for one field, or the
-;; empty list when the field is absent.  The document builder appends the
-;; lists, so declaration order stays emission order.  The gexp-valued string
-;; field is the one place a gexp enters the IR: the emitter splices it between
-;; the surrounding quotes (see `(r0man guix toml)').
-
-(define (gascity-serialize-string key value)
-  "Return a field node for KEY with the string VALUE."
-  (list (toml-field key value)))
-
-(define (gascity-serialize-maybe-string key value)
-  "Return a field node for KEY with VALUE, or nothing when VALUE is `unset'."
-  (if (eq? value 'unset)
-      '()
-      (list (toml-field key value))))
-
-(define (gascity-serialize-string-or-gexp key value)
-  "Return a field node for KEY with VALUE, a string or a gexp, or nothing when
-VALUE is `unset'."
-  (cond
-   ((eq? value 'unset) '())
-   ((or (string? value) (gexp? value)) (list (toml-field key value)))
-   (else
-    (raise (formatted-message
-            (G_ "gascity: field '~a' must be a string, a gexp or 'unset, got ~s")
-            key value)))))
-
-(define (gascity-serialize-boolean key value)
-  "Return a boolean field node for KEY."
-  (list (toml-field key (if value #t #f))))
-
-(define (gascity-serialize-maybe-boolean key value)
-  "Return a boolean field node for KEY, or nothing when VALUE is `unset'."
-  (if (eq? value 'unset) '() (gascity-serialize-boolean key value)))
-
-(define (gascity-serialize-tri-state key value)
-  "Return a boolean field node for KEY, or nothing when VALUE is `unset'."
-  (if (eq? value 'unset) '() (gascity-serialize-boolean key value)))
-
-(define (gascity-serialize-integer key value)
-  "Return an integer field node for KEY."
-  (list (toml-field key value)))
-
-(define (gascity-serialize-maybe-integer key value)
-  "Return an integer field node for KEY, or nothing when VALUE is `unset'."
-  (if (eq? value 'unset) '() (list (toml-field key value))))
-
-(define (gascity-serialize-real key value)
-  "Return a real field node for KEY."
-  (list (toml-field key value)))
-
-(define (gascity-serialize-maybe-real key value)
-  "Return a real field node for KEY, or nothing when VALUE is `unset'."
-  (if (eq? value 'unset) '() (list (toml-field key value))))
-
-(define (gascity-serialize-list-of-strings key value)
-  "Return an array field node for KEY with the list VALUE, or nothing when
-VALUE is `unset'."
-  (if (eq? value 'unset)
-      '()
-      (list (toml-field key (apply toml-array value)))))
-
-(define (gascity-serialize-string-map key value)
-  "Return an inline-table field node for KEY with the alist VALUE, or nothing
-when VALUE is `unset'."
-  (if (eq? value 'unset)
-      '()
-      (list (toml-field key (apply toml-inline-table value)))))
-
-(define (gascity-serialize-subtable key value proc)
-  "Return a `[KEY]' table node whose body is (PROC VALUE), or nothing when
-VALUE is `unset' or has an empty body."
-  (if (eq? value 'unset)
-      '()
-      (let ((nodes (proc value)))
-        (if (null? nodes) '() (list (apply toml-table key nodes))))))
-
-(define (gascity-serialize-subtables key values proc)
-  "Return a `[[KEY]]' array-of-tables node with one element per element of
-VALUES, each element the body (PROC VALUE), or nothing when VALUES is `unset'
-or empty."
-  (if (or (eq? values 'unset) (null? values))
-      '()
-      (list (apply toml-array-of-tables key (map proc values)))))
-
-(define (gascity-serialize-alist-subtables key value proc)
-  "Return a `[KEY]' table node holding one `[KEY.NAME]' child table per
-`(NAME . ITEM)' pair of the alist VALUE, each child the body (PROC ITEM), or
-nothing when VALUE is `unset' or empty."
-  (if (or (eq? value 'unset) (null? value))
-      '()
-      (list (apply toml-table key
-                   (map (lambda (entry)
-                          (apply toml-table (car entry) (proc (cdr entry))))
-                        value)))))
-
-(define (gascity-empty-serializer . _)
-  "Return nothing; a serializer for fields that own no TOML key (a package, a
-directory)."
-  '())
-
-
-;;;
-;;; The escape-hatch precedence merge.
-;;;
-
-;; The merge is an explicit, pure pre-emission pass over the generated node
-;; tree.  It produces a clean tree; the emitter never learns about escape
-;; hatches and always rejects duplicate keys.
-
-(define (gascity-node-key node)
-  "Return the TOML key of NODE, a field, table or array-of-tables node."
-  (cond
-   ((toml-field? node) (toml-field-key node))
-   ((toml-table? node) (toml-table-key node))
-   ((toml-array-of-tables? node) (toml-array-of-tables-key node))
-   (else
-    (raise (formatted-message (G_ "gascity: not a TOML node: ~s") node)))))
-
-(define (gascity-duplicate-keys nodes)
-  "Return, once each, the keys of NODES that appear more than once."
-  (let loop ((nodes nodes) (seen '()) (duplicates '()))
-    (if (null? nodes)
-        (reverse duplicates)
-        (let ((key (gascity-node-key (car nodes))))
-          (loop (cdr nodes)
-                (cons key seen)
-                (if (and (member key seen) (not (member key duplicates)))
-                    (cons key duplicates)
-                    duplicates))))))
-
-(define (gascity-merge-level base extra)
-  "Return BASE, a list of TOML nodes, with EXTRA layered over it: an EXTRA field
-replaces a BASE field with the same key, an EXTRA table merges recursively with
-a BASE table of the same key, and any other EXTRA node replaces the BASE node
-of the same key.  Raise when EXTRA declares the same key twice at one level."
-  (let ((duplicates (gascity-duplicate-keys extra)))
-    (unless (null? duplicates)
-      (raise (formatted-message
-              (G_ "gascity: extra-config declares key '~a' more than once at \
-the same level")
-              (car duplicates)))))
-  (append
-   (map (lambda (node)
-          (let ((match (find (lambda (candidate)
-                               (equal? (gascity-node-key candidate)
-                                       (gascity-node-key node)))
-                             extra)))
-            (cond
-             ((not match) node)
-             ((and (toml-table? node) (toml-table? match))
-              (apply toml-table (toml-table-key node)
-                     (gascity-merge-level (toml-table-nodes node)
-                                          (toml-table-nodes match))))
-             (else match))))
-        base)
-   (filter (lambda (node)
-             (not (any (lambda (candidate)
-                         (equal? (gascity-node-key candidate)
-                                 (gascity-node-key node)))
-                       base)))
-           extra)))
-
-(define (gascity-merge-extra-config nodes extra)
-  "Return NODES, a generated list of TOML nodes, with EXTRA, the `extra-config'
-list of TOML nodes, layered over it (see `gascity-merge-level')."
-  (if (null? extra)
-      nodes
-      (gascity-merge-level nodes extra)))
-
-
-;;;
-;;; The literal-secret guard.
-;;;
-
-;; A conservative guard: it rejects the well-known credential prefixes and
-;; long opaque tokens, and accepts `$VAR' references, ordinary paths, `sha:'
-;; pins and `builtin:' names.  It is deliberately narrow to avoid false
-;; positives in the Guix store path and environment-variable surface.
-
-(define %gascity-secret-prefixes
-  ;; Credential families whose prefix is unambiguous: Anthropic, GitHub
-  ;; personal-access/other tokens, Slack, GitLab, Google API keys and AWS
-  ;; access key IDs.
-  (list "sk-ant-" "ghp_" "gho_" "ghu_" "ghs_" "ghr_" "github_pat_"
-        "xoxb-" "xoxp-" "xoxa-" "xoxr-" "xoxs-" "glpat-" "AIza" "AKIA"))
-
-(define (gascity-secret-character? character)
-  "Return #t if CHARACTER may appear in an opaque token."
-  (or (char-alphabetic? character)
-      (char-numeric? character)
-      (memv character '(#\_ #\+ #\- #\=))))
-
-(define (gascity-high-entropy-token? string)
-  "Return #t if STRING looks like an opaque credential: long, free of
-path/URL/namespace punctuation, and mixing letters and digits."
-  (and (> (string-length string) 40)
-       (string-every gascity-secret-character? string)
-       (string-any char-numeric? string)
-       (string-any char-alphabetic? string)))
-
-(define (gascity-secret-value? value)
-  "Return #t if VALUE, a string, is an obviously literal secret.  A `NAME=value'
-assignment (an environment-variable entry) is judged on its value part; a value
-that is a `$VAR' reference is not a secret."
-  (and (string? value)
-       (let* ((string (string-trim-both value))
-              (string (if (string-prefix? "export " string)
-                          (string-trim (substring string 7))
-                          string))
-              (equals (string-index string #\=))
-              (string (if equals (substring string (+ equals 1)) string)))
-         (and (not (string-null? string))
-              (not (string-prefix? "$" string))
-              (or (any (lambda (prefix) (string-contains string prefix))
-                       %gascity-secret-prefixes)
-                  (gascity-high-entropy-token? string))))))
-
-(define (gascity-walk-secrets thing)
-  "Raise when THING contains an obviously literal secret (see
-`gascity-secret-value?').  THING is a TOML node list or any value tree: every
-string in it is checked, a gexp is opaque, and lists and alists are walked
-recursively without needing to know the TOML IR accessors."
-  (cond
-   ((string? thing)
-    (when (gascity-secret-value? thing)
-      (raise (formatted-message
-              (G_ "gascity: refusing the literal secret ~s in the \
-configuration; write a $VAR reference and let the supervisor resolve it from \
-the secrets-file instead")
-              thing))))
-   ((gexp? thing) #t)
-   ((pair? thing)
-    (gascity-walk-secrets (car thing))
-    (gascity-walk-secrets (cdr thing)))
-   (else #t)))
-
-(define (gascity-sanitize-and-validate thing)
-  "Raise when THING, a TOML node list or any value tree (for example a list of
-`KEY=value' environment-variable strings), contains an obviously literal
-secret.  Return #t otherwise.  The document builders call this before
-emission."
-  (gascity-walk-secrets thing)
-  #t)
+;; Re-export the public bindings of the field and record modules, so that
+;; importing this module alone provides every Gas City record.  A new module
+;; of records is listed here and imported above.  The names are re-exported
+;; one by one, not by making the interface of this module use theirs, because
+;; `(r0man guix home services gascity)' derives its own re-exports from the
+;; bindings of this module's interface.
+(eval-when (expand load eval)
+  (for-each (lambda (name)
+              (module-re-export! (current-module)
+                                 (module-map (lambda (symbol variable) symbol)
+                                             (resolve-interface name))))
+            '((r0man guix services gascity fields)
+              (r0man guix services gascity records)
+              (r0man guix services gascity records operations)
+              (r0man guix services gascity records services))))
 
 
 ;;;
@@ -1039,6 +300,10 @@ emission."
                        (default 'unset))            ;string or 'unset
   (package             gascity-supervisor-configuration-package
                        (default gascity-next))       ;package or file-like
+  ;; The Home service replaces `user' by `current' after validation: "the
+  ;; user this process already runs as", looked up where the supervisor
+  ;; starts (see `gascity-supervisor-user-name').  A configuration cannot
+  ;; say `current' itself.
   (user                gascity-supervisor-configuration-user
                        (default 'unset))            ;string or 'unset
   (group               gascity-supervisor-configuration-group
@@ -1070,6 +335,13 @@ emission."
                        (default 'unset))            ;settings record or 'unset
   (packages            gascity-supervisor-configuration-packages
                        (default '()))               ;list of file-likes
+  ;; Directories appended to PATH after the bin directories of the packages
+  ;; above, for tools that are not a package of this configuration: the
+  ;; system profile (`/run/current-system/profile/bin'), the privileged
+  ;; programs (`/run/privileged/bin'), a Home profile.  They come last, so a
+  ;; package always wins over them.
+  (path-directories    gascity-supervisor-configuration-path-directories
+                       (default '()))               ;list of absolute file names
   (environment-variables
    gascity-supervisor-configuration-environment-variables
    (default '()))                                   ;list of "KEY=value" strings
@@ -1238,7 +510,7 @@ emission."
       identity))))
 
 ;; The supervisor record has no TOML document of its own; its `environment-
-;; variables' are checked for literal secrets by the Phase 3 service.  This
+;; variables' are checked for literal secrets by the service.  This
 ;; `->toml' exists so every record has the same shape and returns the settings
 ;; body when a settings record is set.
 (define (gascity-supervisor-configuration->toml config)
@@ -1291,6 +563,9 @@ emission."
                      (default 'unset))
   (imports           gascity-city-configuration-imports
                      (default 'unset))
+  ;; PackV1 only: `[[agent]]' tables in `city.toml'.  gc does not load a
+  ;; schema-2 city that has them and `gascity-validate-city' refuses them;
+  ;; declare agents in the `agents' of the city's `pack' record.
   (agents            gascity-city-configuration-agents
                      (default 'unset))
   (named-sessions    gascity-city-configuration-named-sessions
@@ -1307,9 +582,73 @@ emission."
                      (default 'unset))
   (beads             gascity-city-configuration-beads
                      (default 'unset))
+  ;; A <gascity-ops-configuration>, the `[ops]' table; unset uses gc's
+  ;; operation-journal defaults.
+  (ops               gascity-city-configuration-ops
+                     (default 'unset))
   (session           gascity-city-configuration-session
                      (default 'unset))
+  ;; A <gascity-mail-configuration>, the `[mail]' table; unset stores mail
+  ;; as beads.
+  (mail              gascity-city-configuration-mail
+                     (default 'unset))
+  ;; A <gascity-events-configuration>, the `[events]' table; unset uses the
+  ;; file-backed event log.
+  (events            gascity-city-configuration-events
+                     (default 'unset))
+  ;; A <gascity-usage-configuration>, the `[usage]' table; unset writes usage
+  ;; facts to .gc/usage.jsonl.
+  (usage             gascity-city-configuration-usage
+                     (default 'unset))
+  ;; A <gascity-formulas-configuration>, the legacy `[formulas]' table, which
+  ;; has no supported key and emits nothing.
+  (formulas          gascity-city-configuration-formulas
+                     (default 'unset))
+  ;; A <gascity-orders-configuration>, the `[orders]' table; unset changes
+  ;; no scanned order.
+  (orders            gascity-city-configuration-orders
+                     (default 'unset))
+  ;; A <gascity-api-configuration>, the `[api]' table; unset serves the API
+  ;; on 127.0.0.1:9443.
+  (api               gascity-city-configuration-api
+                     (default 'unset))
+  ;; A <gascity-chat-sessions-configuration>, the `[chat_sessions]' table;
+  ;; unset never suspends an idle chat session.
+  (chat-sessions     gascity-city-configuration-chat-sessions
+                     (default 'unset))
   (session-sleep     gascity-city-configuration-session-sleep
+                     (default 'unset))
+  ;; A <gascity-convergence-configuration>, the `[convergence]' table; unset
+  ;; uses gc's limits.
+  (convergence       gascity-city-configuration-convergence
+                     (default 'unset))
+  ;; A <gascity-doctor-configuration>, the `[doctor]' table; unset uses gc's
+  ;; thresholds and no city-local check.
+  (doctor            gascity-city-configuration-doctor
+                     (default 'unset))
+  ;; A <gascity-maintenance-configuration>, the `[maintenance]' table; unset
+  ;; runs no maintenance loop.
+  (maintenance       gascity-city-configuration-maintenance
+                     (default 'unset))
+  ;; List of <gascity-service-configuration>, the `[[service]]' tables, with
+  ;; distinct names and state roots; unset declares no workspace service.
+  (services          gascity-city-configuration-services
+                     (default 'unset))
+  ;; List of <gascity-webhook-configuration>, the `[[webhook]]' tables, with
+  ;; distinct names; unset declares no inbound webhook.
+  (webhooks          gascity-city-configuration-webhooks
+                     (default 'unset))
+  ;; A <gascity-webhook-policy-configuration>, the `[webhooks]' table (the
+  ;; operator's webhook governance); unset grants nothing.
+  (webhook-policy    gascity-city-configuration-webhook-policy
+                     (default 'unset))
+  ;; A <gascity-github-configuration>, the `[github]' table; unset monitors
+  ;; no repository.
+  (github            gascity-city-configuration-github
+                     (default 'unset))
+  ;; A <gascity-extmsg-configuration>, the `[extmsg]' table; unset routes no
+  ;; external conversation by default.
+  (extmsg            gascity-city-configuration-extmsg
                      (default 'unset))
   (defaults          gascity-city-configuration-defaults
                      (default 'unset))
@@ -1326,14 +665,96 @@ emission."
   (extra-toml        gascity-city-configuration-extra-toml
                      (default #f)))             ;string, file-like or #f
 
+(define (gascity-validate-distinct record key values value-name)
+  "Raise unless the strings VALUES, taken from the elements of the list under
+KEY of RECORD, are distinct.  VALUE-NAME says what they are, for the message."
+  (let loop ((values values))
+    (unless (null? values)
+      (when (member (car values) (cdr values))
+        (raise (formatted-message
+                (G_ "gascity: ~a: field ~a has the ~a ~s more than once")
+                record (gascity-key-description key) value-name
+                (car values))))
+      (loop (cdr values)))))
+
+(define (gascity-validate-agents record agents)
+  "Raise unless AGENTS, the `[[agent]]' list of RECORD (or `unset'), has at
+most one agent of a name in a directory: gc refuses a duplicate agent."
+  (when (list? agents)
+    (gascity-validate-distinct
+     record "agent"
+     (filter-map (lambda (agent)
+                   (and (gascity-agent-configuration? agent)
+                        (let ((dir (gascity-agent-configuration-dir agent))
+                              (name (gascity-agent-configuration-name agent)))
+                          (if (string? dir)
+                              (format #f "~a/~a" dir name)
+                              (format #f "~a" name)))))
+                 agents)
+     "agent")))
+
+(define (gascity-validate-named-sessions record named-sessions)
+  "Raise unless NAMED-SESSIONS, the `[[named_session]]' list of RECORD (or
+`unset'), has distinct identities: gc refuses two named sessions of one
+directory with the same name, or without a name and with the same template."
+  (when (list? named-sessions)
+    (gascity-validate-distinct
+     record "named_session"
+     (filter-map
+      (lambda (session)
+        (and (gascity-named-session-configuration? session)
+             (let* ((dir (gascity-named-session-configuration-dir session))
+                    (name (gascity-named-session-configuration-name session))
+                    (identity
+                     (if (and (string? name) (not (string-null? name)))
+                         name
+                         (gascity-named-session-configuration-template
+                          session))))
+               (if (and (string? dir) (not (string-null? dir)))
+                   (format #f "~a/~a" dir identity)
+                   (format #f "~a" identity)))))
+      named-sessions)
+     "identity")))
+
+(define (gascity-validate-services record services)
+  "Raise unless SERVICES, the `[[service]]' list of RECORD (or `unset'), has
+distinct names, which gc requires of every service of a city."
+  (unless (eq? services 'unset)
+    (gascity-validate-distinct record "service"
+                               (map gascity-service-configuration-name services)
+                               "name")))
+
+(define (gascity-validate-webhooks record webhooks)
+  "Raise unless WEBHOOKS, the `[[webhook]]' list of RECORD (or `unset'), has
+distinct names, which gc requires of every webhook of a city."
+  (unless (eq? webhooks 'unset)
+    (gascity-validate-distinct record "webhook"
+                               (map gascity-webhook-configuration-name webhooks)
+                               "name")))
+
 (define (gascity-city-configuration->toml config)
   "Return the ordered list of TOML nodes for the body of CONFIG, a
 <gascity-city-configuration>.  The identity fields are service configuration
-and are not emitted."
+and are not emitted.  Raise when two services or two webhooks have the same
+name, or two services of `city.toml' the same state root (gc lets only the
+services of one pack share one)."
   (match-record config <gascity-city-configuration>
     (include workspace providers upstreams imports agents named-sessions rigs
-             patches daemon dolt storage beads session session-sleep defaults
-             agent-defaults pricing)
+             patches daemon dolt storage beads ops session mail events usage
+             formulas orders api chat-sessions session-sleep convergence
+             doctor maintenance services webhooks webhook-policy github extmsg
+             defaults agent-defaults pricing)
+    (gascity-validate-agents "gascity-city-configuration" agents)
+    (gascity-validate-named-sessions "gascity-city-configuration"
+                                     named-sessions)
+    (gascity-validate-services "gascity-city-configuration" services)
+    (gascity-validate-webhooks "gascity-city-configuration" webhooks)
+    (unless (eq? services 'unset)
+      (gascity-validate-distinct
+       "gascity-city-configuration" "service"
+       (filter string?
+               (map gascity-service-configuration-state-root services))
+       "state_root"))
     (append
      (gascity-serialize-list-of-strings "include" include)
      (gascity-serialize-subtable "workspace" workspace
@@ -1360,10 +781,43 @@ and are not emitted."
                                  gascity-storage-configuration->toml)
      (gascity-serialize-subtable "beads" beads
                                  gascity-beads-configuration->toml)
+     (gascity-serialize-subtable "ops" ops gascity-ops-configuration->toml)
      (gascity-serialize-subtable "session" session
                                  gascity-session-configuration->toml)
+     (gascity-serialize-subtable "mail" mail gascity-mail-configuration->toml)
+     (gascity-serialize-subtable "events" events
+                                 gascity-events-configuration->toml)
+     (gascity-serialize-subtable "usage" usage
+                                 gascity-usage-configuration->toml)
+     ;; `[formulas]' has no supported key, so a formulas record is the empty
+     ;; table; `gascity-serialize-subtable' would drop it.
+     (if (eq? formulas 'unset)
+         '()
+         (list (apply toml-table "formulas"
+                      (gascity-formulas-configuration->toml formulas))))
+     (gascity-serialize-subtable "orders" orders
+                                 gascity-orders-configuration->toml)
+     (gascity-serialize-subtable "api" api gascity-api-configuration->toml)
+     (gascity-serialize-subtable "chat_sessions" chat-sessions
+                                 gascity-chat-sessions-configuration->toml)
      (gascity-serialize-subtable "session_sleep" session-sleep
                                  gascity-session-sleep-configuration->toml)
+     (gascity-serialize-subtable "convergence" convergence
+                                 gascity-convergence-configuration->toml)
+     (gascity-serialize-subtable "doctor" doctor
+                                 gascity-doctor-configuration->toml)
+     (gascity-serialize-subtable "maintenance" maintenance
+                                 gascity-maintenance-configuration->toml)
+     (gascity-serialize-subtables "service" services
+                                  gascity-service-configuration->toml)
+     (gascity-serialize-subtables "webhook" webhooks
+                                  gascity-webhook-configuration->toml)
+     (gascity-serialize-subtable "webhooks" webhook-policy
+                                 gascity-webhook-policy-configuration->toml)
+     (gascity-serialize-subtable "github" github
+                                 gascity-github-configuration->toml)
+     (gascity-serialize-subtable "extmsg" extmsg
+                                 gascity-extmsg-configuration->toml)
      (gascity-serialize-subtable "defaults" defaults
                                  gascity-pack-defaults-configuration->toml)
      (gascity-serialize-subtable "agent_defaults" agent-defaults
@@ -1406,6 +860,14 @@ and are not emitted."
                    (default 'unset))
   (named-sessions  gascity-pack-configuration-named-sessions
                    (default 'unset))
+  ;; List of <gascity-service-configuration>, the `[[service]]' tables, with
+  ;; distinct names; unset declares no workspace service.
+  (services        gascity-pack-configuration-services
+                   (default 'unset))
+  ;; List of <gascity-webhook-configuration>, the `[[webhook]]' tables, with
+  ;; distinct names; unset declares no inbound webhook.
+  (webhooks        gascity-pack-configuration-webhooks
+                   (default 'unset))
   (providers       gascity-pack-configuration-providers
                    (default 'unset))
   (upstreams       gascity-pack-configuration-upstreams
@@ -1425,11 +887,17 @@ and are not emitted."
 
 (define (gascity-pack-configuration->toml config)
   "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-pack-configuration>."
+<gascity-pack-configuration>.  Raise when two services or two webhooks have
+the same name."
   (match-record config <gascity-pack-configuration>
     (name schema version requires-gc description includes requires imports
-          agent-defaults agents named-sessions providers upstreams runtimes
-          patches doctor commands global pricing)
+          agent-defaults agents named-sessions services webhooks providers
+          upstreams runtimes patches doctor commands global pricing)
+    (gascity-validate-agents "gascity-pack-configuration" agents)
+    (gascity-validate-named-sessions "gascity-pack-configuration"
+                                     named-sessions)
+    (gascity-validate-services "gascity-pack-configuration" services)
+    (gascity-validate-webhooks "gascity-pack-configuration" webhooks)
     (append
      (gascity-serialize-subtable
       "pack"
@@ -1451,6 +919,10 @@ and are not emitted."
                                   gascity-agent-configuration->toml)
      (gascity-serialize-subtables "named_session" named-sessions
                                   gascity-named-session-configuration->toml)
+     (gascity-serialize-subtables "service" services
+                                  gascity-service-configuration->toml)
+     (gascity-serialize-subtables "webhook" webhooks
+                                  gascity-webhook-configuration->toml)
      (gascity-serialize-alist-subtables "providers" providers
                                         gascity-provider-configuration->toml)
      (gascity-serialize-alist-subtables "upstreams" upstreams
@@ -1467,1616 +939,6 @@ and are not emitted."
                                  gascity-pack-global-configuration->toml)
      (gascity-serialize-subtables "pricing" pricing
                                   gascity-model-pricing-configuration->toml))))
-
-
-;;;
-;;; Workspace and provider records.
-;;;
-
-(define-record-type* <gascity-workspace-configuration>
-  gascity-workspace-configuration
-  make-gascity-workspace-configuration
-  gascity-workspace-configuration?
-  (name                gascity-workspace-configuration-name
-                       (default 'unset))
-  (prefix              gascity-workspace-configuration-prefix
-                       (default 'unset))
-  (provider            gascity-workspace-configuration-provider
-                       (default 'unset))
-  (timezone            gascity-workspace-configuration-timezone
-                       (default 'unset))
-  (start-command       gascity-workspace-configuration-start-command
-                       (default 'unset))
-  (suspended?          gascity-workspace-configuration-suspended?
-                       (default 'unset))
-  (suspended-on-start? gascity-workspace-configuration-suspended-on-start?
-                       (default 'unset))
-  (max-active-sessions gascity-workspace-configuration-max-active-sessions
-                       (default 'unset))
-  (session-template    gascity-workspace-configuration-session-template
-                       (default 'unset))
-  (install-agent-hooks gascity-workspace-configuration-install-agent-hooks
-                       (default 'unset))
-  (global-fragments    gascity-workspace-configuration-global-fragments
-                       (default 'unset))
-  (includes            gascity-workspace-configuration-includes
-                       (default 'unset))
-  (default-rig-includes gascity-workspace-configuration-default-rig-includes
-                        (default 'unset))
-  (env                 gascity-workspace-configuration-env
-                       (default 'unset)))
-
-(define (gascity-workspace-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-workspace-configuration>."
-  (match-record config <gascity-workspace-configuration>
-    (name prefix provider timezone start-command suspended? suspended-on-start?
-          max-active-sessions session-template install-agent-hooks
-          global-fragments includes default-rig-includes env)
-    (append
-     (gascity-serialize-maybe-string "name" name)
-     (gascity-serialize-maybe-string "prefix" prefix)
-     (gascity-serialize-maybe-string "provider" provider)
-     (gascity-serialize-maybe-string "timezone" timezone)
-     (gascity-serialize-string-or-gexp "start_command" start-command)
-     (gascity-serialize-maybe-boolean "suspended" suspended?)
-     (gascity-serialize-maybe-boolean "suspended_on_start" suspended-on-start?)
-     (gascity-serialize-maybe-integer "max_active_sessions" max-active-sessions)
-     (gascity-serialize-maybe-string "session_template" session-template)
-     (gascity-serialize-list-of-strings "install_agent_hooks"
-                                        install-agent-hooks)
-     (gascity-serialize-list-of-strings "global_fragments" global-fragments)
-     (gascity-serialize-list-of-strings "includes" includes)
-     (gascity-serialize-list-of-strings "default_rig_includes"
-                                        default-rig-includes)
-     (gascity-serialize-string-map "env" env))))
-
-(define-record-type* <gascity-provider-configuration>
-  gascity-provider-configuration
-  make-gascity-provider-configuration
-  gascity-provider-configuration?
-  (base                    gascity-provider-configuration-base
-                           (default 'unset))
-  (display-name            gascity-provider-configuration-display-name
-                           (default 'unset))
-  (command                 gascity-provider-configuration-command
-                           (default 'unset))
-  (args                    gascity-provider-configuration-args
-                           (default 'unset))
-  (args-append             gascity-provider-configuration-args-append
-                           (default 'unset))
-  (options-schema-merge    gascity-provider-configuration-options-schema-merge
-                           (default 'unset))
-  (prompt-mode             gascity-provider-configuration-prompt-mode
-                           (default 'unset))
-  (prompt-flag             gascity-provider-configuration-prompt-flag
-                           (default 'unset))
-  (ready-delay-ms          gascity-provider-configuration-ready-delay-ms
-                           (default 'unset))
-  (ready-prompt-prefix     gascity-provider-configuration-ready-prompt-prefix
-                           (default 'unset))
-  (process-names           gascity-provider-configuration-process-names
-                           (default 'unset))
-  (emits-permission-warning gascity-provider-configuration-emits-permission-warning
-                            (default 'unset))
-  (accept-startup-dialogs? gascity-provider-configuration-accept-startup-dialogs?
-                           (default 'unset))
-  (env                     gascity-provider-configuration-env
-                           (default 'unset))
-  (path-check              gascity-provider-configuration-path-check
-                           (default 'unset))
-  (supports-acp?           gascity-provider-configuration-supports-acp?
-                           (default 'unset))
-  (supports-hooks?         gascity-provider-configuration-supports-hooks?
-                           (default 'unset))
-  (instructions-file       gascity-provider-configuration-instructions-file
-                           (default 'unset))
-  (resume-flag             gascity-provider-configuration-resume-flag
-                           (default 'unset))
-  (resume-style            gascity-provider-configuration-resume-style
-                           (default 'unset))
-  (resume-command          gascity-provider-configuration-resume-command
-                           (default 'unset))
-  (session-id-flag         gascity-provider-configuration-session-id-flag
-                           (default 'unset))
-  (fork-flag               gascity-provider-configuration-fork-flag
-                           (default 'unset))
-  (option-defaults         gascity-provider-configuration-option-defaults
-                           (default 'unset))
-  (print-args              gascity-provider-configuration-print-args
-                           (default 'unset))
-  (title-model             gascity-provider-configuration-title-model
-                           (default 'unset))
-  (acp-command             gascity-provider-configuration-acp-command
-                           (default 'unset))
-  (acp-args                gascity-provider-configuration-acp-args
-                           (default 'unset)))
-
-(define (gascity-provider-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-provider-configuration>."
-  (match-record config <gascity-provider-configuration>
-    (base display-name command args args-append options-schema-merge prompt-mode
-          prompt-flag ready-delay-ms ready-prompt-prefix process-names
-          emits-permission-warning accept-startup-dialogs? env path-check
-          supports-acp? supports-hooks? instructions-file resume-flag
-          resume-style resume-command session-id-flag fork-flag option-defaults
-          print-args title-model acp-command acp-args)
-    (append
-     (gascity-serialize-maybe-string "base" base)
-     (gascity-serialize-maybe-string "display_name" display-name)
-     (gascity-serialize-string-or-gexp "command" command)
-     (gascity-serialize-list-of-strings "args" args)
-     (gascity-serialize-list-of-strings "args_append" args-append)
-     (gascity-serialize-maybe-string "options_schema_merge"
-                                     options-schema-merge)
-     (gascity-serialize-maybe-string "prompt_mode" prompt-mode)
-     (gascity-serialize-maybe-string "prompt_flag" prompt-flag)
-     (gascity-serialize-maybe-integer "ready_delay_ms" ready-delay-ms)
-     (gascity-serialize-maybe-string "ready_prompt_prefix" ready-prompt-prefix)
-     (gascity-serialize-list-of-strings "process_names" process-names)
-     (gascity-serialize-tri-state "emits_permission_warning"
-                                  emits-permission-warning)
-     (gascity-serialize-maybe-boolean "accept_startup_dialogs"
-                                      accept-startup-dialogs?)
-     (gascity-serialize-string-map "env" env)
-     (gascity-serialize-maybe-string "path_check" path-check)
-     (gascity-serialize-maybe-boolean "supports_acp" supports-acp?)
-     (gascity-serialize-maybe-boolean "supports_hooks" supports-hooks?)
-     (gascity-serialize-maybe-string "instructions_file" instructions-file)
-     (gascity-serialize-maybe-string "resume_flag" resume-flag)
-     (gascity-serialize-maybe-string "resume_style" resume-style)
-     (gascity-serialize-maybe-string "resume_command" resume-command)
-     (gascity-serialize-maybe-string "session_id_flag" session-id-flag)
-     (gascity-serialize-maybe-string "fork_flag" fork-flag)
-     (gascity-serialize-string-map "option_defaults" option-defaults)
-     (gascity-serialize-list-of-strings "print_args" print-args)
-     (gascity-serialize-maybe-string "title_model" title-model)
-     (gascity-serialize-string-or-gexp "acp_command" acp-command)
-     (gascity-serialize-list-of-strings "acp_args" acp-args))))
-
-(define-record-type* <gascity-provider-patch-configuration>
-  gascity-provider-patch-configuration
-  make-gascity-provider-patch-configuration
-  gascity-provider-patch-configuration?
-  (name                    gascity-provider-patch-configuration-name) ;string
-  (base                    gascity-provider-patch-configuration-base
-                           (default 'unset))
-  (command                 gascity-provider-patch-configuration-command
-                           (default 'unset))
-  (acp-command             gascity-provider-patch-configuration-acp-command
-                           (default 'unset))
-  (args                    gascity-provider-patch-configuration-args
-                           (default 'unset))
-  (acp-args                gascity-provider-patch-configuration-acp-args
-                           (default 'unset))
-  (args-append             gascity-provider-patch-configuration-args-append
-                           (default 'unset))
-  (options-schema-merge
-   gascity-provider-patch-configuration-options-schema-merge
-   (default 'unset))
-  (prompt-mode             gascity-provider-patch-configuration-prompt-mode
-                           (default 'unset))
-  (prompt-flag             gascity-provider-patch-configuration-prompt-flag
-                           (default 'unset))
-  (ready-delay-ms          gascity-provider-patch-configuration-ready-delay-ms
-                           (default 'unset))
-  (accept-startup-dialogs?
-   gascity-provider-patch-configuration-accept-startup-dialogs?
-   (default 'unset))
-  (env                     gascity-provider-patch-configuration-env
-                           (default 'unset))
-  (env-remove              gascity-provider-patch-configuration-env-remove
-                           (default 'unset))
-  (replace?                gascity-provider-patch-configuration-replace?
-                           (default 'unset)))
-
-(define (gascity-provider-patch-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-provider-patch-configuration>."
-  (match-record config <gascity-provider-patch-configuration>
-    (name base command acp-command args acp-args args-append options-schema-merge
-          prompt-mode prompt-flag ready-delay-ms accept-startup-dialogs? env
-          env-remove replace?)
-    (append
-     (gascity-serialize-string "name" name)
-     (gascity-serialize-maybe-string "base" base)
-     (gascity-serialize-string-or-gexp "command" command)
-     (gascity-serialize-string-or-gexp "acp_command" acp-command)
-     (gascity-serialize-list-of-strings "args" args)
-     (gascity-serialize-list-of-strings "acp_args" acp-args)
-     (gascity-serialize-list-of-strings "args_append" args-append)
-     (gascity-serialize-maybe-string "options_schema_merge"
-                                     options-schema-merge)
-     (gascity-serialize-maybe-string "prompt_mode" prompt-mode)
-     (gascity-serialize-maybe-string "prompt_flag" prompt-flag)
-     (gascity-serialize-maybe-integer "ready_delay_ms" ready-delay-ms)
-     (gascity-serialize-maybe-boolean "accept_startup_dialogs"
-                                      accept-startup-dialogs?)
-     (gascity-serialize-string-map "env" env)
-     (gascity-serialize-list-of-strings "env_remove" env-remove)
-     (gascity-serialize-maybe-boolean "_replace" replace?))))
-
-
-;;;
-;;; Import record.
-;;;
-
-(define-record-type* <gascity-import-configuration>
-  gascity-import-configuration
-  make-gascity-import-configuration
-  gascity-import-configuration?
-  (source  gascity-import-configuration-source)          ;string
-  (version gascity-import-configuration-version
-           (default 'unset)))
-
-(define (gascity-import-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-import-configuration>."
-  (match-record config <gascity-import-configuration> (source version)
-    (append
-     (gascity-serialize-string "source" source)
-     (gascity-serialize-maybe-string "version" version))))
-
-
-;;;
-;;; Agent records.
-;;;
-
-(define-record-type* <gascity-agent-configuration>
-  gascity-agent-configuration
-  make-gascity-agent-configuration
-  gascity-agent-configuration?
-  (name                  gascity-agent-configuration-name)  ;string
-  (description           gascity-agent-configuration-description
-                         (default 'unset))
-  (dir                   gascity-agent-configuration-dir
-                         (default 'unset))
-  (work-dir              gascity-agent-configuration-work-dir
-                         (default 'unset))
-  (tmux-alias            gascity-agent-configuration-tmux-alias
-                         (default 'unset))
-  (scope                 gascity-agent-configuration-scope
-                         (default 'unset))
-  (suspended?            gascity-agent-configuration-suspended?
-                         (default 'unset))
-  (pre-start             gascity-agent-configuration-pre-start
-                         (default 'unset))
-  (prompt-template       gascity-agent-configuration-prompt-template
-                         (default 'unset))
-  (nudge                 gascity-agent-configuration-nudge
-                         (default 'unset))
-  (session               gascity-agent-configuration-session
-                         (default 'unset))
-  (provider              gascity-agent-configuration-provider
-                         (default 'unset))
-  (upstream              gascity-agent-configuration-upstream
-                         (default 'unset))
-  (start-command         gascity-agent-configuration-start-command
-                         (default 'unset))
-  (lifecycle             gascity-agent-configuration-lifecycle
-                         (default 'unset))
-  (args                  gascity-agent-configuration-args
-                         (default 'unset))
-  (prompt-mode           gascity-agent-configuration-prompt-mode
-                         (default 'unset))
-  (prompt-flag           gascity-agent-configuration-prompt-flag
-                         (default 'unset))
-  (ready-delay-ms        gascity-agent-configuration-ready-delay-ms
-                         (default 'unset))
-  (ready-prompt-prefix   gascity-agent-configuration-ready-prompt-prefix
-                         (default 'unset))
-  (process-names         gascity-agent-configuration-process-names
-                         (default 'unset))
-  (emits-permission-warning gascity-agent-configuration-emits-permission-warning
-                            (default 'unset))
-  (env                   gascity-agent-configuration-env
-                         (default 'unset))
-  (option-defaults       gascity-agent-configuration-option-defaults
-                         (default 'unset))
-  (max-active-sessions   gascity-agent-configuration-max-active-sessions
-                         (default 'unset))
-  (min-active-sessions   gascity-agent-configuration-min-active-sessions
-                         (default 'unset))
-  (scale-check           gascity-agent-configuration-scale-check
-                         (default 'unset))
-  (drain-timeout         gascity-agent-configuration-drain-timeout
-                         (default 'unset))
-  (on-boot               gascity-agent-configuration-on-boot
-                         (default 'unset))
-  (on-death              gascity-agent-configuration-on-death
-                         (default 'unset))
-  (namepool              gascity-agent-configuration-namepool
-                         (default 'unset))
-  (work-query            gascity-agent-configuration-work-query
-                         (default 'unset))
-  (sling-query           gascity-agent-configuration-sling-query
-                         (default 'unset))
-  (idle-timeout          gascity-agent-configuration-idle-timeout
-                         (default 'unset))
-  (max-session-age       gascity-agent-configuration-max-session-age
-                         (default 'unset))
-  (max-session-age-jitter gascity-agent-configuration-max-session-age-jitter
-                          (default 'unset))
-  (assigned-work-defer-limit
-   gascity-agent-configuration-assigned-work-defer-limit
-   (default 'unset))
-  (sleep-after-idle      gascity-agent-configuration-sleep-after-idle
-                         (default 'unset))
-  (auto-reclaim-stale-claims?
-   gascity-agent-configuration-auto-reclaim-stale-claims?
-   (default 'unset))
-  (install-agent-hooks   gascity-agent-configuration-install-agent-hooks
-                         (default 'unset))
-  (skills                gascity-agent-configuration-skills
-                         (default 'unset))
-  (mcp                   gascity-agent-configuration-mcp
-                         (default 'unset))
-  (hooks-installed?      gascity-agent-configuration-hooks-installed?
-                         (default 'unset))
-  (session-setup         gascity-agent-configuration-session-setup
-                         (default 'unset))
-  (session-setup-script  gascity-agent-configuration-session-setup-script
-                         (default 'unset))
-  (session-live          gascity-agent-configuration-session-live
-                         (default 'unset))
-  (overlay-dir           gascity-agent-configuration-overlay-dir
-                         (default 'unset))
-  (default-sling-formula gascity-agent-configuration-default-sling-formula
-                         (default 'unset))
-  (inject-fragments      gascity-agent-configuration-inject-fragments
-                         (default 'unset))
-  (append-fragments      gascity-agent-configuration-append-fragments
-                         (default 'unset))
-  (inject-assigned-skills gascity-agent-configuration-inject-assigned-skills
-                          (default 'unset))
-  (attach?               gascity-agent-configuration-attach?
-                         (default 'unset))
-  (depends-on            gascity-agent-configuration-depends-on
-                         (default 'unset))
-  (resume-command        gascity-agent-configuration-resume-command
-                         (default 'unset))
-  (wake-mode             gascity-agent-configuration-wake-mode
-                         (default 'unset))
-  (mouse-mode            gascity-agent-configuration-mouse-mode
-                         (default 'unset)))
-
-(define (gascity-agent-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-agent-configuration>."
-  (match-record config <gascity-agent-configuration>
-    (name description dir work-dir tmux-alias scope suspended? pre-start
-          prompt-template nudge session provider upstream start-command
-          lifecycle args prompt-mode prompt-flag ready-delay-ms
-          ready-prompt-prefix process-names emits-permission-warning env
-          option-defaults max-active-sessions min-active-sessions scale-check
-          drain-timeout on-boot on-death namepool work-query sling-query
-          idle-timeout max-session-age max-session-age-jitter
-          assigned-work-defer-limit sleep-after-idle auto-reclaim-stale-claims?
-          install-agent-hooks skills mcp hooks-installed? session-setup
-          session-setup-script session-live overlay-dir default-sling-formula
-          inject-fragments append-fragments inject-assigned-skills attach?
-          depends-on resume-command wake-mode mouse-mode)
-    (append
-     (gascity-serialize-string "name" name)
-     (gascity-serialize-maybe-string "description" description)
-     (gascity-serialize-maybe-string "dir" dir)
-     (gascity-serialize-maybe-string "work_dir" work-dir)
-     (gascity-serialize-maybe-string "tmux_alias" tmux-alias)
-     (gascity-serialize-maybe-string "scope" scope)
-     (gascity-serialize-maybe-boolean "suspended" suspended?)
-     (gascity-serialize-list-of-strings "pre_start" pre-start)
-     (gascity-serialize-maybe-string "prompt_template" prompt-template)
-     (gascity-serialize-maybe-string "nudge" nudge)
-     (gascity-serialize-maybe-string "session" session)
-     (gascity-serialize-maybe-string "provider" provider)
-     (gascity-serialize-maybe-string "upstream" upstream)
-     (gascity-serialize-string-or-gexp "start_command" start-command)
-     (gascity-serialize-maybe-string "lifecycle" lifecycle)
-     (gascity-serialize-list-of-strings "args" args)
-     (gascity-serialize-maybe-string "prompt_mode" prompt-mode)
-     (gascity-serialize-maybe-string "prompt_flag" prompt-flag)
-     (gascity-serialize-maybe-integer "ready_delay_ms" ready-delay-ms)
-     (gascity-serialize-maybe-string "ready_prompt_prefix" ready-prompt-prefix)
-     (gascity-serialize-list-of-strings "process_names" process-names)
-     (gascity-serialize-tri-state "emits_permission_warning"
-                                  emits-permission-warning)
-     (gascity-serialize-string-map "env" env)
-     (gascity-serialize-string-map "option_defaults" option-defaults)
-     (gascity-serialize-maybe-integer "max_active_sessions" max-active-sessions)
-     (gascity-serialize-maybe-integer "min_active_sessions" min-active-sessions)
-     (gascity-serialize-maybe-string "scale_check" scale-check)
-     (gascity-serialize-maybe-string "drain_timeout" drain-timeout)
-     (gascity-serialize-maybe-string "on_boot" on-boot)
-     (gascity-serialize-maybe-string "on_death" on-death)
-     (gascity-serialize-maybe-string "namepool" namepool)
-     (gascity-serialize-maybe-string "work_query" work-query)
-     (gascity-serialize-maybe-string "sling_query" sling-query)
-     (gascity-serialize-maybe-string "idle_timeout" idle-timeout)
-     (gascity-serialize-maybe-string "max_session_age" max-session-age)
-     (gascity-serialize-maybe-string "max_session_age_jitter"
-                                     max-session-age-jitter)
-     (gascity-serialize-maybe-integer "assigned_work_defer_limit"
-                                      assigned-work-defer-limit)
-     (gascity-serialize-maybe-string "sleep_after_idle" sleep-after-idle)
-     (gascity-serialize-maybe-boolean "auto_reclaim_stale_claims"
-                                      auto-reclaim-stale-claims?)
-     (gascity-serialize-list-of-strings "install_agent_hooks"
-                                        install-agent-hooks)
-     (gascity-serialize-list-of-strings "skills" skills)
-     (gascity-serialize-list-of-strings "mcp" mcp)
-     (gascity-serialize-maybe-boolean "hooks_installed" hooks-installed?)
-     (gascity-serialize-list-of-strings "session_setup" session-setup)
-     (gascity-serialize-string-or-gexp "session_setup_script"
-                                       session-setup-script)
-     (gascity-serialize-list-of-strings "session_live" session-live)
-     (gascity-serialize-maybe-string "overlay_dir" overlay-dir)
-     (gascity-serialize-maybe-string "default_sling_formula"
-                                     default-sling-formula)
-     (gascity-serialize-list-of-strings "inject_fragments" inject-fragments)
-     (gascity-serialize-list-of-strings "append_fragments" append-fragments)
-     (gascity-serialize-tri-state "inject_assigned_skills"
-                                  inject-assigned-skills)
-     (gascity-serialize-maybe-boolean "attach" attach?)
-     (gascity-serialize-list-of-strings "depends_on" depends-on)
-     (gascity-serialize-string-or-gexp "resume_command" resume-command)
-     (gascity-serialize-maybe-string "wake_mode" wake-mode)
-     (gascity-serialize-maybe-string "mouse_mode" mouse-mode))))
-
-(define-record-type* <gascity-agent-defaults-configuration>
-  gascity-agent-defaults-configuration
-  make-gascity-agent-defaults-configuration
-  gascity-agent-defaults-configuration?
-  (provider             gascity-agent-defaults-configuration-provider
-                        (default 'unset))
-  (model                gascity-agent-defaults-configuration-model
-                        (default 'unset))
-  (upstream             gascity-agent-defaults-configuration-upstream
-                        (default 'unset))
-  (wake-mode            gascity-agent-defaults-configuration-wake-mode
-                        (default 'unset))
-  (default-sling-formula gascity-agent-defaults-configuration-default-sling-formula
-                         (default 'unset))
-  (allow-overlay        gascity-agent-defaults-configuration-allow-overlay
-                        (default 'unset))
-  (allow-env-override   gascity-agent-defaults-configuration-allow-env-override
-                        (default 'unset))
-  (append-fragments     gascity-agent-defaults-configuration-append-fragments
-                        (default 'unset))
-  (skills               gascity-agent-defaults-configuration-skills
-                        (default 'unset))
-  (mcp                  gascity-agent-defaults-configuration-mcp
-                        (default 'unset)))
-
-(define (gascity-agent-defaults-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-agent-defaults-configuration>."
-  (match-record config <gascity-agent-defaults-configuration>
-    (provider model upstream wake-mode default-sling-formula allow-overlay
-              allow-env-override append-fragments skills mcp)
-    (append
-     (gascity-serialize-maybe-string "provider" provider)
-     (gascity-serialize-maybe-string "model" model)
-     (gascity-serialize-maybe-string "upstream" upstream)
-     (gascity-serialize-maybe-string "wake_mode" wake-mode)
-     (gascity-serialize-maybe-string "default_sling_formula"
-                                     default-sling-formula)
-     (gascity-serialize-list-of-strings "allow_overlay" allow-overlay)
-     (gascity-serialize-list-of-strings "allow_env_override"
-                                        allow-env-override)
-     (gascity-serialize-list-of-strings "append_fragments" append-fragments)
-     (gascity-serialize-list-of-strings "skills" skills)
-     (gascity-serialize-list-of-strings "mcp" mcp))))
-
-(define-record-type* <gascity-agent-override-configuration>
-  gascity-agent-override-configuration
-  make-gascity-agent-override-configuration
-  gascity-agent-override-configuration?
-  (agent                 gascity-agent-override-configuration-agent) ;string
-  (dir                   gascity-agent-override-configuration-dir
-                         (default 'unset))
-  (work-dir              gascity-agent-override-configuration-work-dir
-                         (default 'unset))
-  (tmux-alias            gascity-agent-override-configuration-tmux-alias
-                         (default 'unset))
-  (scope                 gascity-agent-override-configuration-scope
-                         (default 'unset))
-  (suspended?            gascity-agent-override-configuration-suspended?
-                         (default 'unset))
-  (env                   gascity-agent-override-configuration-env
-                         (default 'unset))
-  (env-remove            gascity-agent-override-configuration-env-remove
-                         (default 'unset))
-  (pre-start             gascity-agent-override-configuration-pre-start
-                         (default 'unset))
-  (prompt-template       gascity-agent-override-configuration-prompt-template
-                         (default 'unset))
-  (session               gascity-agent-override-configuration-session
-                         (default 'unset))
-  (provider              gascity-agent-override-configuration-provider
-                         (default 'unset))
-  (upstream              gascity-agent-override-configuration-upstream
-                         (default 'unset))
-  (args                  gascity-agent-override-configuration-args
-                         (default 'unset))
-  (start-command         gascity-agent-override-configuration-start-command
-                         (default 'unset))
-  (lifecycle             gascity-agent-override-configuration-lifecycle
-                         (default 'unset))
-  (nudge                 gascity-agent-override-configuration-nudge
-                         (default 'unset))
-  (idle-timeout          gascity-agent-override-configuration-idle-timeout
-                         (default 'unset))
-  (max-session-age       gascity-agent-override-configuration-max-session-age
-                         (default 'unset))
-  (max-session-age-jitter
-   gascity-agent-override-configuration-max-session-age-jitter
-   (default 'unset))
-  (assigned-work-defer-limit
-   gascity-agent-override-configuration-assigned-work-defer-limit
-   (default 'unset))
-  (sleep-after-idle      gascity-agent-override-configuration-sleep-after-idle
-                         (default 'unset))
-  (auto-reclaim-stale-claims?
-   gascity-agent-override-configuration-auto-reclaim-stale-claims?
-   (default 'unset))
-  (install-agent-hooks   gascity-agent-override-configuration-install-agent-hooks
-                         (default 'unset))
-  (skills                gascity-agent-override-configuration-skills
-                         (default 'unset))
-  (mcp                   gascity-agent-override-configuration-mcp
-                         (default 'unset))
-  (hooks-installed?      gascity-agent-override-configuration-hooks-installed?
-                         (default 'unset))
-  (inject-assigned-skills
-   gascity-agent-override-configuration-inject-assigned-skills
-   (default 'unset))
-  (session-setup         gascity-agent-override-configuration-session-setup
-                         (default 'unset))
-  (session-setup-script  gascity-agent-override-configuration-session-setup-script
-                         (default 'unset))
-  (session-live          gascity-agent-override-configuration-session-live
-                         (default 'unset))
-  (overlay-dir           gascity-agent-override-configuration-overlay-dir
-                         (default 'unset))
-  (default-sling-formula gascity-agent-override-configuration-default-sling-formula
-                         (default 'unset))
-  (inject-fragments      gascity-agent-override-configuration-inject-fragments
-                         (default 'unset))
-  (append-fragments      gascity-agent-override-configuration-append-fragments
-                         (default 'unset))
-  (pre-start-append      gascity-agent-override-configuration-pre-start-append
-                         (default 'unset))
-  (session-setup-append  gascity-agent-override-configuration-session-setup-append
-                         (default 'unset))
-  (session-live-append   gascity-agent-override-configuration-session-live-append
-                         (default 'unset))
-  (install-agent-hooks-append
-   gascity-agent-override-configuration-install-agent-hooks-append
-   (default 'unset))
-  (skills-append         gascity-agent-override-configuration-skills-append
-                         (default 'unset))
-  (mcp-append            gascity-agent-override-configuration-mcp-append
-                         (default 'unset))
-  (inject-fragments-append
-   gascity-agent-override-configuration-inject-fragments-append
-   (default 'unset))
-  (attach?               gascity-agent-override-configuration-attach?
-                         (default 'unset))
-  (depends-on            gascity-agent-override-configuration-depends-on
-                         (default 'unset))
-  (resume-command        gascity-agent-override-configuration-resume-command
-                         (default 'unset))
-  (wake-mode             gascity-agent-override-configuration-wake-mode
-                         (default 'unset))
-  (mouse-mode            gascity-agent-override-configuration-mouse-mode
-                         (default 'unset))
-  (max-active-sessions   gascity-agent-override-configuration-max-active-sessions
-                         (default 'unset))
-  (min-active-sessions   gascity-agent-override-configuration-min-active-sessions
-                         (default 'unset))
-  (scale-check           gascity-agent-override-configuration-scale-check
-                         (default 'unset))
-  (option-defaults       gascity-agent-override-configuration-option-defaults
-                         (default 'unset)))
-
-(define (gascity-agent-override-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-agent-override-configuration>."
-  (match-record config <gascity-agent-override-configuration>
-    (agent dir work-dir tmux-alias scope suspended? env env-remove pre-start
-           prompt-template session provider upstream args start-command
-           lifecycle nudge idle-timeout max-session-age max-session-age-jitter
-           assigned-work-defer-limit sleep-after-idle
-           auto-reclaim-stale-claims? install-agent-hooks skills mcp
-           hooks-installed? inject-assigned-skills session-setup
-           session-setup-script session-live overlay-dir default-sling-formula
-           inject-fragments append-fragments pre-start-append
-           session-setup-append session-live-append install-agent-hooks-append
-           skills-append mcp-append inject-fragments-append attach? depends-on
-           resume-command wake-mode mouse-mode max-active-sessions
-           min-active-sessions scale-check option-defaults)
-    (append
-     (gascity-serialize-string "agent" agent)
-     (gascity-serialize-maybe-string "dir" dir)
-     (gascity-serialize-maybe-string "work_dir" work-dir)
-     (gascity-serialize-maybe-string "tmux_alias" tmux-alias)
-     (gascity-serialize-maybe-string "scope" scope)
-     (gascity-serialize-maybe-boolean "suspended" suspended?)
-     (gascity-serialize-string-map "env" env)
-     (gascity-serialize-list-of-strings "env_remove" env-remove)
-     (gascity-serialize-list-of-strings "pre_start" pre-start)
-     (gascity-serialize-maybe-string "prompt_template" prompt-template)
-     (gascity-serialize-maybe-string "session" session)
-     (gascity-serialize-maybe-string "provider" provider)
-     (gascity-serialize-maybe-string "upstream" upstream)
-     (gascity-serialize-list-of-strings "args" args)
-     (gascity-serialize-string-or-gexp "start_command" start-command)
-     (gascity-serialize-maybe-string "lifecycle" lifecycle)
-     (gascity-serialize-maybe-string "nudge" nudge)
-     (gascity-serialize-maybe-string "idle_timeout" idle-timeout)
-     (gascity-serialize-maybe-string "max_session_age" max-session-age)
-     (gascity-serialize-maybe-string "max_session_age_jitter"
-                                     max-session-age-jitter)
-     (gascity-serialize-maybe-integer "assigned_work_defer_limit"
-                                      assigned-work-defer-limit)
-     (gascity-serialize-maybe-string "sleep_after_idle" sleep-after-idle)
-     (gascity-serialize-maybe-boolean "auto_reclaim_stale_claims"
-                                      auto-reclaim-stale-claims?)
-     (gascity-serialize-list-of-strings "install_agent_hooks"
-                                        install-agent-hooks)
-     (gascity-serialize-list-of-strings "skills" skills)
-     (gascity-serialize-list-of-strings "mcp" mcp)
-     (gascity-serialize-maybe-boolean "hooks_installed" hooks-installed?)
-     (gascity-serialize-tri-state "inject_assigned_skills"
-                                  inject-assigned-skills)
-     (gascity-serialize-list-of-strings "session_setup" session-setup)
-     (gascity-serialize-string-or-gexp "session_setup_script"
-                                       session-setup-script)
-     (gascity-serialize-list-of-strings "session_live" session-live)
-     (gascity-serialize-maybe-string "overlay_dir" overlay-dir)
-     (gascity-serialize-maybe-string "default_sling_formula"
-                                     default-sling-formula)
-     (gascity-serialize-list-of-strings "inject_fragments" inject-fragments)
-     (gascity-serialize-list-of-strings "append_fragments" append-fragments)
-     (gascity-serialize-list-of-strings "pre_start_append" pre-start-append)
-     (gascity-serialize-list-of-strings "session_setup_append"
-                                        session-setup-append)
-     (gascity-serialize-list-of-strings "session_live_append"
-                                        session-live-append)
-     (gascity-serialize-list-of-strings "install_agent_hooks_append"
-                                        install-agent-hooks-append)
-     (gascity-serialize-list-of-strings "skills_append" skills-append)
-     (gascity-serialize-list-of-strings "mcp_append" mcp-append)
-     (gascity-serialize-list-of-strings "inject_fragments_append"
-                                        inject-fragments-append)
-     (gascity-serialize-maybe-boolean "attach" attach?)
-     (gascity-serialize-list-of-strings "depends_on" depends-on)
-     (gascity-serialize-string-or-gexp "resume_command" resume-command)
-     (gascity-serialize-maybe-string "wake_mode" wake-mode)
-     (gascity-serialize-maybe-string "mouse_mode" mouse-mode)
-     (gascity-serialize-maybe-integer "max_active_sessions" max-active-sessions)
-     (gascity-serialize-maybe-integer "min_active_sessions" min-active-sessions)
-     (gascity-serialize-maybe-string "scale_check" scale-check)
-     (gascity-serialize-string-map "option_defaults" option-defaults))))
-
-(define-record-type* <gascity-agent-patch-configuration>
-  gascity-agent-patch-configuration
-  make-gascity-agent-patch-configuration
-  gascity-agent-patch-configuration?
-  (name                  gascity-agent-patch-configuration-name)  ;string
-  (dir                   gascity-agent-patch-configuration-dir
-                         (default 'unset))
-  (rig                   gascity-agent-patch-configuration-rig
-                         (default 'unset))
-  (work-dir              gascity-agent-patch-configuration-work-dir
-                         (default 'unset))
-  (tmux-alias            gascity-agent-patch-configuration-tmux-alias
-                         (default 'unset))
-  (scope                 gascity-agent-patch-configuration-scope
-                         (default 'unset))
-  (suspended?            gascity-agent-patch-configuration-suspended?
-                         (default 'unset))
-  (env                   gascity-agent-patch-configuration-env
-                         (default 'unset))
-  (env-remove            gascity-agent-patch-configuration-env-remove
-                         (default 'unset))
-  (pre-start             gascity-agent-patch-configuration-pre-start
-                         (default 'unset))
-  (prompt-template       gascity-agent-patch-configuration-prompt-template
-                         (default 'unset))
-  (session               gascity-agent-patch-configuration-session
-                         (default 'unset))
-  (provider              gascity-agent-patch-configuration-provider
-                         (default 'unset))
-  (upstream              gascity-agent-patch-configuration-upstream
-                         (default 'unset))
-  (args                  gascity-agent-patch-configuration-args
-                         (default 'unset))
-  (start-command         gascity-agent-patch-configuration-start-command
-                         (default 'unset))
-  (lifecycle             gascity-agent-patch-configuration-lifecycle
-                         (default 'unset))
-  (nudge                 gascity-agent-patch-configuration-nudge
-                         (default 'unset))
-  (idle-timeout          gascity-agent-patch-configuration-idle-timeout
-                         (default 'unset))
-  (max-session-age       gascity-agent-patch-configuration-max-session-age
-                         (default 'unset))
-  (max-session-age-jitter
-   gascity-agent-patch-configuration-max-session-age-jitter
-   (default 'unset))
-  (assigned-work-defer-limit
-   gascity-agent-patch-configuration-assigned-work-defer-limit
-   (default 'unset))
-  (sleep-after-idle      gascity-agent-patch-configuration-sleep-after-idle
-                         (default 'unset))
-  (auto-reclaim-stale-claims?
-   gascity-agent-patch-configuration-auto-reclaim-stale-claims?
-   (default 'unset))
-  (install-agent-hooks   gascity-agent-patch-configuration-install-agent-hooks
-                         (default 'unset))
-  (skills                gascity-agent-patch-configuration-skills
-                         (default 'unset))
-  (mcp                   gascity-agent-patch-configuration-mcp
-                         (default 'unset))
-  (skills-append         gascity-agent-patch-configuration-skills-append
-                         (default 'unset))
-  (mcp-append            gascity-agent-patch-configuration-mcp-append
-                         (default 'unset))
-  (hooks-installed?      gascity-agent-patch-configuration-hooks-installed?
-                         (default 'unset))
-  (inject-assigned-skills
-   gascity-agent-patch-configuration-inject-assigned-skills
-   (default 'unset))
-  (session-setup         gascity-agent-patch-configuration-session-setup
-                         (default 'unset))
-  (session-setup-script  gascity-agent-patch-configuration-session-setup-script
-                         (default 'unset))
-  (session-live          gascity-agent-patch-configuration-session-live
-                         (default 'unset))
-  (overlay-dir           gascity-agent-patch-configuration-overlay-dir
-                         (default 'unset))
-  (default-sling-formula gascity-agent-patch-configuration-default-sling-formula
-                         (default 'unset))
-  (inject-fragments      gascity-agent-patch-configuration-inject-fragments
-                         (default 'unset))
-  (append-fragments      gascity-agent-patch-configuration-append-fragments
-                         (default 'unset))
-  (attach?               gascity-agent-patch-configuration-attach?
-                         (default 'unset))
-  (depends-on            gascity-agent-patch-configuration-depends-on
-                         (default 'unset))
-  (resume-command        gascity-agent-patch-configuration-resume-command
-                         (default 'unset))
-  (wake-mode             gascity-agent-patch-configuration-wake-mode
-                         (default 'unset))
-  (mouse-mode            gascity-agent-patch-configuration-mouse-mode
-                         (default 'unset))
-  (pre-start-append      gascity-agent-patch-configuration-pre-start-append
-                         (default 'unset))
-  (session-setup-append  gascity-agent-patch-configuration-session-setup-append
-                         (default 'unset))
-  (session-live-append   gascity-agent-patch-configuration-session-live-append
-                         (default 'unset))
-  (install-agent-hooks-append
-   gascity-agent-patch-configuration-install-agent-hooks-append
-   (default 'unset))
-  (inject-fragments-append
-   gascity-agent-patch-configuration-inject-fragments-append
-   (default 'unset))
-  (max-active-sessions   gascity-agent-patch-configuration-max-active-sessions
-                         (default 'unset))
-  (min-active-sessions   gascity-agent-patch-configuration-min-active-sessions
-                         (default 'unset))
-  (scale-check           gascity-agent-patch-configuration-scale-check
-                         (default 'unset))
-  (option-defaults       gascity-agent-patch-configuration-option-defaults
-                         (default 'unset)))
-
-(define (gascity-agent-patch-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-agent-patch-configuration>."
-  (match-record config <gascity-agent-patch-configuration>
-    (name dir rig work-dir tmux-alias scope suspended? env env-remove pre-start
-          prompt-template session provider upstream args start-command lifecycle
-          nudge idle-timeout max-session-age max-session-age-jitter
-          assigned-work-defer-limit sleep-after-idle auto-reclaim-stale-claims?
-          install-agent-hooks skills mcp skills-append mcp-append
-          hooks-installed? inject-assigned-skills session-setup
-          session-setup-script session-live overlay-dir default-sling-formula
-          inject-fragments append-fragments attach? depends-on resume-command
-          wake-mode mouse-mode pre-start-append session-setup-append
-          session-live-append install-agent-hooks-append
-          inject-fragments-append max-active-sessions min-active-sessions
-          scale-check option-defaults)
-    (append
-     (gascity-serialize-string "name" name)
-     (gascity-serialize-maybe-string "dir" dir)
-     (gascity-serialize-maybe-string "rig" rig)
-     (gascity-serialize-maybe-string "work_dir" work-dir)
-     (gascity-serialize-maybe-string "tmux_alias" tmux-alias)
-     (gascity-serialize-maybe-string "scope" scope)
-     (gascity-serialize-maybe-boolean "suspended" suspended?)
-     (gascity-serialize-string-map "env" env)
-     (gascity-serialize-list-of-strings "env_remove" env-remove)
-     (gascity-serialize-list-of-strings "pre_start" pre-start)
-     (gascity-serialize-maybe-string "prompt_template" prompt-template)
-     (gascity-serialize-maybe-string "session" session)
-     (gascity-serialize-maybe-string "provider" provider)
-     (gascity-serialize-maybe-string "upstream" upstream)
-     (gascity-serialize-list-of-strings "args" args)
-     (gascity-serialize-string-or-gexp "start_command" start-command)
-     (gascity-serialize-maybe-string "lifecycle" lifecycle)
-     (gascity-serialize-maybe-string "nudge" nudge)
-     (gascity-serialize-maybe-string "idle_timeout" idle-timeout)
-     (gascity-serialize-maybe-string "max_session_age" max-session-age)
-     (gascity-serialize-maybe-string "max_session_age_jitter"
-                                     max-session-age-jitter)
-     (gascity-serialize-maybe-integer "assigned_work_defer_limit"
-                                      assigned-work-defer-limit)
-     (gascity-serialize-maybe-string "sleep_after_idle" sleep-after-idle)
-     (gascity-serialize-maybe-boolean "auto_reclaim_stale_claims"
-                                      auto-reclaim-stale-claims?)
-     (gascity-serialize-list-of-strings "install_agent_hooks"
-                                        install-agent-hooks)
-     (gascity-serialize-list-of-strings "skills" skills)
-     (gascity-serialize-list-of-strings "mcp" mcp)
-     (gascity-serialize-list-of-strings "skills_append" skills-append)
-     (gascity-serialize-list-of-strings "mcp_append" mcp-append)
-     (gascity-serialize-maybe-boolean "hooks_installed" hooks-installed?)
-     (gascity-serialize-tri-state "inject_assigned_skills"
-                                  inject-assigned-skills)
-     (gascity-serialize-list-of-strings "session_setup" session-setup)
-     (gascity-serialize-string-or-gexp "session_setup_script"
-                                       session-setup-script)
-     (gascity-serialize-list-of-strings "session_live" session-live)
-     (gascity-serialize-maybe-string "overlay_dir" overlay-dir)
-     (gascity-serialize-maybe-string "default_sling_formula"
-                                     default-sling-formula)
-     (gascity-serialize-list-of-strings "inject_fragments" inject-fragments)
-     (gascity-serialize-list-of-strings "append_fragments" append-fragments)
-     (gascity-serialize-maybe-boolean "attach" attach?)
-     (gascity-serialize-list-of-strings "depends_on" depends-on)
-     (gascity-serialize-string-or-gexp "resume_command" resume-command)
-     (gascity-serialize-maybe-string "wake_mode" wake-mode)
-     (gascity-serialize-maybe-string "mouse_mode" mouse-mode)
-     (gascity-serialize-list-of-strings "pre_start_append" pre-start-append)
-     (gascity-serialize-list-of-strings "session_setup_append"
-                                        session-setup-append)
-     (gascity-serialize-list-of-strings "session_live_append"
-                                        session-live-append)
-     (gascity-serialize-list-of-strings "install_agent_hooks_append"
-                                        install-agent-hooks-append)
-     (gascity-serialize-list-of-strings "inject_fragments_append"
-                                        inject-fragments-append)
-     (gascity-serialize-maybe-integer "max_active_sessions" max-active-sessions)
-     (gascity-serialize-maybe-integer "min_active_sessions" min-active-sessions)
-     (gascity-serialize-maybe-string "scale_check" scale-check)
-     (gascity-serialize-string-map "option_defaults" option-defaults))))
-
-
-;;;
-;;; Named-session, rig, patches and defaults records.
-;;;
-
-(define-record-type* <gascity-named-session-configuration>
-  gascity-named-session-configuration
-  make-gascity-named-session-configuration
-  gascity-named-session-configuration?
-  (name     gascity-named-session-configuration-name
-            (default 'unset))
-  (template gascity-named-session-configuration-template)      ;string
-  (scope    gascity-named-session-configuration-scope
-            (default 'unset))
-  (dir      gascity-named-session-configuration-dir
-            (default 'unset))
-  (mode     gascity-named-session-configuration-mode
-            (default 'unset)))
-
-(define (gascity-named-session-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-named-session-configuration>."
-  (match-record config <gascity-named-session-configuration>
-    (name template scope dir mode)
-    (append
-     (gascity-serialize-maybe-string "name" name)
-     (gascity-serialize-string "template" template)
-     (gascity-serialize-maybe-string "scope" scope)
-     (gascity-serialize-maybe-string "dir" dir)
-     (gascity-serialize-maybe-string "mode" mode))))
-
-(define-record-type* <gascity-rig-configuration>
-  gascity-rig-configuration
-  make-gascity-rig-configuration
-  gascity-rig-configuration?
-  (name                  gascity-rig-configuration-name)    ;string
-  (path                  gascity-rig-configuration-path
-                         (default 'unset))
-  (prefix                gascity-rig-configuration-prefix
-                         (default 'unset))
-  (default-branch        gascity-rig-configuration-default-branch
-                         (default 'unset))
-  (suspended?            gascity-rig-configuration-suspended?
-                         (default 'unset))
-  (suspended-on-start?   gascity-rig-configuration-suspended-on-start?
-                         (default 'unset))
-  (formulas-dir          gascity-rig-configuration-formulas-dir
-                         (default 'unset))
-  (includes              gascity-rig-configuration-includes
-                         (default 'unset))
-  (imports               gascity-rig-configuration-imports
-                         (default 'unset))
-  (max-active-sessions   gascity-rig-configuration-max-active-sessions
-                         (default 'unset))
-  (overrides             gascity-rig-configuration-overrides
-                         (default 'unset))
-  (patches               gascity-rig-configuration-patches
-                         (default 'unset))
-  (default-sling-target  gascity-rig-configuration-default-sling-target
-                         (default 'unset))
-  (default-sling-targets gascity-rig-configuration-default-sling-targets
-                         (default 'unset))
-  (session-sleep         gascity-rig-configuration-session-sleep
-                         (default 'unset))
-  (dolt-host             gascity-rig-configuration-dolt-host
-                         (default 'unset))
-  (dolt-port             gascity-rig-configuration-dolt-port
-                         (default 'unset))
-  (formula-vars          gascity-rig-configuration-formula-vars
-                         (default 'unset)))
-
-(define (gascity-rig-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-rig-configuration>."
-  (match-record config <gascity-rig-configuration>
-    (name path prefix default-branch suspended? suspended-on-start? formulas-dir
-          includes imports max-active-sessions overrides patches
-          default-sling-target default-sling-targets session-sleep dolt-host
-          dolt-port formula-vars)
-    (append
-     (gascity-serialize-string "name" name)
-     (gascity-serialize-string-or-gexp "path" path)
-     (gascity-serialize-maybe-string "prefix" prefix)
-     (gascity-serialize-maybe-string "default_branch" default-branch)
-     (gascity-serialize-maybe-boolean "suspended" suspended?)
-     (gascity-serialize-maybe-boolean "suspended_on_start" suspended-on-start?)
-     (gascity-serialize-maybe-string "formulas_dir" formulas-dir)
-     (gascity-serialize-list-of-strings "includes" includes)
-     (gascity-serialize-alist-subtables "imports" imports
-                                        gascity-import-configuration->toml)
-     (gascity-serialize-maybe-integer "max_active_sessions" max-active-sessions)
-     (gascity-serialize-subtables "overrides" overrides
-                                  gascity-agent-override-configuration->toml)
-     (gascity-serialize-subtables "patches" patches
-                                  gascity-agent-override-configuration->toml)
-     (gascity-serialize-maybe-string "default_sling_target" default-sling-target)
-     (gascity-serialize-list-of-strings "default_sling_targets"
-                                        default-sling-targets)
-     (gascity-serialize-subtable "session_sleep" session-sleep
-                                 gascity-session-sleep-configuration->toml)
-     (gascity-serialize-maybe-string "dolt_host" dolt-host)
-     (gascity-serialize-maybe-string "dolt_port" dolt-port)
-     (gascity-serialize-string-map "formula_vars" formula-vars))))
-
-(define (gascity-rig-configuration->city-toml config)
-  "Return the `[[rigs]]' body of CONFIG, a <gascity-rig-configuration>,
-with the schema-2 machine-local `path' omitted.  The path belongs in
-`.gc/site.toml' (see `gascity-rig-site->toml'); emitting it in `city.toml'
-makes `gc init' reject the whole city as a pre-1.0 site binding."
-  (remove (lambda (node)
-            (and (toml-field? node)
-                 (string=? (toml-field-key node) "path")))
-          (gascity-rig-configuration->toml config)))
-
-(define-record-type* <gascity-rig-patch-configuration>
-  gascity-rig-patch-configuration
-  make-gascity-rig-patch-configuration
-  gascity-rig-patch-configuration?
-  (name                gascity-rig-patch-configuration-name)   ;string
-  (path                gascity-rig-patch-configuration-path
-                       (default 'unset))
-  (prefix              gascity-rig-patch-configuration-prefix
-                       (default 'unset))
-  (default-branch      gascity-rig-patch-configuration-default-branch
-                       (default 'unset))
-  (suspended?          gascity-rig-patch-configuration-suspended?
-                       (default 'unset))
-  (suspended-on-start? gascity-rig-patch-configuration-suspended-on-start?
-                       (default 'unset))
-  (formula-vars        gascity-rig-patch-configuration-formula-vars
-                       (default 'unset)))
-
-(define (gascity-rig-patch-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-rig-patch-configuration>."
-  (match-record config <gascity-rig-patch-configuration>
-    (name path prefix default-branch suspended? suspended-on-start? formula-vars)
-    (append
-     (gascity-serialize-string "name" name)
-     (gascity-serialize-string-or-gexp "path" path)
-     (gascity-serialize-maybe-string "prefix" prefix)
-     (gascity-serialize-maybe-string "default_branch" default-branch)
-     (gascity-serialize-maybe-boolean "suspended" suspended?)
-     (gascity-serialize-maybe-boolean "suspended_on_start" suspended-on-start?)
-     (gascity-serialize-string-map "formula_vars" formula-vars))))
-
-;; Only the patch lists whose record is hand-written in this phase are fields;
-;; `named_session' (a NamedSessionPatch) and `github_pr_monitor' are reachable
-;; through `extra-config' until Phase 4 generates their records.
-(define-record-type* <gascity-patches-configuration>
-  gascity-patches-configuration
-  make-gascity-patches-configuration
-  gascity-patches-configuration?
-  (agents    gascity-patches-configuration-agents
-             (default 'unset))
-  (rigs      gascity-patches-configuration-rigs
-             (default 'unset))
-  (providers gascity-patches-configuration-providers
-             (default 'unset)))
-
-(define (gascity-patches-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-patches-configuration>."
-  (match-record config <gascity-patches-configuration> (agents rigs providers)
-    (append
-     (gascity-serialize-subtables "agent" agents
-                                  gascity-agent-patch-configuration->toml)
-     (gascity-serialize-subtables "rigs" rigs
-                                  gascity-rig-patch-configuration->toml)
-     (gascity-serialize-subtables "providers" providers
-                                  gascity-provider-patch-configuration->toml))))
-
-(define-record-type* <gascity-pack-defaults-configuration>
-  gascity-pack-defaults-configuration
-  make-gascity-pack-defaults-configuration
-  gascity-pack-defaults-configuration?
-  (rig gascity-pack-defaults-configuration-rig
-       (default 'unset)))
-
-(define (gascity-pack-defaults-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-pack-defaults-configuration>."
-  (match-record config <gascity-pack-defaults-configuration> (rig)
-    (gascity-serialize-subtable "rig" rig
-                                gascity-pack-rig-defaults-configuration->toml)))
-
-(define-record-type* <gascity-pack-rig-defaults-configuration>
-  gascity-pack-rig-defaults-configuration
-  make-gascity-pack-rig-defaults-configuration
-  gascity-pack-rig-defaults-configuration?
-  (imports gascity-pack-rig-defaults-configuration-imports
-           (default 'unset)))
-
-(define (gascity-pack-rig-defaults-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-pack-rig-defaults-configuration>."
-  (match-record config <gascity-pack-rig-defaults-configuration> (imports)
-    (gascity-serialize-alist-subtables "imports" imports
-                                       gascity-import-configuration->toml)))
-
-
-;;;
-;;; Daemon, dolt, storage, beads and session records.
-;;;
-
-(define-record-type* <gascity-daemon-configuration>
-  gascity-daemon-configuration
-  make-gascity-daemon-configuration
-  gascity-daemon-configuration?
-  (formula-v2            gascity-daemon-configuration-formula-v2
-                         (default 'unset))
-  (graph-workflows?      gascity-daemon-configuration-graph-workflows?
-                         (default 'unset))
-  (patrol-interval       gascity-daemon-configuration-patrol-interval
-                         (default 'unset))
-  (max-restarts          gascity-daemon-configuration-max-restarts
-                         (default 'unset))
-  (restart-window        gascity-daemon-configuration-restart-window
-                         (default 'unset))
-  (session-circuit-breaker?
-   gascity-daemon-configuration-session-circuit-breaker?
-   (default 'unset))
-  (session-circuit-breaker-max-restarts
-   gascity-daemon-configuration-session-circuit-breaker-max-restarts
-   (default 'unset))
-  (session-circuit-breaker-window
-   gascity-daemon-configuration-session-circuit-breaker-window
-   (default 'unset))
-  (session-circuit-breaker-reset-after
-   gascity-daemon-configuration-session-circuit-breaker-reset-after
-   (default 'unset))
-  (shutdown-timeout      gascity-daemon-configuration-shutdown-timeout
-                         (default 'unset))
-  (dolt-stop-timeout     gascity-daemon-configuration-dolt-stop-timeout
-                         (default 'unset))
-  (dolt-start-address-in-use-retry-window
-   gascity-daemon-configuration-dolt-start-address-in-use-retry-window
-   (default 'unset))
-  (wisp-gc-interval      gascity-daemon-configuration-wisp-gc-interval
-                         (default 'unset))
-  (wisp-ttl              gascity-daemon-configuration-wisp-ttl
-                         (default 'unset))
-  (drift-drain-timeout   gascity-daemon-configuration-drift-drain-timeout
-                         (default 'unset))
-  (observe-paths         gascity-daemon-configuration-observe-paths
-                         (default 'unset))
-  (probe-concurrency     gascity-daemon-configuration-probe-concurrency
-                         (default 'unset))
-  (max-wakes-per-tick    gascity-daemon-configuration-max-wakes-per-tick
-                         (default 'unset))
-  (nudge-dispatcher      gascity-daemon-configuration-nudge-dispatcher
-                         (default 'unset))
-  (auto-restart-on-drift? gascity-daemon-configuration-auto-restart-on-drift?
-                          (default 'unset))
-  (auto-reap-closed-bead-worktrees?
-   gascity-daemon-configuration-auto-reap-closed-bead-worktrees?
-   (default 'unset))
-  (auto-reap-closed-bead-worktrees-dry-run?
-   gascity-daemon-configuration-auto-reap-closed-bead-worktrees-dry-run?
-   (default 'unset))
-  (auto-reap-closed-bead-worktrees-min-age-minutes
-   gascity-daemon-configuration-auto-reap-closed-bead-worktrees-min-age-minutes
-   (default 'unset))
-  (start-ready-timeout   gascity-daemon-configuration-start-ready-timeout
-                         (default 'unset))
-  (tick-debounce         gascity-daemon-configuration-tick-debounce
-                         (default 'unset))
-  (auto-prune-worker-dir? gascity-daemon-configuration-auto-prune-worker-dir?
-                          (default 'unset)))
-
-(define (gascity-daemon-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-daemon-configuration>.  `formula_v2' is tri-state."
-  (match-record config <gascity-daemon-configuration>
-    (formula-v2 graph-workflows? patrol-interval max-restarts restart-window
-                session-circuit-breaker? session-circuit-breaker-max-restarts
-                session-circuit-breaker-window
-                session-circuit-breaker-reset-after shutdown-timeout
-                dolt-stop-timeout dolt-start-address-in-use-retry-window
-                wisp-gc-interval wisp-ttl drift-drain-timeout observe-paths
-                probe-concurrency max-wakes-per-tick nudge-dispatcher
-                auto-restart-on-drift? auto-reap-closed-bead-worktrees?
-                auto-reap-closed-bead-worktrees-dry-run?
-                auto-reap-closed-bead-worktrees-min-age-minutes
-                start-ready-timeout tick-debounce auto-prune-worker-dir?)
-    (append
-     (gascity-serialize-tri-state "formula_v2" formula-v2)
-     (gascity-serialize-maybe-boolean "graph_workflows" graph-workflows?)
-     (gascity-serialize-maybe-string "patrol_interval" patrol-interval)
-     (gascity-serialize-maybe-integer "max_restarts" max-restarts)
-     (gascity-serialize-maybe-string "restart_window" restart-window)
-     (gascity-serialize-maybe-boolean "session_circuit_breaker"
-                                      session-circuit-breaker?)
-     (gascity-serialize-maybe-integer "session_circuit_breaker_max_restarts"
-                                      session-circuit-breaker-max-restarts)
-     (gascity-serialize-maybe-string "session_circuit_breaker_window"
-                                     session-circuit-breaker-window)
-     (gascity-serialize-maybe-string "session_circuit_breaker_reset_after"
-                                     session-circuit-breaker-reset-after)
-     (gascity-serialize-maybe-string "shutdown_timeout" shutdown-timeout)
-     (gascity-serialize-maybe-string "dolt_stop_timeout" dolt-stop-timeout)
-     (gascity-serialize-maybe-string "dolt_start_address_in_use_retry_window"
-                                     dolt-start-address-in-use-retry-window)
-     (gascity-serialize-maybe-string "wisp_gc_interval" wisp-gc-interval)
-     (gascity-serialize-maybe-string "wisp_ttl" wisp-ttl)
-     (gascity-serialize-maybe-string "drift_drain_timeout" drift-drain-timeout)
-     (gascity-serialize-list-of-strings "observe_paths" observe-paths)
-     (gascity-serialize-maybe-integer "probe_concurrency" probe-concurrency)
-     (gascity-serialize-maybe-integer "max_wakes_per_tick" max-wakes-per-tick)
-     (gascity-serialize-maybe-string "nudge_dispatcher" nudge-dispatcher)
-     (gascity-serialize-maybe-boolean "auto_restart_on_drift"
-                                      auto-restart-on-drift?)
-     (gascity-serialize-maybe-boolean "auto_reap_closed_bead_worktrees"
-                                      auto-reap-closed-bead-worktrees?)
-     (gascity-serialize-maybe-boolean "auto_reap_closed_bead_worktrees_dry_run"
-                                      auto-reap-closed-bead-worktrees-dry-run?)
-     (gascity-serialize-maybe-integer
-      "auto_reap_closed_bead_worktrees_min_age_minutes"
-      auto-reap-closed-bead-worktrees-min-age-minutes)
-     (gascity-serialize-maybe-string "start_ready_timeout" start-ready-timeout)
-     (gascity-serialize-maybe-string "tick_debounce" tick-debounce)
-     (gascity-serialize-maybe-boolean "auto_prune_worker_dir"
-                                      auto-prune-worker-dir?))))
-
-(define-record-type* <gascity-dolt-configuration>
-  gascity-dolt-configuration
-  make-gascity-dolt-configuration
-  gascity-dolt-configuration?
-  (port                  gascity-dolt-configuration-port
-                         (default 'unset))
-  (host                  gascity-dolt-configuration-host
-                         (default 'unset))
-  (archive-level         gascity-dolt-configuration-archive-level
-                         (default 'unset))
-  (auto-gc-enabled?      gascity-dolt-configuration-auto-gc-enabled?
-                         (default 'unset))
-  (max-connections       gascity-dolt-configuration-max-connections
-                         (default 'unset))
-  (read-timeout-millis   gascity-dolt-configuration-read-timeout-millis
-                         (default 'unset))
-  (write-timeout-millis  gascity-dolt-configuration-write-timeout-millis
-                         (default 'unset))
-  (wait-timeout-seconds  gascity-dolt-configuration-wait-timeout-seconds
-                         (default 'unset))
-  (dolt-lock-release-timeout
-   gascity-dolt-configuration-dolt-lock-release-timeout
-   (default 'unset)))
-
-(define (gascity-dolt-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-dolt-configuration>."
-  (match-record config <gascity-dolt-configuration>
-    (port host archive-level auto-gc-enabled? max-connections
-          read-timeout-millis write-timeout-millis wait-timeout-seconds
-          dolt-lock-release-timeout)
-    (append
-     (gascity-serialize-maybe-integer "port" port)
-     (gascity-serialize-maybe-string "host" host)
-     (gascity-serialize-maybe-integer "archive_level" archive-level)
-     (gascity-serialize-maybe-boolean "auto_gc_enabled" auto-gc-enabled?)
-     (gascity-serialize-maybe-integer "max_connections" max-connections)
-     (gascity-serialize-maybe-integer "read_timeout_millis" read-timeout-millis)
-     (gascity-serialize-maybe-integer "write_timeout_millis"
-                                      write-timeout-millis)
-     (gascity-serialize-maybe-integer "wait_timeout_seconds"
-                                      wait-timeout-seconds)
-     (gascity-serialize-maybe-string "dolt_lock_release_timeout"
-                                     dolt-lock-release-timeout))))
-
-;; `bindings' (a map of name to StorageBindingConfig) is reachable through
-;; `extra-config' until Phase 4 generates that record.
-(define-record-type* <gascity-storage-configuration>
-  gascity-storage-configuration
-  make-gascity-storage-configuration
-  gascity-storage-configuration?
-  (classes gascity-storage-configuration-classes
-           (default 'unset)))
-
-(define (gascity-storage-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-storage-configuration>."
-  (match-record config <gascity-storage-configuration> (classes)
-    (gascity-serialize-subtable "classes" classes
-                                gascity-storage-classes-configuration->toml)))
-
-(define-record-type* <gascity-storage-classes-configuration>
-  gascity-storage-classes-configuration
-  make-gascity-storage-classes-configuration
-  gascity-storage-classes-configuration?
-  (work       gascity-storage-classes-configuration-work
-              (default 'unset))
-  (graph      gascity-storage-classes-configuration-graph
-              (default 'unset))
-  (sessions   gascity-storage-classes-configuration-sessions
-              (default 'unset))
-  (messaging  gascity-storage-classes-configuration-messaging
-              (default 'unset))
-  (orders     gascity-storage-classes-configuration-orders
-              (default 'unset))
-  (nudges     gascity-storage-classes-configuration-nudges
-              (default 'unset)))
-
-(define (gascity-storage-classes-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-storage-classes-configuration>."
-  (match-record config <gascity-storage-classes-configuration>
-    (work graph sessions messaging orders nudges)
-    (append
-     (gascity-serialize-maybe-string "work" work)
-     (gascity-serialize-maybe-string "graph" graph)
-     (gascity-serialize-maybe-string "sessions" sessions)
-     (gascity-serialize-maybe-string "messaging" messaging)
-     (gascity-serialize-maybe-string "orders" orders)
-     (gascity-serialize-maybe-string "nudges" nudges))))
-
-(define-record-type* <gascity-beads-configuration>
-  gascity-beads-configuration
-  make-gascity-beads-configuration
-  gascity-beads-configuration?
-  (provider           gascity-beads-configuration-provider
-                      (default 'unset))
-  (backend            gascity-beads-configuration-backend
-                      (default 'unset))
-  (event-hooks?       gascity-beads-configuration-event-hooks?
-                      (default 'unset))
-  (bd-compatibility   gascity-beads-configuration-bd-compatibility
-                      (default 'unset))
-  (conditional-writes gascity-beads-configuration-conditional-writes
-                      (default 'unset))
-  (guarded-release    gascity-beads-configuration-guarded-release
-                      (default 'unset)))
-
-(define (gascity-beads-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-beads-configuration>."
-  (match-record config <gascity-beads-configuration>
-    (provider backend event-hooks? bd-compatibility conditional-writes
-              guarded-release)
-    (append
-     (gascity-serialize-maybe-string "provider" provider)
-     (gascity-serialize-maybe-string "backend" backend)
-     (gascity-serialize-maybe-boolean "event_hooks" event-hooks?)
-     (gascity-serialize-maybe-string "bd_compatibility" bd-compatibility)
-     (gascity-serialize-maybe-string "conditional_writes" conditional-writes)
-     (gascity-serialize-maybe-string "guarded_release" guarded-release))))
-
-(define-record-type* <gascity-session-configuration>
-  gascity-session-configuration
-  make-gascity-session-configuration
-  gascity-session-configuration?
-  (provider              gascity-session-configuration-provider
-                         (default 'unset))
-  (setup-timeout         gascity-session-configuration-setup-timeout
-                         (default 'unset))
-  (setup-max-timeout     gascity-session-configuration-setup-max-timeout
-                         (default 'unset))
-  (nudge-ready-timeout   gascity-session-configuration-nudge-ready-timeout
-                         (default 'unset))
-  (nudge-retry-interval  gascity-session-configuration-nudge-retry-interval
-                         (default 'unset))
-  (nudge-poll-interval   gascity-session-configuration-nudge-poll-interval
-                         (default 'unset))
-  (nudge-lock-timeout    gascity-session-configuration-nudge-lock-timeout
-                         (default 'unset))
-  (debounce-ms           gascity-session-configuration-debounce-ms
-                         (default 'unset))
-  (display-ms            gascity-session-configuration-display-ms
-                         (default 'unset))
-  (startup-timeout       gascity-session-configuration-startup-timeout
-                         (default 'unset))
-  (progress-stall-timeout gascity-session-configuration-progress-stall-timeout
-                          (default 'unset))
-  (claim-holder-stall-timeout
-   gascity-session-configuration-claim-holder-stall-timeout
-   (default 'unset))
-  (socket                gascity-session-configuration-socket
-                         (default 'unset))
-  (remote-match          gascity-session-configuration-remote-match
-                         (default 'unset)))
-
-(define (gascity-session-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-session-configuration>."
-  (match-record config <gascity-session-configuration>
-    (provider setup-timeout setup-max-timeout nudge-ready-timeout
-              nudge-retry-interval nudge-poll-interval nudge-lock-timeout
-              debounce-ms display-ms startup-timeout progress-stall-timeout
-              claim-holder-stall-timeout socket remote-match)
-    (append
-     (gascity-serialize-maybe-string "provider" provider)
-     (gascity-serialize-maybe-string "setup_timeout" setup-timeout)
-     (gascity-serialize-maybe-string "setup_max_timeout" setup-max-timeout)
-     (gascity-serialize-maybe-string "nudge_ready_timeout" nudge-ready-timeout)
-     (gascity-serialize-maybe-string "nudge_retry_interval"
-                                     nudge-retry-interval)
-     (gascity-serialize-maybe-string "nudge_poll_interval" nudge-poll-interval)
-     (gascity-serialize-maybe-string "nudge_lock_timeout" nudge-lock-timeout)
-     (gascity-serialize-maybe-integer "debounce_ms" debounce-ms)
-     (gascity-serialize-maybe-integer "display_ms" display-ms)
-     (gascity-serialize-maybe-string "startup_timeout" startup-timeout)
-     (gascity-serialize-maybe-string "progress_stall_timeout"
-                                     progress-stall-timeout)
-     (gascity-serialize-maybe-string "claim_holder_stall_timeout"
-                                     claim-holder-stall-timeout)
-     (gascity-serialize-maybe-string "socket" socket)
-     (gascity-serialize-maybe-string "remote_match" remote-match))))
-
-(define-record-type* <gascity-session-sleep-configuration>
-  gascity-session-sleep-configuration
-  make-gascity-session-sleep-configuration
-  gascity-session-sleep-configuration?
-  (interactive-resume gascity-session-sleep-configuration-interactive-resume
-                      (default 'unset))
-  (interactive-fresh  gascity-session-sleep-configuration-interactive-fresh
-                      (default 'unset))
-  (noninteractive     gascity-session-sleep-configuration-noninteractive
-                      (default 'unset)))
-
-(define (gascity-session-sleep-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-session-sleep-configuration>."
-  (match-record config <gascity-session-sleep-configuration>
-    (interactive-resume interactive-fresh noninteractive)
-    (append
-     (gascity-serialize-maybe-string "interactive_resume" interactive-resume)
-     (gascity-serialize-maybe-string "interactive_fresh" interactive-fresh)
-     (gascity-serialize-maybe-string "noninteractive" noninteractive))))
-
-(define-record-type* <gascity-upstream-configuration>
-  gascity-upstream-configuration
-  make-gascity-upstream-configuration
-  gascity-upstream-configuration?
-  (description     gascity-upstream-configuration-description
-                   (default 'unset))
-  (base-url        gascity-upstream-configuration-base-url
-                   (default 'unset))
-  (api-key         gascity-upstream-configuration-api-key
-                   (default 'unset))
-  (auth-token      gascity-upstream-configuration-auth-token
-                   (default 'unset))
-  (base-url-env    gascity-upstream-configuration-base-url-env
-                   (default 'unset))
-  (api-key-env     gascity-upstream-configuration-api-key-env
-                   (default 'unset))
-  (auth-token-env  gascity-upstream-configuration-auth-token-env
-                   (default 'unset))
-  (env             gascity-upstream-configuration-env
-                   (default 'unset)))
-
-(define (gascity-upstream-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-upstream-configuration>."
-  (match-record config <gascity-upstream-configuration>
-    (description base-url api-key auth-token base-url-env api-key-env
-                 auth-token-env env)
-    (append
-     (gascity-serialize-maybe-string "description" description)
-     (gascity-serialize-maybe-string "base_url" base-url)
-     (gascity-serialize-maybe-string "api_key" api-key)
-     (gascity-serialize-maybe-string "auth_token" auth-token)
-     (gascity-serialize-maybe-string "base_url_env" base-url-env)
-     (gascity-serialize-maybe-string "api_key_env" api-key-env)
-     (gascity-serialize-maybe-string "auth_token_env" auth-token-env)
-     (gascity-serialize-string-map "env" env))))
-
-(define-record-type* <gascity-model-pricing-configuration>
-  gascity-model-pricing-configuration
-  make-gascity-model-pricing-configuration
-  gascity-model-pricing-configuration?
-  (provider      gascity-model-pricing-configuration-provider)   ;string
-  (model         gascity-model-pricing-configuration-model)      ;string
-  (tier          gascity-model-pricing-configuration-tier
-                 (default 'unset))
-  (last-verified gascity-model-pricing-configuration-last-verified))
-
-(define (gascity-model-pricing-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-model-pricing-configuration>."
-  (match-record config <gascity-model-pricing-configuration>
-    (provider model tier last-verified)
-    (append
-     (gascity-serialize-string "provider" provider)
-     (gascity-serialize-string "model" model)
-     (gascity-serialize-subtable "tier" tier
-                                 gascity-pricing-tier-configuration->toml)
-     (gascity-serialize-string "last_verified" last-verified))))
-
-(define-record-type* <gascity-pricing-tier-configuration>
-  gascity-pricing-tier-configuration
-  make-gascity-pricing-tier-configuration
-  gascity-pricing-tier-configuration?
-  (prompt-usd-per-1m         gascity-pricing-tier-configuration-prompt-usd-per-1m)
-  (completion-usd-per-1m     gascity-pricing-tier-configuration-completion-usd-per-1m)
-  (cache-read-usd-per-1m     gascity-pricing-tier-configuration-cache-read-usd-per-1m)
-  (cache-creation-usd-per-1m gascity-pricing-tier-configuration-cache-creation-usd-per-1m))
-
-(define (gascity-pricing-tier-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-pricing-tier-configuration>."
-  (match-record config <gascity-pricing-tier-configuration>
-    (prompt-usd-per-1m completion-usd-per-1m cache-read-usd-per-1m
-                       cache-creation-usd-per-1m)
-    (append
-     (gascity-serialize-real "prompt_usd_per_1m" prompt-usd-per-1m)
-     (gascity-serialize-real "completion_usd_per_1m" completion-usd-per-1m)
-     (gascity-serialize-real "cache_read_usd_per_1m" cache-read-usd-per-1m)
-     (gascity-serialize-real "cache_creation_usd_per_1m"
-                             cache-creation-usd-per-1m))))
-
-
-;;;
-;;; Pack leaf records.
-;;;
-
-(define-record-type* <gascity-pack-requirement-configuration>
-  gascity-pack-requirement-configuration
-  make-gascity-pack-requirement-configuration
-  gascity-pack-requirement-configuration?
-  (scope gascity-pack-requirement-configuration-scope)   ;string
-  (agent gascity-pack-requirement-configuration-agent))  ;string
-
-(define (gascity-pack-requirement-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-pack-requirement-configuration>."
-  (match-record config <gascity-pack-requirement-configuration> (scope agent)
-    (append
-     (gascity-serialize-string "scope" scope)
-     (gascity-serialize-string "agent" agent))))
-
-;; The pack `[patches]' table holds only `[[patches.agent]]' entries; the
-;; city `<gascity-patches-configuration>' is the richer container.
-(define-record-type* <gascity-pack-patches-configuration>
-  gascity-pack-patches-configuration
-  make-gascity-pack-patches-configuration
-  gascity-pack-patches-configuration?
-  (agents gascity-pack-patches-configuration-agents
-          (default 'unset)))
-
-(define (gascity-pack-patches-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-pack-patches-configuration>."
-  (match-record config <gascity-pack-patches-configuration> (agents)
-    (gascity-serialize-subtables "agent" agents
-                                 gascity-agent-patch-configuration->toml)))
-
-(define-record-type* <gascity-pack-global-configuration>
-  gascity-pack-global-configuration
-  make-gascity-pack-global-configuration
-  gascity-pack-global-configuration?
-  (session-live gascity-pack-global-configuration-session-live
-                (default 'unset)))
-
-(define (gascity-pack-global-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-pack-global-configuration>."
-  (match-record config <gascity-pack-global-configuration> (session-live)
-    (gascity-serialize-list-of-strings "session_live" session-live)))
-
-(define-record-type* <gascity-pack-runtime-entry-configuration>
-  gascity-pack-runtime-entry-configuration
-  make-gascity-pack-runtime-entry-configuration
-  gascity-pack-runtime-entry-configuration?
-  (command         gascity-pack-runtime-entry-configuration-command)  ;string
-  (protocol        gascity-pack-runtime-entry-configuration-protocol
-                   (default 'unset))
-  (prompt-delivery gascity-pack-runtime-entry-configuration-prompt-delivery
-                   (default 'unset)))
-
-(define (gascity-pack-runtime-entry-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-pack-runtime-entry-configuration>."
-  (match-record config <gascity-pack-runtime-entry-configuration>
-    (command protocol prompt-delivery)
-    (append
-     (gascity-serialize-string-or-gexp "command" command)
-     (gascity-serialize-maybe-integer "protocol" protocol)
-     (gascity-serialize-maybe-string "prompt_delivery" prompt-delivery))))
-
-(define-record-type* <gascity-pack-doctor-entry-configuration>
-  gascity-pack-doctor-entry-configuration
-  make-gascity-pack-doctor-entry-configuration
-  gascity-pack-doctor-entry-configuration?
-  (name        gascity-pack-doctor-entry-configuration-name)   ;string
-  (script      gascity-pack-doctor-entry-configuration-script)  ;string
-  (description gascity-pack-doctor-entry-configuration-description
-               (default 'unset))
-  (fix         gascity-pack-doctor-entry-configuration-fix
-               (default 'unset))
-  (warmup?     gascity-pack-doctor-entry-configuration-warmup?
-               (default 'unset)))
-
-(define (gascity-pack-doctor-entry-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-pack-doctor-entry-configuration>."
-  (match-record config <gascity-pack-doctor-entry-configuration>
-    (name script description fix warmup?)
-    (append
-     (gascity-serialize-string "name" name)
-     (gascity-serialize-string-or-gexp "script" script)
-     (gascity-serialize-maybe-string "description" description)
-     (gascity-serialize-string-or-gexp "fix" fix)
-     (gascity-serialize-maybe-boolean "warmup" warmup?))))
-
-(define-record-type* <gascity-pack-command-entry-configuration>
-  gascity-pack-command-entry-configuration
-  make-gascity-pack-command-entry-configuration
-  gascity-pack-command-entry-configuration?
-  (name             gascity-pack-command-entry-configuration-name)  ;string
-  (description      gascity-pack-command-entry-configuration-description) ;string
-  (long-description gascity-pack-command-entry-configuration-long-description) ;string
-  (script           gascity-pack-command-entry-configuration-script)) ;string
-
-(define (gascity-pack-command-entry-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-pack-command-entry-configuration>."
-  (match-record config <gascity-pack-command-entry-configuration>
-    (name description long-description script)
-    (append
-     (gascity-serialize-string "name" name)
-     (gascity-serialize-string "description" description)
-     (gascity-serialize-string "long_description" long-description)
-     (gascity-serialize-string-or-gexp "script" script))))
 
 
 ;;;
@@ -3118,11 +980,53 @@ escape hatch notes above)."
   (gascity-document->string (gascity-supervisor-settings->toml-document config)
                             #f))
 
+(define %gascity-site-workspace-fields
+  ;; The `[workspace]' keys that are the machine-local identity of a city.
+  ;; Since schema 2 they live in `.gc/site.toml' (`workspace_name',
+  ;; `workspace_prefix'), where `gascity-city-site->toml-string' writes them
+  ;; and where they win over `city.toml' for every schema.
+  '("name" "prefix"))
+
+(define (gascity-strip-workspace-identity nodes)
+  "Return NODES, the generated nodes of a `city.toml', without the workspace
+identity: the `name' and `prefix' fields of its `[workspace]' table, and the
+table itself when nothing else is left in it.
+
+`gc' warns on every configuration load of a schema-2 city whose `city.toml'
+still carries them (\"workspace identity fields are deprecated in v2; move
+them to .gc/site.toml\"), reads `.gc/site.toml' first in any case, and ignores
+`[workspace].name' in the file `gc init --file' is given (it names the city
+after its directory).  This is what `gc doctor --fix' does to a `city.toml',
+and what `gascity-rig-configuration->city-toml' does to a rig `path'."
+  (filter-map
+   (lambda (node)
+     (if (and (toml-table? node)
+              (string=? "workspace" (toml-table-key node)))
+         (let ((kept (remove (lambda (child)
+                               (and (toml-field? child)
+                                    (member (toml-field-key child)
+                                            %gascity-site-workspace-fields)))
+                             (toml-table-nodes node))))
+           (and (pair? kept)
+                (apply toml-table "workspace" kept)))
+         node))
+   nodes))
+
 (define (gascity-city->toml-document config)
   "Return the `city.toml' <toml-document> of CONFIG, a
 <gascity-city-configuration>, with its `extra-config' layered over the
-generated nodes."
-  (let* ((nodes (gascity-city-configuration->toml config))
+generated nodes.  The workspace `name' and `prefix' are not part of it: they
+go to `.gc/site.toml' (see `gascity-strip-workspace-identity').  An
+`extra-config' `[workspace]' field is the operator's own text and is kept."
+  (let* ((nodes (gascity-strip-workspace-identity
+                 ;; An error raised below names the city first, then the
+                 ;; path the table serializers add (see
+                 ;; `gascity-call-with-context').
+                 (gascity-call-with-context
+                  (format #f "city '~a'"
+                          (gascity-city-configuration-name config))
+                  (lambda ()
+                    (gascity-city-configuration->toml config)))))
          (nodes (gascity-merge-extra-config
                  nodes (gascity-city-configuration-extra-config config))))
     (gascity-sanitize-and-validate nodes)
@@ -3137,7 +1041,25 @@ generated nodes."
 (define (gascity-pack->toml-document config)
   "Return the `pack.toml' <toml-document> of CONFIG, a
 <gascity-pack-configuration>."
-  (let ((nodes (gascity-pack-configuration->toml config)))
+  (let ((nodes (gascity-call-with-context
+                (let ((name (gascity-pack-configuration-name config)))
+                  (if (string? name)
+                      (format #f "pack '~a'" name)
+                      "pack"))
+                (lambda ()
+                  ;; gc does not load a `pack.toml' whose `[pack]' table
+                  ;; lacks a name or a schema, or has a schema it does not
+                  ;; know (`validatePackMeta').
+                  (gascity-validate-required-string
+                   "gascity-pack-configuration" "name"
+                   (gascity-pack-configuration-name config))
+                  (let ((schema (gascity-pack-configuration-schema config)))
+                    (unless (memv schema '(1 2))
+                      (raise (formatted-message
+                              (G_ "gascity: ~a: field 'schema' is required \
+and must be 1 or 2, got ~s")
+                              "gascity-pack-configuration" schema))))
+                  (gascity-pack-configuration->toml config)))))
     (gascity-sanitize-and-validate nodes)
     (apply toml-document nodes)))
 
@@ -3200,6 +1122,18 @@ generated nodes."
   "Return the user name the supervisor instance CONFIG runs as."
   (let ((user (gascity-supervisor-configuration-user config)))
     (if (eq? user 'unset) %gascity-user user)))
+
+(define (gascity-supervisor-user-name config)
+  "Return the name of the user the supervisor instance CONFIG runs as, for
+the programs and the environment the service generates: a string, or, for a
+`user' of `current', a gexp that looks the name of the running process's uid
+up where it runs.  The Home service uses `current': its supervisor runs as
+whoever owns the Home environment, which is not known when it is built (a
+home built by root or on another machine for that user)."
+  (let ((user (gascity-supervisor-user config)))
+    (if (eq? user 'current)
+        #~(passwd:name (getpwuid (getuid)))
+        user)))
 
 (define (gascity-supervisor-group config)
   "Return the group name the supervisor instance CONFIG runs as."
@@ -3276,29 +1210,6 @@ identity explicitly."
       (not (eq? (gascity-supervisor-configuration-dolt-user-email config)
                 'unset))))
 
-(define (gascity-json-string value)
-  "Return VALUE, a string, quoted and escaped as a JSON string."
-  (define (hex character)
-    (string-pad (number->string (char->integer character) 16) 4 #\0))
-  (string-append
-   "\""
-   (call-with-output-string
-    (lambda (port)
-      (string-for-each
-       (lambda (character)
-         (cond
-          ((char=? character #\") (display "\\\"" port))
-          ((char=? character #\\) (display "\\\\" port))
-          ((char=? character #\newline) (display "\\n" port))
-          ((char=? character #\return) (display "\\r" port))
-          ((char=? character #\tab) (display "\\t" port))
-          ((char<? character #\space)
-           (display "\\u" port)
-           (display (hex character) port))
-          (else (display character port))))
-       value)))
-   "\""))
-
 (define (gascity-dolt-config-global-json name email)
   "Return the text of a Dolt global configuration file (`config_global.json')
 that declares the commit author identity NAME and EMAIL.  Dolt reads it from
@@ -3316,21 +1227,27 @@ through `$DOLT_ROOT_PATH'/`$HOME', both pinned to the state directory."
   (string-append (gascity-supervisor-state-directory config)
                  "/.dolt/config_global.json"))
 
-(define (gascity-supervisor-dolt-config-global config installed?)
-  "Return the JSON text the activation must install as the supervisor instance
-CONFIG's `<state-directory>/.dolt/config_global.json', or #f when it must
-leave the existing file untouched.
+(define (gascity-supervisor-dolt-identity config)
+  "Return the Dolt commit author identity of the supervisor instance CONFIG
+as the alist of `config_global.json' keys and values the activation merges
+into that file: `user.name' and `user.email', the default identity standing
+in for a field that is unset."
+  `(("user.name" . ,(gascity-supervisor-dolt-user-name config))
+    ("user.email" . ,(gascity-supervisor-dolt-user-email config))))
 
-An explicit operator identity (`dolt-user-name' or `dolt-user-email', either
-one) is intent, so it is written even when INSTALLED? is true, the default
-identity filling whichever of the two is unset.  When both are unset the
-default identity is written only when no file exists yet: an existing file is
-an operator- or sops-provided identity and wins (no clobber)."
-  (if (and installed? (not (gascity-supervisor-dolt-identity-explicit? config)))
-      #f
-      (gascity-dolt-config-global-json
-       (gascity-supervisor-dolt-user-name config)
-       (gascity-supervisor-dolt-user-email config))))
+(define (gascity-supervisor-dolt-identity-defaults config)
+  "Return the keys of `gascity-supervisor-dolt-identity' that are only
+defaults for the supervisor instance CONFIG, i.e. whose field the operator
+left unset: the activation sets such a key when `config_global.json' has no
+value for it (genesis needs an identity) and leaves an existing value alone.
+A key that is not listed was declared, and is set whatever the file says."
+  (append
+   (if (eq? (gascity-supervisor-configuration-dolt-user-name config) 'unset)
+       '("user.name")
+       '())
+   (if (eq? (gascity-supervisor-configuration-dolt-user-email config) 'unset)
+       '("user.email")
+       '())))
 
 (define (gascity-supervisor-log-file config)
   "Return the log file of the supervisor instance CONFIG, named after its id."
@@ -3494,6 +1411,28 @@ order of first repetition."
                     (cons head duplicates)
                     duplicates))))))
 
+(define (gascity-describe-value value)
+  "Return a short description of VALUE for an error message: the type of a
+record instead of all its fields (a city record prints as hundreds of
+characters), the first elements of a list, and anything else as `write'
+shows it, cut at 60 characters."
+  (cond
+   ((and (record? value)
+         (not (file-like? value)))
+    (format #f "a ~a record"
+            (record-type-name (record-type-descriptor value))))
+   ((and (list? value) (pair? value))
+    (string-append
+     "a list of "
+     (string-join (map gascity-describe-value (take value (min 3 (length value))))
+                  ", ")
+     (if (> (length value) 3) ", ..." "")))
+   (else
+    (let ((text (format #f "~s" value)))
+      (if (> (string-length text) 60)
+          (string-append (string-take text 57) "...")
+          text)))))
+
 (define (gascity-supervisor-configurations value)
   "Return the normalized list of <gascity-supervisor-configuration> records
 the service VALUE stands for, validating it and filling in derived values.
@@ -3508,8 +1447,9 @@ more instances, every instance must set `port' explicitly (§4.1, §13.2)."
                (every gascity-supervisor-configuration? value))
     (raise (formatted-message
             (G_ "gascity: the service value must be a list of \
-<gascity-supervisor-configuration> records, got ~s")
-            value)))
+<gascity-supervisor-configuration> records, got ~a; write (list \
+(gascity-supervisor-configuration ...)) or use gascity-service-config")
+            (gascity-describe-value value))))
 
   (define configs
     (map (lambda (config)
@@ -3601,6 +1541,25 @@ letters, digits and `_'."
                                   (char=? character #\_)))
                             name)))))
 
+(define %gascity-reserved-environment-variables
+  ;; The variables of `gascity-supervisor-static-environment' that a field of
+  ;; the supervisor configuration decides, with the field to set instead.
+  ;; The others (USER, LOGNAME, GIT_TERMINAL_PROMPT,
+  ;; GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL, the CA bundle variables and
+  ;; GUIX_LOCPATH) have no field, so `environment-variables' may replace
+  ;; them.
+  '(("HOME" . "'home-directory'")
+    ("GC_HOME" . "'gc-home'")
+    ("XDG_RUNTIME_DIR" . "'gc-home'")
+    ("DOLT_ROOT_PATH" . "'state-directory'")
+    ("TMPDIR" . "'state-directory' (it is <state-directory>/tmp)")
+    ("PATH" . "'packages' and 'path-directories'")
+    ("GIT_CONFIG_GLOBAL" . "'git-config'")))
+
+(define (gascity-environment-variable-name entry)
+  "Return the name of ENTRY, a `NAME=value' string."
+  (substring entry 0 (string-index entry #\=)))
+
 (define (gascity-environment-variable? value)
   "Return #t when VALUE is a `NAME=value' environment-variable entry."
   (and (string? value)
@@ -3632,8 +1591,8 @@ broken supervisor or an unparseable `supervisor.toml' at boot."
   (define (check field value valid? expectation)
     (unless (valid? value)
       (raise (formatted-message
-              (G_ "gascity: ~a: '~a' must be ~a, got ~s")
-              name field expectation value))))
+              (G_ "gascity: ~a: '~a' must be ~a, got ~a")
+              name field expectation (gascity-describe-value value)))))
   (define (maybe valid?)
     (lambda (value) (or (eq? value 'unset) (valid? value))))
   (define (non-empty-string? value)
@@ -3672,11 +1631,46 @@ broken supervisor or an unparseable `supervisor.toml' at boot."
          (lambda (packages)
            (and (list? packages) (every file-like? packages)))
          "a list of packages or file-like objects")
+  (check 'path-directories
+         (gascity-supervisor-configuration-path-directories config)
+         (lambda (directories)
+           (and (list? directories)
+                (every (lambda (directory)
+                         ;; PATH has no way to quote its separator.
+                         (and (gascity-absolute-file-name? directory)
+                              (not (string-index directory #\:))))
+                       directories)))
+         "a list of absolute file names without ':'")
   (check 'environment-variables
          (gascity-supervisor-configuration-environment-variables config)
          (lambda (entries)
            (and (list? entries) (every gascity-environment-variable? entries)))
          "a list of \"NAME=value\" strings")
+  (let ((names (map gascity-environment-variable-name
+                    (gascity-supervisor-configuration-environment-variables
+                     config))))
+    ;; An entry replaces the service's own variable of the same name, in the
+    ;; supervisor and in the programs that provision it.  That is fine for a
+    ;; variable only the environment carries (USER, a CA bundle), and wrong
+    ;; for one a field also decides: the activation would go on using the
+    ;; field (it writes `supervisor.toml' below `gc-home', say) while the
+    ;; supervisor followed the variable.
+    (for-each
+     (lambda (variable)
+       (let ((owner (assoc-ref %gascity-reserved-environment-variables
+                               variable)))
+         (when owner
+           (raise (formatted-message
+                   (G_ "gascity: ~a: 'environment-variables' must not set \
+~a, which the service derives from ~a; set that instead")
+                   name variable owner)))))
+     names)
+    (let ((duplicates (gascity-find-duplicates names)))
+      (unless (null? duplicates)
+        (raise (formatted-message
+                (G_ "gascity: ~a: 'environment-variables' sets ~a more than \
+once")
+                name (car duplicates))))))
   ;; A literal secret must not reach the Shepherd environment (it would be
   ;; part of the system generation and the store); the `$VAR' references the
   ;; environment is meant to hold are not secrets, and the value itself
@@ -3717,9 +1711,130 @@ broken supervisor or an unparseable `supervisor.toml' at boot."
 give it a group of its own")
               name group))))
 
+  (gascity-validate-path-packages config)
+
   (for-each (lambda (city)
-              (gascity-validate-city config city))
+              (gascity-validate-city config city)
+              (gascity-validate-city-providers city))
             (gascity-supervisor-configuration-cities config)))
+
+(define (gascity-validate-path-packages config)
+  "Raise a `formatted-message' when the `packages' of the supervisor instance
+CONFIG list another build of a tool its `package' already puts on PATH.
+
+PATH starts with the `bin' directory of `package' and of everything it
+propagates (see `gascity-supervisor-path-packages'), so those always win: a
+stable `beads' or `dolt' listed next to `(package gascity-next)', which runs
+with a newer `bd' and `dolt', is shadowed and never runs.  That is the right
+outcome and a misleading configuration, so it is refused rather than left to
+be found out.
+
+\"Another build of the same tool\" is a package that is not one of those
+(`eq?') but has the home page of one.  Names would not do (`beads' against
+`beads-for-gascity-next', `dolt' against `dolt-next'), and what a package
+installs in `bin' is not known before it is built; variants of one project
+inherit its home page."
+  (let* ((name (gascity-supervisor-shepherd-service-name config))
+         (package (gascity-supervisor-configuration-package config))
+         (own (if (package? package)
+                  (cons package
+                        (filter-map gascity-input-package
+                                    (package-transitive-propagated-inputs
+                                     package)))
+                  '())))
+    (for-each
+     (lambda (extra)
+       (when (and (package? extra)
+                  (not (memq extra own))
+                  (package-home-page extra))
+         (let ((shadowing (find (lambda (candidate)
+                                  (equal? (package-home-page candidate)
+                                          (package-home-page extra)))
+                                own)))
+           (when shadowing
+             (raise (formatted-message
+                     (G_ "gascity: ~a: 'packages' lists ~a, but 'package' \
+(~a) already puts ~a first on PATH, so ~a would never run; drop it from \
+'packages' (the service adds 'package' and what it propagates itself), or \
+choose the 'package' that propagates the version you want")
+                     name
+                     (package-full-name extra "@")
+                     (package-full-name package "@")
+                     (package-full-name shadowing "@")
+                     (package-full-name extra "@")))))))
+     (gascity-supervisor-configuration-packages config))))
+
+(define (gascity-validate-city-providers city)
+  "Raise a `formatted-message' when CITY, a <gascity-city-configuration>,
+names a provider that nothing can declare.
+
+`gc' refuses a city whose `workspace.provider' (or the `provider' of an agent
+without a `start-command') is missing from the composed provider catalog
+(\"provider catalog is missing referenced providers\"): `gc init' then exits
+1, and the supervisor never starts.  A builtin name is no exception; it needs
+`[providers.NAME] base = \"builtin:NAME\"' too.  The catalog is composed from
+`city.toml', the city pack, its imports and the included fragments, so the
+check is certain only when CITY has none of those other sources: no `pack'
+(the one genesis then writes imports `core' and `bd', which declare no
+provider), no `imports', no `include' and no `extra-toml'.  Any other city is
+left to `gc'."
+  (define name (gascity-city-configuration-name city))
+
+  (define (unset-or-empty? value)
+    (or (eq? value 'unset) (null? value)))
+
+  (define declared
+    (append
+     (let ((providers (gascity-city-configuration-providers city)))
+       (if (and (list? providers) (every pair? providers))
+           (map car providers)
+           '()))
+     ;; `extra-config' may add `[providers.NAME]' tables.
+     (append-map
+      (lambda (node)
+        (if (and (toml-table? node)
+                 (string=? "providers" (toml-table-key node)))
+            (filter-map (lambda (child)
+                          (and (toml-table? child) (toml-table-key child)))
+                        (toml-table-nodes node))
+            '()))
+      (gascity-city-configuration-extra-config city))))
+
+  (define (check what provider)
+    (when (and (string? provider)
+               (not (string-null? (string-trim-both provider)))
+               (not (member provider declared)))
+      (raise (formatted-message
+              (G_ "gascity: city '~a': ~a names the provider ~s, which \
+'providers' does not declare; gc refuses such a city.  Add (providers (list \
+(cons ~s (gascity-provider-configuration (base \"builtin:~a\"))))) for a \
+provider gc ships, or a record with its 'command'")
+              name what provider provider provider))))
+
+  (when (and (eq? (gascity-city-configuration-pack city) 'unset)
+             (unset-or-empty? (gascity-city-configuration-imports city))
+             (unset-or-empty? (gascity-city-configuration-include city))
+             (not (gascity-city-configuration-extra-toml city)))
+    ;; Only the workspace can name a provider in such a city: its agents
+    ;; live in a pack (`gascity-validate-city' refuses `agents' in a city
+    ;; without a schema-1 pack).
+    (let ((workspace (gascity-city-configuration-workspace city)))
+      (when (gascity-workspace-configuration? workspace)
+        (check "'workspace'"
+               (gascity-workspace-configuration-provider workspace))))))
+
+(define (gascity-builtin-system-pack-include? include)
+  "Return #t if INCLUDE, an entry of the workspace `includes', names a builtin
+system pack, `.gc/system/packs/NAME': the one kind of entry gc still loads
+from a schema-2 city (`IsBuiltinSystemPackInclude')."
+  (and (string? include)
+       (let ((components (remove (lambda (component)
+                                   (member component '("" ".")))
+                                 (string-split (string-trim-both include)
+                                               #\/))))
+         (and (= 4 (length components))
+              (equal? (take components 3) '(".gc" "system" "packs"))
+              (not (string=? ".." (last components)))))))
 
 (define (gascity-validate-city config city)
   "Raise a `formatted-message' unless the service-level fields of CITY, a
@@ -3730,8 +1845,9 @@ formed."
   (define (check field value valid? expectation)
     (unless (valid? value)
       (raise (formatted-message
-              (G_ "gascity: ~a: city ~s: '~a' must be ~a, got ~s")
-              supervisor name field expectation value))))
+              (G_ "gascity: ~a: city ~s: '~a' must be ~a, got ~a")
+              supervisor name field expectation
+              (gascity-describe-value value)))))
   (define (maybe valid?)
     (lambda (value) (or (eq? value 'unset) (valid? value))))
 
@@ -3765,12 +1881,83 @@ formed."
 non-empty string, got ~s")
                      supervisor name rig-name)))
            (let ((path (gascity-rig-configuration-path rig)))
-             (unless (or (eq? path 'unset) (gascity-absolute-file-name? path))
+             ;; gc refuses to start a city with a rig that has no path
+             ;; (`ValidateRigs': "rig NAME: path is required").
+             (when (eq? path 'unset)
+               (raise (formatted-message
+                       (G_ "gascity: ~a: city ~s: rig ~s: 'path' is \
+required: gc does not start a city with a rig that has no path")
+                       supervisor name rig-name)))
+             (unless (gascity-absolute-file-name? path)
                (raise (formatted-message
                        (G_ "gascity: ~a: city ~s: rig ~s: 'path' must be \
 an absolute file name, got ~s")
                        supervisor name rig-name path))))))
-       rigs)))
+       rigs)
+      (let loop ((names (map gascity-rig-configuration-name rigs)))
+        (unless (null? names)
+          (when (member (car names) (cdr names))
+            (raise (formatted-message
+                    (G_ "gascity: ~a: city ~s: the rig ~s is declared more \
+than once")
+                    supervisor name (car names))))
+          (loop (cdr names))))
+      ;; gc compares the bead prefixes of the rigs without regard to case and
+      ;; refuses a collision.  Only explicit prefixes are compared here: gc
+      ;; derives the prefix of a rig that sets none from its name.
+      (let loop ((prefixes (filter-map
+                            (lambda (rig)
+                              (let ((prefix
+                                     (gascity-rig-configuration-prefix rig)))
+                                (and (string? prefix)
+                                     (not (string-null? prefix))
+                                     (string-downcase prefix))))
+                            rigs)))
+        (unless (null? prefixes)
+          (when (member (car prefixes) (cdr prefixes))
+            (raise (formatted-message
+                    (G_ "gascity: ~a: city ~s: two rigs have the prefix ~s; \
+gc requires distinct prefixes")
+                    supervisor name (car prefixes))))
+          (loop (cdr prefixes))))))
+
+  ;; The PackV1 surfaces of `city.toml'.  gc refuses to load a city that uses
+  ;; one of them next to a `pack.toml' of schema 2 or later
+  ;; (`LegacyV1SurfaceError': "PackV1 config surfaces are no longer
+  ;; supported"), and a city has such a `pack.toml' unless it declares a pack
+  ;; of schema 1: `gc init' writes one of schema 2.
+  (let* ((pack (gascity-city-configuration-pack city))
+         (schema-1? (and (gascity-pack-configuration? pack)
+                         (eqv? 1 (gascity-pack-configuration-schema pack))))
+         (workspace (gascity-city-configuration-workspace city))
+         (set-list (lambda (value)
+                     (if (and (list? value) (pair? value)) value '()))))
+    (unless schema-1?
+      (unless (null? (set-list (gascity-city-configuration-agents city)))
+        (raise (formatted-message
+                (G_ "gascity: ~a: city ~s: 'agents' emits [[agent]] tables \
+into city.toml, a PackV1 surface gc no longer loads; declare the agents in \
+the 'agents' field of the city's 'pack' record instead")
+                supervisor name)))
+      (when (gascity-workspace-configuration? workspace)
+        (let ((legacy
+               (remove gascity-builtin-system-pack-include?
+                       (set-list
+                        (gascity-workspace-configuration-includes workspace)))))
+          (unless (null? legacy)
+            (raise (formatted-message
+                    (G_ "gascity: ~a: city ~s: the workspace 'includes' ~s \
+are a PackV1 surface gc no longer loads; import the packs with the 'imports' \
+field of the city instead")
+                    supervisor name legacy))))
+        (unless (null? (set-list
+                        (gascity-workspace-configuration-default-rig-includes
+                         workspace)))
+          (raise (formatted-message
+                  (G_ "gascity: ~a: city ~s: the workspace \
+'default-rig-includes' is a PackV1 surface gc no longer loads; use the \
+'imports' of the city's 'defaults' record (defaults.rig.imports) instead")
+                  supervisor name))))))
 
   (gascity-validate-files city "files" (gascity-city-configuration-files city))
   (gascity-validate-files city "rig-files"
@@ -3899,7 +2086,9 @@ would be invisible and genesis would fail (§2.5)."
 
 (define (gascity-supervisor-tmp-directory config)
   "Return the private TMPDIR of the supervisor instance CONFIG,
-`<state-directory>/tmp', which the provision one-shot creates 0700."
+`<state-directory>/tmp', mode 0700: the activation creates it and prunes
+what is older than a week, and the programs that set the environment up
+create it too should it be missing."
   (string-append (gascity-supervisor-state-directory config) "/tmp"))
 
 (define %gascity-resolved-environment
@@ -3964,12 +2153,19 @@ and provision programs) both render this alist and
 `%gascity-resolved-environment', so the supervisor and the programs that
 provision it always agree."
   (let ((home (gascity-supervisor-home-directory config))
+        (user (gascity-supervisor-user-name config))
         (state (gascity-supervisor-state-directory config))
         (gc-home (gascity-supervisor-gc-home config))
         (packages (gascity-supervisor-path-packages config))
+        (directories (gascity-supervisor-configuration-path-directories config))
         (tmp (gascity-supervisor-tmp-directory config))
         (git-config (gascity-supervisor-configuration-git-config config)))
     `(("HOME" . ,home)
+      ;; Shepherd starts the supervisor with this environment and nothing
+      ;; else, so the account's name has to be put back: git falls back to it
+      ;; for an identity, and Claude Code and other tools read it.
+      ("USER" . ,user)
+      ("LOGNAME" . ,user)
       ;; Dolt reads its global configuration (the commit author identity the
       ;; activation materializes) from `$DOLT_ROOT_PATH/.dolt', so the
       ;; variable stays pinned to the state directory even when the
@@ -3980,10 +2176,14 @@ provision it always agree."
       ;; touches the host socket (§16.2).
       ("XDG_RUNTIME_DIR" . ,gc-home)
       ("GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL" . "1")
+      ;; The package bin directories, then `path-directories': a package
+      ;; always wins over a directory whose contents the service does not
+      ;; know.
       ("PATH" . ,#~(string-join
                     (list #$@(map (lambda (package)
                                     (file-append package "/bin"))
-                                  packages))
+                                  packages)
+                          #$@directories)
                     ":"))
       ("TMPDIR" . ,tmp)
       ;; A git that wants a password fails instead of hanging an agent.
@@ -4002,29 +2202,50 @@ as a gexp lowering to the `NAME=value' string the Shepherd environment wants."
         (string-append name "=" value)
         #~(string-append #$name "=" #$value))))
 
+(define (gascity-supervisor-extra-environment-names config)
+  "Return the names the operator's `environment-variables' of the supervisor
+instance CONFIG set.  Such an entry replaces the service's own entry of the
+same name: an environment that held both would leave the winner to whichever
+duplicate each program happens to read first."
+  (map gascity-environment-variable-name
+       (gascity-supervisor-configuration-environment-variables config)))
+
+(define (gascity-supervisor-own-environment config)
+  "Return the entries of `gascity-supervisor-static-environment' for the
+supervisor instance CONFIG that its `environment-variables' do not override."
+  (let ((overridden (gascity-supervisor-extra-environment-names config)))
+    (remove (lambda (entry) (member (car entry) overridden))
+            (gascity-supervisor-static-environment config))))
+
 (define (gascity-supervisor-environment config)
   "Return a gexp lowering to the Shepherd environment-variables list of the
 supervisor instance CONFIG: the entries of
-`gascity-supervisor-static-environment' (HOME, DOLT_ROOT_PATH, GC_HOME,
-XDG_RUNTIME_DIR, GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL, PATH, a private
-TMPDIR, GIT_TERMINAL_PROMPT=0 and GIT_CONFIG_GLOBAL when `git-config' is set),
-the entries resolved at startup (`%gascity-resolved-environment': the CA
-bundle variables and GUIX_LOCPATH), and the operator's non-secret
-`environment-variables'."
-  (let ((extra (gascity-supervisor-configuration-environment-variables config)))
+`gascity-supervisor-static-environment' (HOME, USER, LOGNAME, DOLT_ROOT_PATH,
+GC_HOME, XDG_RUNTIME_DIR, GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL, PATH, a
+private TMPDIR, GIT_TERMINAL_PROMPT=0 and GIT_CONFIG_GLOBAL when `git-config'
+is set), the entries resolved at startup (`%gascity-resolved-environment': the
+CA bundle variables and GUIX_LOCPATH), and the operator's non-secret
+`environment-variables'.  An `environment-variables' entry replaces the
+service's entry of the same name, so every name appears once."
+  (let ((extra (gascity-supervisor-configuration-environment-variables config))
+        (overridden (gascity-supervisor-extra-environment-names config)))
     #~(append
        (list #$@(map gascity-supervisor-environment-entry
-                     (gascity-supervisor-static-environment config)))
+                     (gascity-supervisor-own-environment config)))
+       ;; Guile core only: this runs in the Shepherd process.
        (map (lambda (entry)
               (string-append (car entry) "=" (cdr entry)))
-            #$%gascity-resolved-environment)
+            (filter (lambda (entry)
+                      (not (member (car entry) '#$overridden)))
+                    #$%gascity-resolved-environment))
        (list #$@extra))))
 
 (define (gascity-supervisor-program-environment config)
   "Return a gexp that sets up, in the program running it, the same
 environment `gascity-supervisor-environment' hands the supervisor: the
 entries of `gascity-supervisor-static-environment', the entries resolved at
-startup (`%gascity-resolved-environment') and a private TMPDIR created 0700."
+startup (`%gascity-resolved-environment'), the operator's
+`environment-variables' over both, and a private TMPDIR created 0700."
   #~(begin
       #$@(map (lambda (entry)
                 #~(setenv #$(car entry) #$(cdr entry)))
@@ -4032,6 +2253,13 @@ startup (`%gascity-resolved-environment') and a private TMPDIR created 0700."
       (for-each (lambda (entry)
                   (setenv (car entry) (cdr entry)))
                 #$%gascity-resolved-environment)
+      ;; Last, so that they win, as they do in the supervisor's environment.
+      (for-each (lambda (entry)
+                  (let ((equals (string-index entry #\=)))
+                    (setenv (substring entry 0 equals)
+                            (substring entry (+ equals 1)))))
+                '#$(gascity-supervisor-configuration-environment-variables
+                    config))
       ;; A private TMPDIR, so the agents' temporary files never land in the
       ;; shared /tmp.  The supervisor's environment points at it.
       (let ((tmp #$(gascity-supervisor-tmp-directory config)))
@@ -4067,7 +2295,7 @@ follows symbolic links.
 
 The Home activation passes CHOWN? #f: it runs as the user that owns the Home
 environment, so it writes everything in-process."
-  (let ((user (gascity-supervisor-user config))
+  (let ((user (gascity-supervisor-user-name config))
         (group (gascity-supervisor-group config))
         (state-directory (gascity-supervisor-state-directory config))
         (log-directory (gascity-supervisor-log-directory config))
@@ -4076,9 +2304,9 @@ environment, so it writes everything in-process."
         (gc-home (gascity-supervisor-gc-home config))
         (supervisor-toml (gascity-supervisor-toml-string config))
         (dolt-config-file (gascity-supervisor-dolt-config-file config))
-        (dolt-config (gascity-supervisor-dolt-config-global config #f))
-        (dolt-identity-explicit?
-         (gascity-supervisor-dolt-identity-explicit? config))
+        (dolt-identity (gascity-supervisor-dolt-identity config))
+        (dolt-identity-defaults
+         (gascity-supervisor-dolt-identity-defaults config))
         (cities (gascity-supervisor-cities config)))
     (program-file
      "gascity-activation"
@@ -4374,18 +2602,22 @@ environment, so it writes everything in-process."
              ;; Dolt requires a commit author identity, and `gc init' of a
              ;; managed bd store fails at genesis without one.  It reads
              ;; `$DOLT_ROOT_PATH/.dolt/config_global.json' (pinned to the
-             ;; state directory).  The same decision as
-             ;; `gascity-supervisor-dolt-config-global': an explicit operator
-             ;; identity always wins, while the default identity is written
-             ;; only when no file exists yet, so an operator- or
-             ;; sops-provided file is never clobbered.
+             ;; state directory).  Dolt keeps other settings in that file,
+             ;; its SQL server identity (`sqlserver.global.server_uuid')
+             ;; among them, so the identity is merged into the file and never
+             ;; replaces it: a declared field always wins, and a field left
+             ;; unset is only a default for a file that has no value for it.
+             ;; A file that already holds what it should (an operator- or
+             ;; sops-provided identity, when nothing is declared) is not
+             ;; touched, and one that is a symbolic link is never written.
              (let ((dolt-config-file #$dolt-config-file))
-               (when (or #$dolt-identity-explicit?
-                         (not (file-exists? dolt-config-file)))
-                 ;; The service user owns the `.dolt' directory: Dolt writes
-                 ;; its event/telemetry data to `<state>/.dolt/eventsData'.
-                 (ensure-directory (dirname dolt-config-file))
-                 (install-file dolt-config-file #$dolt-config #o600)))
+               ;; The service user owns the `.dolt' directory: Dolt writes
+               ;; its event/telemetry data to `<state>/.dolt/eventsData'.
+               (ensure-directory (dirname dolt-config-file))
+               (gascity-install-json-object
+                dolt-config-file '#$dolt-identity warn
+                #:keep-existing '#$dolt-identity-defaults
+                #:mode #o600))
 
              #$@(append-map
                  (lambda (city)
@@ -4592,12 +2824,10 @@ A rerun whose inputs still match short-circuits; a reconfigure that changes
 any of them recomputes a different stamp and provisions again.  Exit code 2
 from `gc init' is also treated as success, so a system provisioned by an
 earlier generation (with no stamp yet) upgrades without a spurious failure."
-  (let ((user (gascity-supervisor-user config))
-        (state-directory (gascity-supervisor-state-directory config))
+  (let ((user (gascity-supervisor-user-name config))
         (gc-home (gascity-supervisor-gc-home config))
         (gc (file-append (gascity-supervisor-configuration-package config)
                          "/bin/gc"))
-        (packages (gascity-supervisor-path-packages config))
         (cities (gascity-supervisor-cities config)))
     (program-file
      "gascity-provision"
@@ -4758,6 +2988,21 @@ earlier generation (with no stamp yet) upgrades without a spurious failure."
              (let ((code (status:exit-val status)))
                (and (integer? code) (= code 2))))
 
+           (define (adopt-store? directory)
+             ;; A split-storage city keeps its sessions, mail and workflows
+             ;; in `.gc/store', and a `gc' that knows such stores refuses to
+             ;; initialize a directory that holds one, lest a new city serve
+             ;; an old one's state.  It only gets that far when the runtime
+             ;; scaffold is gone (otherwise it answers "already
+             ;; initialized"), and then the city declared for this directory
+             ;; is the one the store belongs to, so genesis adopts it.  An
+             ;; older `gc' (the stable package) has neither the refusal nor
+             ;; the flag, and fails on a flag it does not know: ask it.
+             (and (file-exists? (string-append directory "/.gc/store"))
+                  (not (file-exists?
+                        (string-append directory "/.gc/runtime")))
+                  (gascity-gc-init-supports? gc "--adopt-store")))
+
            (define manifest (provision-manifest))
 
            (if (provision-complete? manifest)
@@ -4777,17 +3022,31 @@ skipping")
                                     site #o600)
                       (when genesis?
                         (let ((status
-                               (system* gc "init"
-                                        "--file"
-                                        (string-append directory "/city.toml")
-                                        "--preserve-existing"
-                                        "--no-start"
-                                        "--skip-provider-readiness"
-                                        directory)))
+                               (apply
+                                system* gc "init"
+                                "--file"
+                                (string-append directory "/city.toml")
+                                "--preserve-existing"
+                                "--no-start"
+                                "--skip-provider-readiness"
+                                (append
+                                 (if (adopt-store? directory)
+                                     (begin
+                                       (log "~a holds a store (.gc/store) \
+but no runtime scaffold; initializing over it with --adopt-store" directory)
+                                       '("--adopt-store"))
+                                     '())
+                                 (list directory)))))
                           (unless (or (zero? status)
                                       (already-initialized? status))
                             (fail "gc init failed for city ~a (exit ~a)"
-                                  name (status:exit-val status)))))))
+                                  name (status:exit-val status))))
+                        ;; `gc init' rewrites the workspace identity of the
+                        ;; site binding: it names the city after its
+                        ;; directory, whatever the binding said.  Put the
+                        ;; declared one back.
+                        (install-file (string-append directory "/.gc/site.toml")
+                                      site #o600))))
                   city-entries)
 
                  (let* ((original (if (file-exists? registry)

@@ -34,6 +34,33 @@ SUFFIXES = .scm .go
 .scm.go:
 	$(AM_V_GEN)$(top_builddir)/pre-inst-env $(GUILE_TOOLS) compile $(GUILE_WARNINGS) -L "$(top_srcdir)/modules" -o "$@" "$<"
 
+# The suffix rule rebuilds a module when its own source changes.  Guile also
+# inlines small procedures and expands macros of the modules a module
+# imports, so a compiled Gas City module is stale when one of those changes
+# (a helper of fields.scm lives on, in its old form, in records.go).  These
+# prerequisites follow the `#:use-module' graph of the Gas City modules.
+gascity_dir = modules/r0man/guix/services/gascity
+
+$(gascity_dir)/fields.go: modules/r0man/guix/toml.scm
+
+$(gascity_dir)/records/operations.go $(gascity_dir)/records/services.go: \
+  modules/r0man/guix/toml.scm $(gascity_dir)/fields.scm
+
+$(gascity_dir)/records.go: \
+  modules/r0man/guix/toml.scm $(gascity_dir)/fields.scm \
+  $(gascity_dir)/records/operations.scm
+
+modules/r0man/guix/services/gascity.go: \
+  modules/r0man/guix/toml.scm $(gascity_dir)/fields.scm \
+  $(gascity_dir)/records.scm $(gascity_dir)/records/operations.scm \
+  $(gascity_dir)/records/services.scm $(gascity_dir)/script.scm
+
+modules/r0man/guix/home/services/gascity.go: \
+  modules/r0man/guix/services/gascity.scm modules/r0man/guix/toml.scm \
+  $(gascity_dir)/fields.scm $(gascity_dir)/records.scm \
+  $(gascity_dir)/records/operations.scm $(gascity_dir)/records/services.scm \
+  $(gascity_dir)/script.scm
+
 NOCOMP_SOURCES = \
   modules/r0man/guix/files/gnu-head.svg
 
@@ -65,7 +92,10 @@ SOURCES = \
   modules/r0man/guix/packages/terminals.scm \
   modules/r0man/guix/packages/wm.scm \
   modules/r0man/guix/services/gascity.scm \
+  modules/r0man/guix/services/gascity/fields.scm \
   modules/r0man/guix/services/gascity/records.scm \
+  modules/r0man/guix/services/gascity/records/operations.scm \
+  modules/r0man/guix/services/gascity/records/services.scm \
   modules/r0man/guix/services/gascity/script.scm \
   modules/r0man/guix/services/github-actions.scm \
   modules/r0man/guix/services/github-actions-vm.scm \
@@ -90,6 +120,8 @@ UNIT_TESTS = \
   tests/r0man/guix/services/gascity-lifecycle.scm \
   tests/r0man/guix/services/gascity-home.scm \
   tests/r0man/guix/services/gascity-records.scm \
+  tests/r0man/guix/services/gascity-records-operations.scm \
+  tests/r0man/guix/services/gascity-records-services.scm \
   tests/r0man/guix/services/gascity-toml.scm \
   tests/r0man/guix/services/smoke.scm
 
@@ -102,12 +134,6 @@ SYSTEM_TEST_FILES = \
   tests/r0man/guix/services/github-actions-vm-system.scm
 
 TESTS = $(UNIT_TESTS)
-
-# `make check' also guards the generated record module against schema drift:
-# `records.scm' is a pure function of docs/reference/schema/*.json, and a
-# stale copy would silently expose fields the service no longer has (or miss
-# new ones).  The check is cheap (no build, no network).
-check-local: check-gascity-records
 
 TEST_EXTENSIONS = .scm
 SCM_LOG_DRIVER =                                                \
@@ -139,7 +165,6 @@ EXTRA_DIST =					\
   scripts/gascity-home-container			\
   scripts/gascity-system-container		\
   scripts/github-actions-vm-smoke-test		\
-  scripts/generate-gascity-records.scm		\
   docs/gascity-service.org				\
   docs/reference/schema/city-schema.json		\
   docs/reference/schema/pack-schema.json		\
@@ -168,28 +193,83 @@ check-system:
 	fi
 .PHONY: check-system
 
-# Regenerate the committed module of Gas City leaf records from the JSON
-# schemas under docs/reference/schema/.  The generator resolves its own
-# location, so the default output is the committed module in the source tree.
-generate-gascity-records:
-	$(AM_V_GEN)$(GUILE) --no-auto-compile \
-	  "$(top_srcdir)/scripts/generate-gascity-records.scm"
-.PHONY: generate-gascity-records
+# The Gas City JSON schemas under docs/reference/schema/ are copies of the ones
+# in the source of the service's default `gc' package (the `package' default of
+# <gascity-supervisor-configuration>); the records test checks the hand-written
+# records against them.  Both targets build that source with `guix build -S',
+# which needs the Guix daemon, so they are deliberately NOT part of
+# `make check'.
+GASCITY_SCHEMA_PACKAGE = gascity-next
+GASCITY_SCHEMAS = city-schema.json pack-schema.json
+gascity_schema_dir = docs/reference/schema
 
-# CI regeneration check: regenerate to a temporary file and fail when the
-# committed module has drifted from the schemas.
-check-gascity-records:
-	$(AM_V_GEN)tmp="$$(mktemp)";					\
-	trap 'rm -f "$$tmp"' EXIT;					\
-	$(GUILE) --no-auto-compile					\
-	  "$(top_srcdir)/scripts/generate-gascity-records.scm" "$$tmp";	\
-	if diff -u "$(top_srcdir)/modules/r0man/guix/services/gascity/records.scm" "$$tmp"; then \
-	  echo "check-gascity-records: committed module is up to date";	\
-	else									\
-	  echo "check-gascity-records: DRIFT; run 'make generate-gascity-records'";\
-	  exit 1;							\
-	fi
-.PHONY: check-gascity-records
+# A GASCITY_SOURCE from the environment is used as it is, for the reason
+# `check-gascity-gc' takes GASCITY_GC (see below): the `guix' of the
+# development shell may be another revision than the one that knows the
+# channel's packages.  Resolve it with the outer guix:
+#
+#   GASCITY_SOURCE="$(guix build -L modules -S gascity-next)" \
+#     guix shell -D -f ./guix.scm -- make check-gascity-schemas
+gascity_schema_source =							\
+  source="$${GASCITY_SOURCE:-}";					\
+  if test -z "$$source"; then						\
+    source="$$(guix build -L "$(abs_top_srcdir)/modules"		\
+                 -S $(GASCITY_SCHEMA_PACKAGE))" || exit 1;		\
+  fi;									\
+  test -d "$$source/$(gascity_schema_dir)" || {				\
+    echo "$$source: no $(gascity_schema_dir) directory" >&2; exit 1; }
+
+check-gascity-schemas:
+	@$(gascity_schema_source);					\
+	status=0;							\
+	for schema in $(GASCITY_SCHEMAS); do				\
+	  diff -u "$(top_srcdir)/$(gascity_schema_dir)/$$schema"	\
+	    "$$source/$(gascity_schema_dir)/$$schema" || status=1;	\
+	done;								\
+	if test $$status -eq 0; then					\
+	  echo "check-gascity-schemas: the schemas match $(GASCITY_SCHEMA_PACKAGE)"; \
+	else								\
+	  echo "check-gascity-schemas: DRIFT from $(GASCITY_SCHEMA_PACKAGE);" \
+	       "run 'make update-gascity-schemas'" >&2;			\
+	fi;								\
+	exit $$status
+.PHONY: check-gascity-schemas
+
+# The records test loads a maximal city in the real `gc', but only in the gc
+# the records model; with another gc on PATH, or none, it skips those tests.
+# This target builds that gc and runs the test with it, and fails when the
+# tests cannot run (GASCITY_GC_REQUIRED turns the skip into a failure).  Like
+# the schema targets it needs the Guix daemon, so it is not part of
+# `make check'.
+#
+# The `guix' of the development shell is the one ./guix.scm provides, which
+# may be another revision than the one that built the channel's packages and
+# would then build gc from scratch.  So a GASCITY_GC from the environment is
+# used as it is; build it with the outer guix:
+#
+#   GASCITY_GC="$(guix build -L modules gascity-next)/bin/gc" \
+#     guix shell -D -f ./guix.scm -- make check-gascity-gc
+check-gascity-gc:
+	@gc="$${GASCITY_GC:-}";						\
+	if test -z "$$gc"; then						\
+	  gc="$$(guix build -L "$(abs_top_srcdir)/modules"		\
+	           $(GASCITY_SCHEMA_PACKAGE))/bin/gc" || exit 1;	\
+	fi;								\
+	test -x "$$gc" || { echo "$$gc: not executable" >&2; exit 1; };	\
+	echo "check-gascity-gc: validating with $$gc";			\
+	GASCITY_GC="$$gc" GASCITY_GC_REQUIRED=1				\
+	  $(MAKE) $(AM_MAKEFLAGS) check					\
+	    TESTS=tests/r0man/guix/services/gascity-records.scm
+.PHONY: check-gascity-gc
+
+update-gascity-schemas:
+	@$(gascity_schema_source);					\
+	for schema in $(GASCITY_SCHEMAS); do				\
+	  install -m 644 "$$source/$(gascity_schema_dir)/$$schema"	\
+	    "$(top_srcdir)/$(gascity_schema_dir)/$$schema" || exit 1;	\
+	done;								\
+	echo "update-gascity-schemas: copied the schemas of $(GASCITY_SCHEMA_PACKAGE)"
+.PHONY: update-gascity-schemas
 
 # Opt-in container smoke test for the Home Gas City service.  It builds and
 # runs examples/gascity/home.scm with `guix home container', which needs the
