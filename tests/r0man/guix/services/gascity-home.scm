@@ -244,6 +244,46 @@ A #f VALUE unsets NAME.  The previous environment is restored afterwards."
    (service-named 'home-gascity-provision
                   (home-shepherd-services (list (supervisor))))))
 
+;; The Home supervisor runs as the user that owns the Home environment, so
+;; its USER and LOGNAME name that user, whatever the `user' field says and
+;; whoever builds the home: the name is looked up where the supervisor starts.
+(test-equal "USER and LOGNAME are looked up when the Home supervisor starts"
+  (let ((me (passwd:name (getpwuid (getuid)))))
+    (list 'current '(passwd:name (getpwuid (getuid))) me me))
+  ;; The builder's environment must not leak in.
+  (with-environment '(("USER" . "builder") ("LOGNAME" . "builder"))
+    (lambda ()
+      (let* ((config (car (home-gascity-supervisor-configurations
+                           (list (gascity-supervisor-configuration
+                                  (port 8372)
+                                  (user "gascity"))))))
+             (environment (gascity-supervisor-static-environment config))
+             (user (assoc-ref environment "USER")))
+        (list (gascity-supervisor-user config)
+              (gexp->approximate-sexp user)
+              (eval (gexp->approximate-sexp user) (current-module))
+              (eval (gexp->approximate-sexp (assoc-ref environment "LOGNAME"))
+                    (current-module)))))))
+
+(test-assert "the Home Shepherd environment computes USER and LOGNAME itself"
+  (let ((source (format #f "~s"
+                        (let deep ((thing (shepherd-service-start
+                                           (service-named
+                                            'home-gascity-supervisor
+                                            (home-shepherd-services
+                                             (list (supervisor)))))))
+                          (cond ((gexp? thing)
+                                 (deep (gexp->approximate-sexp thing)))
+                                ((pair? thing)
+                                 (cons (deep (car thing)) (deep (cdr thing))))
+                                (else thing))))))
+    (and (string-contains
+          source
+          "(string-append \"USER\" \"=\" (passwd:name (getpwuid (getuid))))")
+         (string-contains
+          source
+          "(string-append \"LOGNAME\" \"=\" (passwd:name (getpwuid (getuid))))"))))
+
 (test-assert "the home supervisor start drops #:user"
   (let ((service (service-named 'home-gascity-supervisor
                                 (home-shepherd-services (list (supervisor))))))

@@ -28,17 +28,18 @@
    (state-directory "/mnt/gascity/state")
    (log-directory "/mnt/gascity/log")))
 
-(define %program
-  ;; The activation program, as a file that plain `guile' can run.
+(define (activation-program config name)
+  "Return the activation program of CONFIG as a file that plain `guile' can
+run; NAME tells the files of one test run apart."
   (let ((file (string-append (or (getenv "TMPDIR") "/tmp")
-                             "/gascity-activation-test-"
+                             "/gascity-activation-test-" name "-"
                              (number->string (getpid)) ".scm")))
     (call-with-output-file file
       (lambda (port)
         (write (let loop ((thing (gexp->approximate-sexp
                                   (program-file-gexp
                                    (gascity-supervisor-activation-program
-                                    %config)))))
+                                    config)))))
                  ;; Approximate nested gexps too.  The `gc' executable and
                  ;; the packages on PATH cannot be approximated; they are
                  ;; never run here.
@@ -53,15 +54,26 @@
                port)))
     file))
 
+(define %program
+  (activation-program %config "default"))
+
+(define %identity-program
+  ;; The same instance with a declared Dolt identity.
+  (activation-program (gascity-supervisor-configuration
+                       (inherit %config)
+                       (dolt-user-name "Alice Liddell")
+                       (dolt-user-email "alice@example.com"))
+                      "identity"))
+
 (define %guix-modules
   ;; The directory holding (guix build utils), the program's only import.
   (let ((utils (search-path %load-path "guix/build/utils.scm")))
     (dirname (dirname (dirname utils)))))
 
-(define (run-scenario setup report)
-  "Run the activation program in a fresh namespace after the shell commands
-SETUP, then the shell commands REPORT.  Return the combined output, which
-starts with a `status=N' line for the program's exit status."
+(define* (run-scenario setup report #:optional (program %program))
+  "Run the activation program PROGRAM in a fresh namespace after the shell
+commands SETUP, then the shell commands REPORT.  Return the combined output,
+which starts with a `status=N' line for the program's exit status."
   (let* ((script
           (string-append
            "set -e\n"
@@ -71,7 +83,7 @@ starts with a `status=N' line for the program's exit status."
            "chmod 600 /mnt/target/file\n"
            setup "\n"
            "set +e\n"
-           "guile --no-auto-compile -L " %guix-modules " " %program
+           "guile --no-auto-compile -L " %guix-modules " " program
            " >/dev/null 2>&1\n"
            "echo status=$?\n"
            report "\n"))
@@ -120,6 +132,39 @@ starts with a `status=N' line for the program's exit status."
                           "supervisor.toml nobody nogroup 600 regular")
          (string-contains output
                           "config_global.json nobody nogroup 600 regular"))))
+
+(test-group "a declared Dolt identity and the file Dolt wrote"
+  ;; Dolt keeps its SQL server identity in the same file; the service user
+  ;; owns it, and root must merge into it as that user.
+  (define dolt-file "/mnt/gascity/state/.dolt/config_global.json")
+
+  (define output
+    (run-scenario
+     (string-append
+      "mkdir -p /mnt/gascity/state/.dolt\n"
+      "printf '%s' '{\"sqlserver.global.server_uuid\":\"e53ad8f5\","
+      "\"user.email\":\"old@example.com\",\"user.name\":\"Old\"}' > "
+      dolt-file "\n"
+      "chmod 644 " dolt-file "\n"
+      "chown -R 65534:997 /mnt/gascity/state\n")
+     (string-append (stat-line dolt-file) "\n"
+                    "cat " dolt-file "\n"
+                    "ls -A /mnt/gascity/state/.dolt")
+     %identity-program))
+
+  (test-assert "it succeeds"
+    (string-contains output "status=0"))
+  (test-assert "the server_uuid Dolt wrote survives"
+    (string-contains output "\"sqlserver.global.server_uuid\": \"e53ad8f5\""))
+  (test-assert "the declared identity replaces the old one"
+    (and (string-contains output "\"user.name\": \"Alice Liddell\"")
+         (string-contains output "\"user.email\": \"alice@example.com\"")
+         (not (string-contains output "old@example.com"))))
+  (test-assert "the file stays the service user's, mode 0600"
+    (string-contains output "config_global.json nobody nogroup 600 regular"))
+  (test-assert "no temporary or backup file is left behind"
+    (not (or (string-contains output "gascity-new")
+             (string-contains output "unparseable")))))
 
 (test-group "a symbolic link planted below the state directory"
   (define output
@@ -192,3 +237,4 @@ starts with a `status=N' line for the program's exit status."
 (test-end "gascity-activation")
 
 (delete-file %program)
+(delete-file %identity-program)
