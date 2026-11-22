@@ -166,6 +166,15 @@
           (test-assert "the gascity account exists"
             (marionette-eval '(zero? (system* "id" "gascity")) marionette))
 
+          ;; tmux's `default-shell' falls back to the login shell, so with
+          ;; `nologin' every agent pane would exit 1 at once.
+          (test-assert "the gascity account's login shell runs commands"
+            (marionette-eval
+             '(let ((shell (passwd:shell (getpwnam "gascity"))))
+                (and (not (string-suffix? "nologin" shell))
+                     (zero? (system* shell "-c" "exit 0"))))
+             marionette))
+
           (test-assert "create-account? #f does not duplicate the OS account"
             (marionette-eval
              '(begin

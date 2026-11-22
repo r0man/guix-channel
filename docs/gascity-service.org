@@ -19,8 +19,11 @@ The service layers:
 - =r0man guix toml= — the TOML intermediate representation and emitter the
   serializers build on, and the constructors the =extra-config= escape hatch
   uses.
-- =r0man guix services gascity records= — the *generated* leaf-record surface,
-  produced from the committed Gas City JSON schemas.  See [[#generated-records]].
+- =r0man guix services gascity records= — the records for the tables below the
+  document roots (workspace, agents, rigs, daemon, ...), and =r0man guix
+  services gascity fields= — the field conventions and serializer helpers they
+  are written with.  The service module re-exports both.  See
+  [[#record-modules]].
 
 * Overview
 
@@ -83,13 +86,40 @@ user):
 | =dolt-user-name= | =Gas City= |
 | =dolt-user-email= | =gascity@localhost= |
 
-- Setting *either* field is explicit intent: the file is rewritten, the unset
-  field filled with the default above.
-- When *both* are unset the default identity is written only if no file exists
-  yet; an existing file (an operator- or sops-provided identity) is left
-  untouched, so the service never clobbers it.
-- The write is compare-and-write, so an unchanged reconfigure does not touch
-  the file.
+Dolt keeps other settings in the same file -- its SQL server identity
+(=sqlserver.global.server_uuid=) among them -- so the activation never replaces
+the file: it reads it, sets the identity keys (=user.name=, =user.email=) and
+writes it back with every other key and value exactly as it found them.
+
+- A field you *set* is explicit intent: its key is set to that value, also in
+  an existing file.
+- A field you leave *unset* is only a default: its key gets the default above
+  when the file has no value for it (the key is missing, blank or not a
+  string), and an existing value is kept.  So setting only =dolt-user-name=
+  changes the name and leaves the e-mail the file has.
+- When *both* are unset, a file that already has a name and an e-mail (an
+  operator- or sops-provided identity) is not touched.  A file that lacks
+  one -- Dolt created it for its =server_uuid= alone, say -- gets the default
+  for what is missing, because genesis fails without an identity.
+- The file is written only when the result differs (a file =dolt= wrote that
+  already holds the identity is neither reformatted nor chmod-ed), =0600=,
+  through a temporary file that is flushed to disk and renamed into place.
+- A =config_global.json= that is a *symbolic link* belongs to whoever made the
+  link (a secrets manager that recreates it would otherwise flip-flop with
+  the activation).  The activation reads through it, as the service user, and
+  never replaces it or writes to its target: when the target lacks the
+  identity it says so in its output and leaves both alone.  Put the identity
+  where the link points.
+- A missing or empty file becomes a file with the identity alone.  A file that
+  is not a JSON object cannot be merged into, and Dolt cannot read it either:
+  the activation renames it to =config_global.json.unparseable-<seconds>=,
+  says so in its output, and writes a new file with the identity.  It is never
+  deleted.
+
+The merge is not locked against =dolt= itself: a =dolt config --global= that
+runs in the very moment of a reconfigure can lose its change.  Dolt only
+writes the file for that command and when a SQL server first generates its
+=server_uuid=.
 
 The provision one-shot and the supervisor environment pin =DOLT_ROOT_PATH=
 explicitly to the state directory, which is where the identity file lives; the
@@ -120,38 +150,137 @@ named cities.
 
 * Gas City docs -> Guix records
 
-Every record's accessor is named =gascity-<record>-<field>=, and the field is
-the TOML key with =_= replaced by =-=.  Declaration order in the record is
-emission order in the generated TOML.
+Every key of gc's =city.toml= and =pack.toml= has a field in a hand-written
+record: one record per Gas City configuration type.  Every record's accessor
+is named =gascity-<record>-configuration-<field>=, and the field is the TOML
+key with =_= replaced by =-=.  Field order is the declaration order of the Go
+struct, which is the emission order of the generated TOML.
 
-** Field-type conventions
+** Conventions
 
-| Convention | Scheme type | Emission |
-|------------+-------------+----------|
-| optional scalar | ='unset= | nothing |
-| optional string | string or ='unset= | =key = "value"= |
-| maybe-string-or-gexp | string, gexp or ='unset= | =key = "..."=, gexp spliced verbatim between the quotes |
-| tri-state boolean | ='unset=, =#t= or =#f= | nothing, =true= or =false= |
-| maybe boolean | ='unset=, =#t= or =#f= | nothing, =true= or =false= |
-| integer / real | exact / inexact number or ='unset= | decimal |
-| list of strings | Scheme list, default ='()= | =key = ["a", "b"]= |
-| string map | alist ='(("K" . "v") ...)= | =key = { K = "v", ... }= |
+| Convention | Scheme value | Emission |
+|------------+--------------+----------|
+| absent | ='unset= | nothing |
+| string | string | =key = "value"= |
+| string or gexp | string or gexp | =key = "..."=, a gexp spliced verbatim between the quotes |
+| boolean | =#t= or =#f= | =true= or =false= |
+| integer | exact integer | decimal |
+| real | any real number (an exact one, =15= or =3/10=, is converted) | TOML float |
+| list of strings | Scheme list | =key = ["a", "b"]= |
+| string map | alist =(("K" . "v") ...)= | =key = { K = "v", ... }= |
+| nested table | a record | =[key]= |
+| array of tables | list of records | =[[key]]= |
+| named tables | alist =(("name" . record) ...)= | =[key.name]= |
 
-- ='unset= is the absent marker; an absent field emits nothing, so Gas City
-  applies its own default.  This is what makes tri-state booleans and
-  presence-aware patches work.
-- Predicates =gascity-tri-state?=, =gascity-maybe-string?= and
-  =gascity-maybe-string-or-gexp?= test these shapes.
-- Strings that may embed a store path (commands, scripts) are typed
-  =maybe-string-or-gexp=: a gexp is a first-class TOML value kind and is spliced
-  verbatim between the surrounding quotes.  Only literal fragments are escaped
-  at build time; a spliced gexp must not need further escaping.
-- Array tables that Gas City spells in the singular (=[[agent]]=,
-  =[[named_session]]=, =[[rigs]]=) get a *plural* record field (=agents=,
-  =named-sessions=, =rigs=); the TOML key is unchanged.
-- Maps keyed by a name (=providers=, =upstreams=, =imports=, and the pack's
-  =runtimes=) are alists of =(name . record)=, e.g.
+- *Unset.*  ='unset= is the absent marker.  An optional field defaults to it
+  and then emits nothing, so Gas City applies its own default.  A field
+  without a default is one gc requires; leaving it out is an error when the
+  configuration is built.
+- *Booleans.*  A boolean field ends in =?=.  ='unset=, =#t= and =#f= are
+  three different things: an explicit =#f= is emitted as =false=, which
+  matters for the keys gc reads as a tri-state (=nil= meaning "inherit" or
+  "default") and for presence-aware patches.  Three fields predate the =?=
+  rule and keep their names: =formula-v2= of the daemon record, and
+  =emits-permission-warning= and =inject-assigned-skills= of the provider and
+  agent records.
+- *Plurals.*  Array tables that Gas City spells in the singular (=[[agent]]=,
+  =[[named_session]]=, =[[service]]=, =[[webhook]]=, =[[doctor.check]]=, ...)
+  get a *plural* record field (=agents=, =named-sessions=, =services=,
+  =webhooks=, =checks=); the TOML key is unchanged.  The full list of fields
+  that are not simply their key with =-= for =_=:
+
+  | TOML | Record field |
+  |------+--------------|
+  | =[[agent]]=, =[[patches.agent]]= | =agents= |
+  | =[[named_session]]=, =[[patches.named_session]]= | =named-sessions= |
+  | =[[service]]= | =services= |
+  | =[[webhook]]= | =webhooks= |
+  | =[webhooks]= (the operator's webhook policy) | =webhook-policy= |
+  | =[[webhook.rule]]= | =rules= |
+  | =[[doctor.check]]= | =checks= |
+  | =[[github.pr_monitor]]= | =pr-monitors= |
+  | =[[patches.github_pr_monitor]]= | =github-pr-monitors= |
+  | =[[extmsg.default_route]]= | =default-routes= |
+  | =[[webhooks.jwt_policy]]= | =jwt-policies= |
+  | =[[webhooks.rate_limit.override]]= | =overrides= |
+  | =_replace= of a provider patch | =replace?= |
+
+  Mind =webhooks= against =webhook-policy=: gc has both a =[[webhook]]=
+  array and a =[webhooks]= table, so the plural field cannot be named after
+  the table.
+- *Overrides and patches.*  Two of gc's own asymmetries show through.  An
+  agent override (=[[rigs.overrides]]=) names its target with =agent=, an
+  agent patch (=[[patches.agent]]=) with =name=.  And a rig takes agent
+  overrides under two keys, =overrides= and =patches=, both lists of
+  =<gascity-agent-override-configuration>=: =patches= is gc's newer name for
+  the same thing and wins when both are set, so use one of them.
+- *Maps.*  Maps keyed by a name (=providers=, =upstreams=, =imports=,
+  =runtimes=, =[storage.bindings]=, =[beads.policies]=) are alists of
+  =(name . record)=, e.g.
   =(providers (list (cons "claude" (gascity-provider-configuration ...))))=.
+- *Commands.*  Strings that may hold a command line, a script or an
+  executable (things you may want to point at a store item) take a gexp as
+  well as a string.  Only literal fragments are escaped at build time; a
+  spliced gexp must not need further escaping.
+- *Secrets.*  No field takes a literal secret.  A field names an environment
+  variable (=secret-env=, =api-key-env=, =webhook-secret-env=) or holds a
+  =$VAR= reference; see [[#secrets]].
+- *Enums.*  A key with a closed value set is checked against it exactly:
+  write the canonical lower-case value.  gc itself trims and folds case for
+  some of these keys (=session_reconciler=, =work_ladder=, the =[beads]= and
+  =[ops]= modes, =visibility=, =scope=, =target=); the records do not, so that
+  one spelling is in use.
+- *The empty string.*  For most string keys gc reads =""= as unset, and the
+  records then accept it and emit it.  Where gc does not, neither do the
+  records: =scope= of a pack requirement must be ="city"= or ="rig"=, and
+  =beads_proxied_idle_timeout= of a rig is an unparseable timeout when empty.
+  Prefer leaving a field ='unset=.
+- *Stricter than gc, on purpose.*  For a number of keys gc only warns about a
+  value it does not know and falls back to its default (an unparseable
+  duration, an unknown =work_ladder=, =nudge_dispatcher= or bead policy
+  =storage=).  The records refuse such a value when the configuration is
+  built: a typo should not quietly become a default.  They do not refuse a
+  value gc honours as a distinct setting.
+- *Deprecated keys.*  A key gc still loads but warns about is kept and marked
+  deprecated in the field reference; it is not refused.  A PackV1 surface gc
+  no longer loads at all (see the city record below) is refused.
+- *Durations.*  Duration keys are checked with the parser gc uses for the key:
+  - most are Go durations (=time.ParseDuration=): ="30s"=, ="5m"=, ="1h30m"=,
+    ="1.5h"=.  There is *no day unit*: ="2d"= is rejected, write ="48h"=;
+  - =delete_after_close= of a bead policy also takes whole days: ="2d"=,
+    ="1d12h"=;
+  - =sleep_after_idle= and the =[session_sleep]= keys take a Go duration or
+    ="off"=;
+  - =proxied_idle_timeout= and =beads_proxied_idle_timeout= take ="0"=
+    (never) or at least ="1m"=.
+- *Validation.*  A record checks what gc itself rejects or misreads and what
+  is cheap and certain to check, when the system or home is built.  An error
+  says where it is and what is wrong: the city or pack, the path of tables
+  down to the failing record (an array element by its index and name, a named
+  table by its name), the record, the TOML key, what is allowed and the
+  offending value:
+
+  #+begin_example
+  gascity: city 'burningswell': rigs[0] 'burningswell-cl': overrides[1]
+  'gap-analyst': gascity-agent-override-configuration: field 'wake_mode'
+  must be one of "resume", "fresh", got "warm"
+  #+end_example
+
+  An error names the TOML key, since that is what the gc documentation and
+  gc's own messages use.  Where the record field is spelled differently (the
+  table above), it names the field as well: =field 'rule' (record field
+  'rules') must be a list of records=.  A value that is not the record a
+  field expects is reported the same way (=field 'verify' must be a
+  <gascity-webhook-verify-configuration> record=), as are two entries of one
+  name where gc requires them to be distinct (agents of a directory, named
+  sessions, services, webhooks, rigs and their prefixes, pull-request
+  monitors, named tables).  The field reference below lists the checks.
+
+  Two errors come from Guix's record macro before any of this runs, and are
+  terser: =missing field initializers (agent)= means a required field was
+  left out, and =extraneous field initializers (suspended)= means the record
+  has no field of that name, usually because a boolean is spelled with a =?=
+  (=suspended?=) or an array field is plural (=rules=, not =rule=).
 
 ** Service and identity records
 
@@ -163,7 +292,7 @@ account, the directories and the paths.  Its =settings= field owns the
 | Field | Accessor | Role |
 |-------+----------+------|
 | =id= | =gascity-supervisor-configuration-id= | unique; suffixes the Shepherd service, log file and socket |
-| =package= | =gascity-supervisor-configuration-package= | the =gc= package (default =gascity-next=) |
+| =package= | =gascity-supervisor-configuration-package= | the =gc= package (default =gascity-next=, which the records model; see [[*Which gc]]) |
 | =user= | =gascity-supervisor-configuration-user= | account (system only; default =gascity=) |
 | =group= | =gascity-supervisor-configuration-group= | group (system only; default =gascity=) |
 | =create-account?= | =gascity-supervisor-configuration-create-account?= | declare the user and its groups (system only; default =#t=); see below |
@@ -174,8 +303,9 @@ account, the directories and the paths.  Its =settings= field owns the
 | =bind= | =gascity-supervisor-configuration-bind= | API bind (default =127.0.0.1=) |
 | =port= | =gascity-supervisor-configuration-port= | API port (required when >1 instance; else 8372) |
 | =settings= | =gascity-supervisor-configuration-settings= | =<gascity-supervisor-settings-configuration>= |
-| =packages= | =gascity-supervisor-configuration-packages= | extra packages on the supervisor =PATH= |
-| =environment-variables= | =gascity-supervisor-configuration-environment-variables= | non-secret ="KEY=value"= strings |
+| =packages= | =gascity-supervisor-configuration-packages= | *extra* packages on the supervisor =PATH=.  Do not list =gc=, =bd= or =dolt=: =package= and everything it propagates are on =PATH= already, first (see [[#supervisor-path]]) |
+| =path-directories= | =gascity-supervisor-configuration-path-directories= | absolute directories appended to =PATH= after the package =bin= directories (default ='()=); see [[#supervisor-environment]] |
+| =environment-variables= | =gascity-supervisor-configuration-environment-variables= | non-secret ="KEY=value"= strings, each name once; an entry replaces the service's own variable of that name, except those a field decides (see [[#supervisor-environment]]) |
 | =secrets-file= | =gascity-supervisor-configuration-secrets-file= | dotenv file (default =<gc-home>/secrets.env=); see [[#secrets]] |
 | =shepherd-requirement= | =gascity-supervisor-configuration-shepherd-requirement= | extra Shepherd services the provision one-shot and the supervisor require (default ='()=) |
 | =git-config= | =gascity-supervisor-configuration-git-config= | read-only git config (file-like or file name), exported as =GIT_CONFIG_GLOBAL=; see [[*GitHub identity]] |
@@ -258,11 +388,11 @@ fields (emitted):
 | =extra-config= | =gascity-city-configuration-extra-config= | layered over the generated nodes |
 | =extra-toml= | =gascity-city-configuration-extra-toml= | appended verbatim |
 | =include= | =gascity-city-configuration-include= | =include = [...] = |
-| =workspace= | =gascity-city-configuration-workspace= | =[workspace]= |
+| =workspace= | =gascity-city-configuration-workspace= | =[workspace]=, except =name= and =prefix=, which go to =.gc/site.toml= (see [[#workspace-identity]]) |
 | =providers= | =gascity-city-configuration-providers= | =[providers.<name>]= |
 | =upstreams= | =gascity-city-configuration-upstreams= | =[upstreams.<name>]= |
 | =imports= | =gascity-city-configuration-imports= | =[imports.<binding>]= |
-| =agents= | =gascity-city-configuration-agents= | =[[agent]]= |
+| =agents= | =gascity-city-configuration-agents= | =[[agent]]=; *PackV1 only*, see below |
 | =named-sessions= | =gascity-city-configuration-named-sessions= | =[[named_session]]= |
 | =rigs= | =gascity-city-configuration-rigs= | =[[rigs]]= |
 | =patches= | =gascity-city-configuration-patches= | =[patches]= |
@@ -270,11 +400,44 @@ fields (emitted):
 | =dolt= | =gascity-city-configuration-dolt= | =[dolt]= |
 | =storage= | =gascity-city-configuration-storage= | =[storage]= |
 | =beads= | =gascity-city-configuration-beads= | =[beads]= |
+| =ops= | =gascity-city-configuration-ops= | =[ops]= |
 | =session= | =gascity-city-configuration-session= | =[session]= |
+| =mail= | =gascity-city-configuration-mail= | =[mail]= |
+| =events= | =gascity-city-configuration-events= | =[events]= |
+| =usage= | =gascity-city-configuration-usage= | =[usage]= |
+| =formulas= | =gascity-city-configuration-formulas= | =[formulas]= (legacy; no key) |
+| =orders= | =gascity-city-configuration-orders= | =[orders]= |
+| =api= | =gascity-city-configuration-api= | =[api]= |
+| =chat-sessions= | =gascity-city-configuration-chat-sessions= | =[chat_sessions]= |
 | =session-sleep= | =gascity-city-configuration-session-sleep= | =[session_sleep]= |
+| =convergence= | =gascity-city-configuration-convergence= | =[convergence]= |
+| =doctor= | =gascity-city-configuration-doctor= | =[doctor]= |
+| =maintenance= | =gascity-city-configuration-maintenance= | =[maintenance]= |
+| =services= | =gascity-city-configuration-services= | =[[service]]=; distinct names and state roots |
+| =webhooks= | =gascity-city-configuration-webhooks= | =[[webhook]]=; distinct names |
+| =webhook-policy= | =gascity-city-configuration-webhook-policy= | =[webhooks]= |
+| =github= | =gascity-city-configuration-github= | =[github]= |
+| =extmsg= | =gascity-city-configuration-extmsg= | =[extmsg]= |
 | =defaults= | =gascity-city-configuration-defaults= | =[defaults]= |
 | =agent-defaults= | =gascity-city-configuration-agent-defaults= | =[agent_defaults]= |
 | =pricing= | =gascity-city-configuration-pricing= | =[[pricing]]= |
+
+*PackV1 surfaces.*  Three things that =city.toml= could once hold are no
+longer loaded by gc from a city whose =pack.toml= has schema 2 or later, which
+is every city unless it declares a =pack= of schema 1 (=gc init= writes a
+schema-2 =pack.toml=): gc stops with "PackV1 config surfaces are no longer
+supported".  The fields exist because the schema has the keys, but the service
+refuses them when the system or home is built, and says where the thing
+belongs now:
+
+| Field | Refused unless the city's pack has schema 1 | Use instead |
+|-------+----------------------------------------------+-------------|
+| =agents= of the city | any agent | =agents= of the city's =pack= record |
+| =includes= of the workspace | any entry but a builtin system pack, =.gc/system/packs/NAME= | =imports= of the city |
+| =default-rig-includes= of the workspace | any entry | =defaults= of the city (=[defaults.rig.imports]=) |
+
+A rig must have a =path=, and rig names are distinct: gc does not start a
+city otherwise.
 
 The pack record (=gascity-pack-configuration=) owns =pack.toml=.  Its
 =name=, =schema=, =version=, =requires-gc=, =description=, =includes= and
@@ -293,6 +456,8 @@ The pack record (=gascity-pack-configuration=) owns =pack.toml=.  Its
 | =agent-defaults= | =gascity-pack-configuration-agent-defaults= | =[agent_defaults]= |
 | =agents= | =gascity-pack-configuration-agents= | =[[agent]]= |
 | =named-sessions= | =gascity-pack-configuration-named-sessions= | =[[named_session]]= |
+| =services= | =gascity-pack-configuration-services= | =[[service]]=; distinct names |
+| =webhooks= | =gascity-pack-configuration-webhooks= | =[[webhook]]=; distinct names |
 | =providers= | =gascity-pack-configuration-providers= | =[providers.<name>]= |
 | =upstreams= | =gascity-pack-configuration-upstreams= | =[upstreams.<name>]= |
 | =runtimes= | =gascity-pack-configuration-runtimes= | =[runtimes.<name>]= |
@@ -302,60 +467,1180 @@ The pack record (=gascity-pack-configuration=) owns =pack.toml=.  Its
 | =global= | =gascity-pack-configuration-global= | =[global]= |
 | =pricing= | =gascity-pack-configuration-pricing= | =[[pricing]]= |
 
-The remaining hand-written leaf records (each =gascity-<name>-configuration=
-with =gascity-<name>-configuration-<field>= accessors) are:
+The records for the tables below the two documents are listed in the
+[[#field-reference][field reference]].
 
-| Record | TOML | Notes |
-|--------+------+-------|
-| =<gascity-workspace-configuration>= | =[workspace]= | =name=, =prefix=, =provider=, =timezone=, =start-command= (gexp), =suspended?=, =suspended-on-start?=, =max-active-sessions=, =session-template=, =install-agent-hooks=, =global-fragments=, =includes=, =default-rig-includes=, =env= |
-| =<gascity-provider-configuration>= | =[providers.<name>]= | =base= inheritance; =command= /= =acp-command= are gexps; =env= and =option-defaults= are string maps; =emits-permission-warning= is tri-state |
-| =<gascity-provider-patch-configuration>= | =[[patches.providers]]= | patch fields plus =replace?= |
-| =<gascity-import-configuration>= | =[imports.<binding>]= | =source= (required), =version= (semver or =sha:<hex>=) |
-| =<gascity-agent-configuration>= | =[[agent]]= | =name= (required); see the worked example; ~55 fields (dir, scope, provider, prompt-template, inject-fragments, option-defaults, env, idle-timeout, ...) |
-| =<gascity-agent-defaults-configuration>= | =[agent_defaults]= | =provider=, =model=, =upstream=, =wake-mode=, =allow-overlay=, =allow-env-override=, =append-fragments=, =skills=, =mcp= |
-| =<gascity-agent-override-configuration>= | =[[rigs.overrides]]= | the override/append surface; =env-remove=, =*-append= fields |
-| =<gascity-agent-patch-configuration>= | =[[patches.agent]]= | the patch surface; =name= (required) |
-| =<gascity-named-session-configuration>= | =[[named_session]]= | =template= (required) |
-| =<gascity-rig-configuration>= | =[[rigs]]= | =name= (required); =path= is a gexp; =formula-vars= is a string map; =overrides=/=patches= lists |
-| =<gascity-rig-patch-configuration>= | =[[patches.rigs]]= | |
-| =<gascity-patches-configuration>= | =[patches]= | =agents= (=[[patches.agent]]=), =rigs=, =providers= |
-| =<gascity-pack-defaults-configuration>= | =[defaults]= | =rig= |
-| =<gascity-pack-rig-defaults-configuration>= | =[defaults.rig]= | =imports= |
-| =<gascity-daemon-configuration>= | =[daemon]= | =patrol-interval=, =max-restarts=, =restart-window=, =shutdown-timeout=, =formula-v2= (tri-state), ... |
-| =<gascity-dolt-configuration>= | =[dolt]= | =port=, =host=, =auto-gc-enabled?=, ... |
-| =<gascity-storage-configuration>= | =[storage]= | =classes= (bindings reachable via =extra-config=) |
-| =<gascity-storage-classes-configuration>= | =[storage.classes]= | =work=, =graph=, =sessions=, =messaging=, =orders=, =nudges= |
-| =<gascity-beads-configuration>= | =[beads]= | =provider=, =backend=, =event-hooks?=, ... |
-| =<gascity-session-configuration>= | =[session]= | =provider=, =socket=, =-*-timeout= fields |
-| =<gascity-session-sleep-configuration>= | =[session_sleep]= | =interactive-resume=, =interactive-fresh=, =noninteractive= |
-| =<gascity-upstream-configuration>= | =[upstreams.<name>]= | =api-key=/=auth-token= are =$VAR= references, never literals |
-| =<gascity-model-pricing-configuration>= | =[[pricing]]= | =provider=, =model= (required), =tier=, =last-verified= |
-| =<gascity-pricing-tier-configuration>= | =[[pricing.tier]]= | real-valued $-per-1M fields |
-| =<gascity-pack-requirement-configuration>= | =[[pack.requires]]= | =scope=, =agent= |
-| =<gascity-pack-patches-configuration>= | =[patches]= (pack) | =agents= |
-| =<gascity-pack-global-configuration>= | =[global]= | =session-live= |
-| =<gascity-pack-runtime-entry-configuration>= | =[runtimes.<name>]= | =command= (gexp), =protocol=, =prompt-delivery= |
-| =<gascity-pack-doctor-entry-configuration>= | =[[doctor]]= | =name=, =script= (gexp), =fix= (gexp), =warmup?= |
-| =<gascity-pack-command-entry-configuration>= | =[[commands]]= | =name=, =description=, =long-description=, =script= (gexp) |
+** Field reference
+:PROPERTIES:
+:CUSTOM_ID: field-reference
+:END:
 
-** The generated leaf records
+One table per record, in the order of =city.toml=: the TOML key, the record
+field (its accessor is =gascity-<record>-configuration-<field>=), the type of
+a set value, and what the record checks.  Every field but a /required/ one
+defaults to ='unset=.  The comment above each field in the module says what
+unset means, that is, gc's default.
 
-Every documented field of Gas City's =City= and =Pack= schemas is mirrored by a
-*generated* leaf record in =modules/r0man/guix/services/gascity/records.scm=,
-module =(r0man guix services gascity records)=.  That file is generated from the
-committed schemas =docs/reference/schema/{city,pack}-schema.json= by
-=scripts/generate-gascity-records.scm=; regenerate it with =make
-generate-gascity-records= and check it with =make check-gascity-records=.  Do
-not edit it by hand.
+*** =gascity-workspace-configuration= --- =[workspace]=
 
-The generated records follow the same conventions: the module is
-=(r0man guix services gascity records)=, each record is
-=<gascity-<name>-configuration>= with =gascity-<name>-configuration-<field>=
-accessors, every field defaults to ='unset=, and the leaf records whose
-hand-written sibling lives in =gascity.scm= exist in both (the hand-written one
-is the Phase-2 subset the service itself needs).  When you need a field the
-hand-written records do not expose, import the generated module, or reach the
-key through =extra-config=.
+Module =(r0man guix services gascity records)=; schema type =Workspace=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =name= | =name= | string |  |
+| =prefix= | =prefix= | string |  |
+| =provider= | =provider= | string |  |
+| =timezone= | =timezone= | string |  |
+| =start_command= | =start-command= | string or gexp | deprecated: gc warns; use the =start-command= of each agent |
+| =suspended= | =suspended?= | boolean | deprecated: gc warns whenever the key is present, also for =#f= |
+| =suspended_on_start= | =suspended-on-start?= | boolean |  |
+| =max_active_sessions= | =max-active-sessions= | integer |  |
+| =session_template= | =session-template= | string |  |
+| =install_agent_hooks= | =install-agent-hooks= | list of strings | deprecated: gc warns; set it per agent |
+| =global_fragments= | =global-fragments= | list of strings | deprecated: gc warns; use =append-fragments= of the agent defaults |
+| =includes= | =includes= | list of strings | PackV1 only: refused in a schema-2 city, except =.gc/system/packs/NAME=; use the city =imports= |
+| =default_rig_includes= | =default-rig-includes= | list of strings | PackV1 only: refused in a schema-2 city; use =defaults= (=[defaults.rig.imports]=) |
+| =env= | =env= | alist of strings |  |
+
+*** =gascity-provider-configuration= --- =[providers.NAME]=
+
+Module =(r0man guix services gascity records)=; schema type =ProviderSpec=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =base= | =base= | string |  |
+| =display_name= | =display-name= | string |  |
+| =command= | =command= | string or gexp |  |
+| =args= | =args= | list of strings |  |
+| =args_append= | =args-append= | list of strings |  |
+| =options_schema= | =options-schema= | list of =<gascity-provider-option-configuration>= |  |
+| =options_schema_merge= | =options-schema-merge= | string | one of "replace", "by_key" |
+| =prompt_mode= | =prompt-mode= | string | one of "arg", "flag", "none" |
+| =prompt_flag= | =prompt-flag= | string |  |
+| =ready_delay_ms= | =ready-delay-ms= | integer | at least 0 |
+| =ready_prompt_prefix= | =ready-prompt-prefix= | string |  |
+| =not_ready_markers= | =not-ready-markers= | list of strings |  |
+| =process_names= | =process-names= | list of strings |  |
+| =emits_permission_warning= | =emits-permission-warning= | boolean |  |
+| =accept_startup_dialogs= | =accept-startup-dialogs?= | boolean |  |
+| =env= | =env= | alist of strings |  |
+| =path_check= | =path-check= | string or gexp |  |
+| =supports_acp= | =supports-acp?= | boolean |  |
+| =supports_hooks= | =supports-hooks?= | boolean |  |
+| =instructions_file= | =instructions-file= | string |  |
+| =resume_flag= | =resume-flag= | string |  |
+| =resume_style= | =resume-style= | string |  |
+| =resume_command= | =resume-command= | string or gexp |  |
+| =session_id_flag= | =session-id-flag= | string |  |
+| =fork_flag= | =fork-flag= | string |  |
+| =permission_modes= | =permission-modes= | alist of strings |  |
+| =option_defaults= | =option-defaults= | alist of strings |  |
+| =upstream_env= | =upstream-env= | =<gascity-upstream-env-binding-configuration>= |  |
+| =program_status= | =program-status= | =<gascity-program-status-binding-configuration>= |  |
+| =print_args= | =print-args= | list of strings |  |
+| =title_model= | =title-model= | string |  |
+| =acp_command= | =acp-command= | string or gexp |  |
+| =acp_args= | =acp-args= | list of strings |  |
+
+*** =gascity-provider-option-configuration= --- =[[providers.NAME.options_schema]]=
+
+Module =(r0man guix services gascity records)=; schema type =ProviderOption=. Only =key= is required: an entry that removes an inherited option (=omit?=) carries nothing else.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =key= | =key= | string | required; not blank |
+| =label= | =label= | string |  |
+| =type= | =type= | string |  |
+| =default= | =default= | string |  |
+| =choices= | =choices= | list of =<gascity-option-choice-configuration>= |  |
+| =flag_template= | =flag-template= | list of strings |  |
+| =omit= | =omit?= | boolean |  |
+
+*** =gascity-option-choice-configuration= --- =[[providers.NAME.options_schema.choices]]=
+
+Module =(r0man guix services gascity records)=; schema type =OptionChoice=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =value= | =value= | string | required; not blank |
+| =label= | =label= | string |  |
+| =flag_args= | =flag-args= | list of strings |  |
+| =flag_aliases= | =flag-aliases= | list of lists of strings |  |
+
+*** =gascity-upstream-env-binding-configuration= --- =[providers.NAME.upstream_env]=
+
+Module =(r0man guix services gascity records)=; schema type =UpstreamEnvBinding=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =base_url= | =base-url= | string |  |
+| =api_key= | =api-key= | string |  |
+| =auth_token= | =auth-token= | string |  |
+
+*** =gascity-program-status-binding-configuration= --- =[providers.NAME.program_status]=
+
+Module =(r0man guix services gascity records)=; schema type =ProgramStatusBinding=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =protocol= | =protocol= | string | one of "osc7501", "none" |
+| =app= | =app= | string | at most 32 of letters, digits, =.=, =_=, =+=, =-= |
+| =relay= | =relay?= | boolean |  |
+| =hold_mid_turn= | =hold-mid-turn?= | boolean |  |
+| =decide_startup= | =decide-startup?= | boolean |  |
+| =decide_settle= | =decide-settle?= | boolean |  |
+| =env= | =env= | alist of strings | keys are variable names other than GC_*, BEADS_*, BD_*, GT_ROOT |
+
+*** =gascity-upstream-configuration= --- =[upstreams.NAME]=
+
+Module =(r0man guix services gascity records)=; schema type =UpstreamSpec=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =description= | =description= | string |  |
+| =base_url= | =base-url= | string |  |
+| =api_key= | =api-key= | string |  |
+| =auth_token= | =auth-token= | string |  |
+| =base_url_env= | =base-url-env= | string |  |
+| =api_key_env= | =api-key-env= | string |  |
+| =auth_token_env= | =auth-token-env= | string |  |
+| =env= | =env= | alist of strings |  |
+
+*** =gascity-import-configuration= --- =[imports.BINDING]=
+
+Module =(r0man guix services gascity records)=; schema type =Import=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =source= | =source= | string | required; not blank |
+| =version= | =version= | string |  |
+| =agents_exclude= | =agents-exclude= | list of strings |  |
+
+*** =gascity-agent-configuration= --- =[[agent]]=
+
+Module =(r0man guix services gascity records)=; schema type =Agent=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =name= | =name= | string | required; not blank; matches =[a-zA-Z0-9][a-zA-Z0-9_-]*= |
+| =description= | =description= | string |  |
+| =dir= | =dir= | string |  |
+| =work_dir= | =work-dir= | string |  |
+| =tmux_alias= | =tmux-alias= | string |  |
+| =scope= | =scope= | string | one of "city", "rig" |
+| =suspended= | =suspended?= | boolean |  |
+| =pre_start= | =pre-start= | list of strings |  |
+| =prompt_template= | =prompt-template= | string |  |
+| =nudge= | =nudge= | string |  |
+| =session= | =session= | string | the schema lists "acp"; gc also honours "tmux"; one of "acp", "tmux" |
+| =provider= | =provider= | string |  |
+| =context_advisory= | =context-advisory= | =<gascity-context-advisory-configuration>= |  |
+| =upstream= | =upstream= | string |  |
+| =start_command= | =start-command= | string or gexp |  |
+| =lifecycle= | =lifecycle= | string | one of "one_shot" |
+| =args= | =args= | list of strings |  |
+| =prompt_mode= | =prompt-mode= | string | one of "arg", "flag", "none" |
+| =prompt_flag= | =prompt-flag= | string | required when =prompt-mode= is "flag" |
+| =ready_delay_ms= | =ready-delay-ms= | integer | at least 0 |
+| =ready_prompt_prefix= | =ready-prompt-prefix= | string |  |
+| =process_names= | =process-names= | list of strings |  |
+| =emits_permission_warning= | =emits-permission-warning= | boolean |  |
+| =env= | =env= | alist of strings |  |
+| =option_defaults= | =option-defaults= | alist of strings |  |
+| =max_active_sessions= | =max-active-sessions= | integer | at least -1 |
+| =min_active_sessions= | =min-active-sessions= | integer | not above =max-active-sessions=; at least 0 |
+| =scale_check= | =scale-check= | string or gexp |  |
+| =scale_check_authoritative= | =scale-check-authoritative?= | boolean |  |
+| =drain_timeout= | =drain-timeout= | string | Go duration |
+| =on_boot= | =on-boot= | string or gexp |  |
+| =on_death= | =on-death= | string or gexp |  |
+| =namepool= | =namepool= | string |  |
+| =work_query= | =work-query= | string or gexp |  |
+| =sling_query= | =sling-query= | string or gexp |  |
+| =idle_timeout= | =idle-timeout= | string | Go duration |
+| =max_session_age= | =max-session-age= | string | Go duration |
+| =max_session_age_jitter= | =max-session-age-jitter= | string | Go duration |
+| =assigned_work_defer_limit= | =assigned-work-defer-limit= | integer |  |
+| =sleep_after_idle= | =sleep-after-idle= | string | Go duration or "off" |
+| =auto_reclaim_stale_claims= | =auto-reclaim-stale-claims?= | boolean |  |
+| =install_agent_hooks= | =install-agent-hooks= | list of strings |  |
+| =skills= | =skills= | list of strings | deprecated: gc ignores the attachment lists |
+| =mcp= | =mcp= | list of strings | deprecated: gc ignores the attachment lists |
+| =hooks_installed= | =hooks-installed?= | boolean |  |
+| =session_setup= | =session-setup= | list of strings |  |
+| =session_setup_script= | =session-setup-script= | string or gexp |  |
+| =session_live= | =session-live= | list of strings |  |
+| =overlay_dir= | =overlay-dir= | string |  |
+| =default_sling_formula= | =default-sling-formula= | string |  |
+| =inject_fragments= | =inject-fragments= | list of strings |  |
+| =append_fragments= | =append-fragments= | list of strings |  |
+| =inject_assigned_skills= | =inject-assigned-skills= | boolean |  |
+| =attach= | =attach?= | boolean |  |
+| =depends_on= | =depends-on= | list of strings |  |
+| =resume_command= | =resume-command= | string or gexp |  |
+| =wake_mode= | =wake-mode= | string | one of "resume", "fresh" |
+| =mouse_mode= | =mouse-mode= | string | one of "on", "off" |
+
+*** =gascity-agent-defaults-configuration= --- =[agent_defaults]=
+
+Module =(r0man guix services gascity records)=; schema type =AgentDefaults=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =context_advisory= | =context-advisory= | =<gascity-context-advisory-configuration>= |  |
+| =provider= | =provider= | string |  |
+| =model= | =model= | string |  |
+| =upstream= | =upstream= | string |  |
+| =wake_mode= | =wake-mode= | string | one of "resume", "fresh" |
+| =default_sling_formula= | =default-sling-formula= | string |  |
+| =allow_overlay= | =allow-overlay= | list of strings |  |
+| =allow_env_override= | =allow-env-override= | list of strings |  |
+| =append_fragments= | =append-fragments= | list of strings |  |
+| =skills= | =skills= | list of strings | deprecated: gc ignores the attachment lists |
+| =mcp= | =mcp= | list of strings | deprecated: gc ignores the attachment lists |
+
+*** =gascity-context-advisory-configuration= --- =[agent_defaults.context_advisory]=, =[agent.context_advisory]=
+
+Module =(r0man guix services gascity records)=; schema type =ContextAdvisory=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =enabled= | =enabled?= | boolean |  |
+| =window_tokens= | =window-tokens= | integer | at least 0 |
+| =tiers= | =tiers= | list of =<gascity-context-advisory-tier-configuration>= | ascending thresholds; the empty list emits =tiers = []= |
+
+*** =gascity-context-advisory-tier-configuration= --- =[[….context_advisory.tiers]]=
+
+Module =(r0man guix services gascity records)=; schema type =ContextAdvisoryTier=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =threshold= | =threshold= | integer | required; 0 to 100 |
+| =message= | =message= | string | required; not blank |
+| =enabled= | =enabled?= | boolean |  |
+
+*** =gascity-named-session-configuration= --- =[[named_session]]=
+
+Module =(r0man guix services gascity records)=; schema type =NamedSession=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =name= | =name= | string | matches =[a-zA-Z0-9][a-zA-Z0-9_-]*= |
+| =template= | =template= | string | required; not blank; an agent name, or =binding.agent= |
+| =scope= | =scope= | string | one of "city", "rig" |
+| =dir= | =dir= | string |  |
+| =mode= | =mode= | string | one of "on_demand", "always" |
+
+*** =gascity-rig-configuration= --- =[[rigs]]=
+
+Module =(r0man guix services gascity records)=; schema type =Rig=. The namespace "exclusive" requires the federation "rig".  =path= is not written to =city.toml= but to =.gc/site.toml=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =name= | =name= | string | required; not blank; not "*" |
+| =path= | =path= | string or gexp |  |
+| =prefix= | =prefix= | string |  |
+| =default_branch= | =default-branch= | string | only =[A-Za-z0-9._/@+=-]= |
+| =default_merge_strategy= | =default-merge-strategy= | string | one of "direct", "mr", "local" |
+| =suspended= | =suspended?= | boolean |  |
+| =suspended_on_start= | =suspended-on-start?= | boolean |  |
+| =formulas_dir= | =formulas-dir= | string |  |
+| =includes= | =includes= | list of strings |  |
+| =imports= | =imports= | alist of name to =<gascity-import-configuration>= |  |
+| =max_active_sessions= | =max-active-sessions= | integer |  |
+| =overrides= | =overrides= | list of =<gascity-agent-override-configuration>= |  |
+| =patches= | =patches= | list of =<gascity-agent-override-configuration>= |  |
+| =default_sling_target= | =default-sling-target= | string |  |
+| =default_sling_targets= | =default-sling-targets= | list of strings |  |
+| =federation= | =federation= | string | one of "city", "rig" |
+| =namespace= | =namespace= | string | one of "shared", "exclusive" |
+| =session_sleep= | =session-sleep= | =<gascity-session-sleep-configuration>= |  |
+| =dolt_host= | =dolt-host= | string |  |
+| =dolt_port= | =dolt-port= | string |  |
+| =formula_vars= | =formula-vars= | alist of strings |  |
+| =beads_proxied_idle_timeout= | =beads-proxied-idle-timeout= | string | Go duration, "0" or at least "1m"; "" is refused: leave unset to inherit |
+
+*** =gascity-agent-override-configuration= --- =[[rigs.overrides]]=, =[[rigs.patches]]=
+
+Module =(r0man guix services gascity records)=; schema type =AgentOverride=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =agent= | =agent= | string | required; not blank |
+| =dir= | =dir= | string |  |
+| =work_dir= | =work-dir= | string |  |
+| =tmux_alias= | =tmux-alias= | string |  |
+| =scope= | =scope= | string |  |
+| =suspended= | =suspended?= | boolean |  |
+| =pool= | =pool= | =<gascity-pool-override-configuration>= |  |
+| =env= | =env= | alist of strings |  |
+| =env_remove= | =env-remove= | list of strings |  |
+| =pre_start= | =pre-start= | list of strings |  |
+| =prompt_template= | =prompt-template= | string |  |
+| =session= | =session= | string | one of "acp", "tmux" |
+| =provider= | =provider= | string |  |
+| =context_advisory= | =context-advisory= | =<gascity-context-advisory-configuration>= |  |
+| =upstream= | =upstream= | string |  |
+| =args= | =args= | list of strings |  |
+| =start_command= | =start-command= | string or gexp |  |
+| =lifecycle= | =lifecycle= | string | one of "one_shot" |
+| =nudge= | =nudge= | string |  |
+| =idle_timeout= | =idle-timeout= | string | Go duration |
+| =max_session_age= | =max-session-age= | string | Go duration |
+| =max_session_age_jitter= | =max-session-age-jitter= | string | Go duration |
+| =assigned_work_defer_limit= | =assigned-work-defer-limit= | integer |  |
+| =sleep_after_idle= | =sleep-after-idle= | string | Go duration or "off" |
+| =auto_reclaim_stale_claims= | =auto-reclaim-stale-claims?= | boolean |  |
+| =install_agent_hooks= | =install-agent-hooks= | list of strings |  |
+| =skills= | =skills= | list of strings | deprecated: gc ignores the attachment lists |
+| =mcp= | =mcp= | list of strings | deprecated: gc ignores the attachment lists |
+| =hooks_installed= | =hooks-installed?= | boolean |  |
+| =inject_assigned_skills= | =inject-assigned-skills= | boolean |  |
+| =session_setup= | =session-setup= | list of strings |  |
+| =session_setup_script= | =session-setup-script= | string or gexp |  |
+| =session_live= | =session-live= | list of strings |  |
+| =overlay_dir= | =overlay-dir= | string |  |
+| =default_sling_formula= | =default-sling-formula= | string |  |
+| =inject_fragments= | =inject-fragments= | list of strings |  |
+| =append_fragments= | =append-fragments= | list of strings |  |
+| =pre_start_append= | =pre-start-append= | list of strings |  |
+| =session_setup_append= | =session-setup-append= | list of strings |  |
+| =session_live_append= | =session-live-append= | list of strings |  |
+| =install_agent_hooks_append= | =install-agent-hooks-append= | list of strings |  |
+| =skills_append= | =skills-append= | list of strings | deprecated: gc ignores the attachment lists |
+| =mcp_append= | =mcp-append= | list of strings | deprecated: gc ignores the attachment lists |
+| =inject_fragments_append= | =inject-fragments-append= | list of strings |  |
+| =attach= | =attach?= | boolean |  |
+| =depends_on= | =depends-on= | list of strings |  |
+| =resume_command= | =resume-command= | string or gexp |  |
+| =wake_mode= | =wake-mode= | string | one of "resume", "fresh" |
+| =mouse_mode= | =mouse-mode= | string | one of "on", "off" |
+| =max_active_sessions= | =max-active-sessions= | integer | at least -1 |
+| =min_active_sessions= | =min-active-sessions= | integer | at least 0 |
+| =scale_check= | =scale-check= | string or gexp |  |
+| =scale_check_authoritative= | =scale-check-authoritative?= | boolean |  |
+| =option_defaults= | =option-defaults= | alist of strings |  |
+
+*** =gascity-pool-override-configuration= --- =[rigs.overrides.pool]=, =[patches.agent.pool]=
+
+Module =(r0man guix services gascity records)=; schema type =PoolOverride=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =min= | =min= | integer | at least 0 |
+| =max= | =max= | integer | -1 means unlimited; at least -1 |
+| =check= | =check= | string or gexp |  |
+| =drain_timeout= | =drain-timeout= | string | Go duration |
+| =on_death= | =on-death= | string or gexp |  |
+| =on_boot= | =on-boot= | string or gexp |  |
+
+*** =gascity-patches-configuration= --- =[patches]=
+
+Module =(r0man guix services gascity records)=; schema type =Patches=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =agent= | =agents= | list of =<gascity-agent-patch-configuration>= |  |
+| =named_session= | =named-sessions= | list of =<gascity-named-session-patch-configuration>= |  |
+| =rigs= | =rigs= | list of =<gascity-rig-patch-configuration>= |  |
+| =providers= | =providers= | list of =<gascity-provider-patch-configuration>= |  |
+| =github_pr_monitor= | =github-pr-monitors= | list of =<gascity-github-pr-monitor-patch-configuration>= |  |
+
+*** =gascity-agent-patch-configuration= --- =[[patches.agent]]=
+
+Module =(r0man guix services gascity records)=; schema type =AgentPatch=. =dir= and =rig= exclude each other.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =name= | =name= | string | required; not blank |
+| =dir= | =dir= | string |  |
+| =rig= | =rig= | string |  |
+| =work_dir= | =work-dir= | string |  |
+| =tmux_alias= | =tmux-alias= | string |  |
+| =scope= | =scope= | string |  |
+| =suspended= | =suspended?= | boolean |  |
+| =pool= | =pool= | =<gascity-pool-override-configuration>= |  |
+| =env= | =env= | alist of strings |  |
+| =env_remove= | =env-remove= | list of strings |  |
+| =pre_start= | =pre-start= | list of strings |  |
+| =prompt_template= | =prompt-template= | string |  |
+| =session= | =session= | string | one of "acp", "tmux" |
+| =provider= | =provider= | string |  |
+| =context_advisory= | =context-advisory= | =<gascity-context-advisory-configuration>= |  |
+| =upstream= | =upstream= | string |  |
+| =args= | =args= | list of strings |  |
+| =start_command= | =start-command= | string or gexp |  |
+| =lifecycle= | =lifecycle= | string | one of "one_shot" |
+| =nudge= | =nudge= | string |  |
+| =idle_timeout= | =idle-timeout= | string | Go duration |
+| =max_session_age= | =max-session-age= | string | Go duration |
+| =max_session_age_jitter= | =max-session-age-jitter= | string | Go duration |
+| =assigned_work_defer_limit= | =assigned-work-defer-limit= | integer |  |
+| =sleep_after_idle= | =sleep-after-idle= | string | Go duration or "off" |
+| =auto_reclaim_stale_claims= | =auto-reclaim-stale-claims?= | boolean |  |
+| =install_agent_hooks= | =install-agent-hooks= | list of strings |  |
+| =skills= | =skills= | list of strings | deprecated: gc ignores the attachment lists |
+| =mcp= | =mcp= | list of strings | deprecated: gc ignores the attachment lists |
+| =skills_append= | =skills-append= | list of strings | deprecated: gc ignores the attachment lists |
+| =mcp_append= | =mcp-append= | list of strings | deprecated: gc ignores the attachment lists |
+| =hooks_installed= | =hooks-installed?= | boolean |  |
+| =inject_assigned_skills= | =inject-assigned-skills= | boolean |  |
+| =session_setup= | =session-setup= | list of strings |  |
+| =session_setup_script= | =session-setup-script= | string or gexp |  |
+| =session_live= | =session-live= | list of strings |  |
+| =overlay_dir= | =overlay-dir= | string |  |
+| =default_sling_formula= | =default-sling-formula= | string |  |
+| =inject_fragments= | =inject-fragments= | list of strings |  |
+| =append_fragments= | =append-fragments= | list of strings |  |
+| =attach= | =attach?= | boolean |  |
+| =depends_on= | =depends-on= | list of strings |  |
+| =resume_command= | =resume-command= | string or gexp |  |
+| =wake_mode= | =wake-mode= | string | one of "resume", "fresh" |
+| =mouse_mode= | =mouse-mode= | string | one of "on", "off" |
+| =pre_start_append= | =pre-start-append= | list of strings |  |
+| =session_setup_append= | =session-setup-append= | list of strings |  |
+| =session_live_append= | =session-live-append= | list of strings |  |
+| =install_agent_hooks_append= | =install-agent-hooks-append= | list of strings |  |
+| =inject_fragments_append= | =inject-fragments-append= | list of strings |  |
+| =max_active_sessions= | =max-active-sessions= | integer | at least -1 |
+| =min_active_sessions= | =min-active-sessions= | integer | at least 0 |
+| =scale_check= | =scale-check= | string or gexp |  |
+| =scale_check_authoritative= | =scale-check-authoritative?= | boolean |  |
+| =option_defaults= | =option-defaults= | alist of strings |  |
+
+*** =gascity-named-session-patch-configuration= --- =[[patches.named_session]]=
+
+Module =(r0man guix services gascity records)=; schema type =NamedSessionPatch=. One of =name= and =template= must be set.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =dir= | =dir= | string |  |
+| =name= | =name= | string |  |
+| =template= | =template= | string |  |
+| =mode= | =mode= | string | one of "on_demand", "always" |
+
+*** =gascity-rig-patch-configuration= --- =[[patches.rigs]]=
+
+Module =(r0man guix services gascity records)=; schema type =RigPatch=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =name= | =name= | string | required; not blank |
+| =path= | =path= | string or gexp |  |
+| =prefix= | =prefix= | string |  |
+| =default_branch= | =default-branch= | string | only =[A-Za-z0-9._/@+=-]= |
+| =default_merge_strategy= | =default-merge-strategy= | string | one of "direct", "mr", "local" |
+| =suspended= | =suspended?= | boolean |  |
+| =suspended_on_start= | =suspended-on-start?= | boolean |  |
+| =formula_vars= | =formula-vars= | alist of strings |  |
+| =beads_proxied_idle_timeout= | =beads-proxied-idle-timeout= | string | Go duration, "0" or at least "1m"; "" is refused: leave unset |
+
+*** =gascity-provider-patch-configuration= --- =[[patches.providers]]=
+
+Module =(r0man guix services gascity records)=; schema type =ProviderPatch=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =name= | =name= | string | required; not blank |
+| =base= | =base= | string |  |
+| =command= | =command= | string or gexp |  |
+| =acp_command= | =acp-command= | string or gexp |  |
+| =args= | =args= | list of strings |  |
+| =acp_args= | =acp-args= | list of strings |  |
+| =args_append= | =args-append= | list of strings |  |
+| =options_schema_merge= | =options-schema-merge= | string | one of "replace", "by_key" |
+| =prompt_mode= | =prompt-mode= | string | one of "arg", "flag", "none" |
+| =prompt_flag= | =prompt-flag= | string |  |
+| =ready_delay_ms= | =ready-delay-ms= | integer | at least 0 |
+| =accept_startup_dialogs= | =accept-startup-dialogs?= | boolean |  |
+| =env= | =env= | alist of strings |  |
+| =env_remove= | =env-remove= | list of strings |  |
+| =_replace= | =replace?= | boolean |  |
+
+*** =gascity-github-pr-monitor-patch-configuration= --- =[[patches.github_pr_monitor]]=
+
+Module =(r0man guix services gascity records operations)=; schema type =GitHubPRMonitorPatch=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =name= | =name= | string | required; not blank |
+| =owner= | =owner= | string |  |
+| =repo= | =repo= | string |  |
+| =base_branches= | =base-branches= | list of strings |  |
+| =rig= | =rig= | string |  |
+| =notify= | =notify= | list of strings |  |
+| =notify_append= | =notify-append= | list of strings |  |
+| =repair_route= | =repair-route= | string |  |
+| =repair_workflow= | =repair-workflow= | string |  |
+| =webhook_secret_env= | =webhook-secret-env= | string | name of an environment variable |
+| =webhook_secret_key= | =webhook-secret-key= | string |  |
+| =poll_interval= | =poll-interval= | string | Go duration, positive |
+| =merge_queue= | =merge-queue= | string | one of "ignore", "observe", "repair" |
+
+*** =gascity-daemon-configuration= --- =[daemon]=
+
+Module =(r0man guix services gascity records)=; schema type =DaemonConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =formula_v2= | =formula-v2= | boolean |  |
+| =graph_workflows= | =graph-workflows?= | boolean |  |
+| =patrol_interval= | =patrol-interval= | string | Go duration |
+| =max_restarts= | =max-restarts= | integer |  |
+| =restart_window= | =restart-window= | string | Go duration |
+| =session_circuit_breaker= | =session-circuit-breaker?= | boolean |  |
+| =session_circuit_breaker_max_restarts= | =session-circuit-breaker-max-restarts= | integer |  |
+| =session_circuit_breaker_window= | =session-circuit-breaker-window= | string | Go duration |
+| =session_circuit_breaker_reset_after= | =session-circuit-breaker-reset-after= | string | Go duration |
+| =shutdown_timeout= | =shutdown-timeout= | string | Go duration |
+| =dolt_stop_timeout= | =dolt-stop-timeout= | string | Go duration, not negative |
+| =dolt_start_address_in_use_retry_window= | =dolt-start-address-in-use-retry-window= | string | Go duration, not negative |
+| =wisp_gc_interval= | =wisp-gc-interval= | string | Go duration |
+| =wisp_ttl= | =wisp-ttl= | string | Go duration |
+| =drift_drain_timeout= | =drift-drain-timeout= | string | Go duration |
+| =drift_deferral_escalate_after= | =drift-deferral-escalate-after= | string | Go duration |
+| =observe_paths= | =observe-paths= | list of strings |  |
+| =probe_concurrency= | =probe-concurrency= | integer |  |
+| =max_wakes_per_tick= | =max-wakes-per-tick= | integer |  |
+| =nudge_dispatcher= | =nudge-dispatcher= | string | one of "legacy", "supervisor" |
+| =session_reconciler= | =session-reconciler= | string | "off", "auto" and "require" are deprecated aliases of "legacy"; one of "legacy", "v2", "off", "auto", "require" |
+| =work_ladder= | =work-ladder= | string | one of "on", "off" |
+| =auto_restart_on_drift= | =auto-restart-on-drift?= | boolean |  |
+| =auto_reap_closed_bead_worktrees= | =auto-reap-closed-bead-worktrees?= | boolean |  |
+| =auto_reap_closed_bead_worktrees_dry_run= | =auto-reap-closed-bead-worktrees-dry-run?= | boolean |  |
+| =auto_reap_closed_bead_worktrees_min_age_minutes= | =auto-reap-closed-bead-worktrees-min-age-minutes= | integer |  |
+| =start_ready_timeout= | =start-ready-timeout= | string | Go duration |
+| =tick_debounce= | =tick-debounce= | string | Go duration |
+| =auto_prune_worker_dir= | =auto-prune-worker-dir?= | boolean |  |
+
+*** =gascity-dolt-configuration= --- =[dolt]=
+
+Module =(r0man guix services gascity records)=; schema type =DoltConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =port= | =port= | integer |  |
+| =host= | =host= | string |  |
+| =archive_level= | =archive-level= | integer |  |
+| =auto_gc_enabled= | =auto-gc-enabled?= | boolean |  |
+| =max_connections= | =max-connections= | integer |  |
+| =read_timeout_millis= | =read-timeout-millis= | integer |  |
+| =write_timeout_millis= | =write-timeout-millis= | integer |  |
+| =wait_timeout_seconds= | =wait-timeout-seconds= | integer |  |
+| =dolt_lock_release_timeout= | =dolt-lock-release-timeout= | string | Go duration, not negative |
+
+*** =gascity-storage-configuration= --- =[storage]=
+
+Module =(r0man guix services gascity records)=; schema type =StorageConfig=. gc requires all six classes whenever =[storage]= is present, but on the composed configuration, so the record does not insist on it.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =classes= | =classes= | =<gascity-storage-classes-configuration>= |  |
+| =bindings= | =bindings= | alist of name to =<gascity-storage-binding-configuration>= | the name "work" is reserved |
+
+*** =gascity-storage-classes-configuration= --- =[storage.classes]=
+
+Module =(r0man guix services gascity records)=; schema type =StorageClasses=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =work= | =work= | string |  |
+| =graph= | =graph= | string |  |
+| =sessions= | =sessions= | string |  |
+| =messaging= | =messaging= | string |  |
+| =orders= | =orders= | string |  |
+| =nudges= | =nudges= | string |  |
+
+*** =gascity-storage-binding-configuration= --- =[storage.bindings.NAME]=
+
+Module =(r0man guix services gascity records)=; schema type =StorageBindingConfig=. =path= and =config-ref= exclude each other; =url= requires =config-ref=; =auth= requires =url=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =provider= | =provider= | string | required; not blank |
+| =path= | =path= | string | only with the provider "sqlite-beads" |
+| =config_ref= | =config-ref= | string | required for, and only for, providers other than "sqlite-beads" |
+| =url= | =url= | string | only with the provider "beads-workspace" |
+| =auth= | =auth= | string | "gasworks" or "env:NAME" |
+
+*** =gascity-beads-configuration= --- =[beads]=
+
+Module =(r0man guix services gascity records)=; schema type =BeadsConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =provider= | =provider= | string |  |
+| =backend= | =backend= | string |  |
+| =event_hooks= | =event-hooks?= | boolean |  |
+| =bd_compatibility= | =bd-compatibility= | string | one of "bd-1.0.4", "bd-1.0.5" |
+| =conditional_writes= | =conditional-writes= | string | one of "off", "auto", "require" |
+| =guarded_release= | =guarded-release= | string | one of "off", "auto", "require" |
+| =allow_schema_behind_migrate= | =allow-schema-behind-migrate?= | boolean |  |
+| =migrate_command= | =migrate-command= | string or gexp |  |
+| =proxied_idle_timeout= | =proxied-idle-timeout= | string | Go duration, "0" or at least "1m" |
+| =native_transport= | =native-transport= | string | one of "auto", "off" |
+| =ledger_feed= | =ledger-feed= | string | one of "off", "auto" |
+| =policies= | =policies= | alist of name to =<gascity-bead-policy-configuration>= |  |
+
+*** =gascity-bead-policy-configuration= --- =[beads.policies.NAME]=
+
+Module =(r0man guix services gascity records)=; schema type =BeadPolicyConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =storage= | =storage= | string | one of "history", "no_history", "ephemeral" |
+| =delete_after_close= | =delete-after-close= | string | duration, whole days allowed ("7d"), positive |
+
+*** =gascity-ops-configuration= --- =[ops]=
+
+Module =(r0man guix services gascity records operations)=; schema type =OpsConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =content= | =content= | string | one of "off", "auto", "require" |
+| =control= | =control= | string | one of "off", "auto", "require" |
+| =lifecycle= | =lifecycle= | string | one of "off", "auto", "require" |
+| =authoritative= | =authoritative= | list of strings | no duplicates; one of "message", "interrupt", "respond" |
+
+*** =gascity-session-configuration= --- =[session]=
+
+Module =(r0man guix services gascity records)=; schema type =SessionConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =provider= | =provider= | string |  |
+| =k8s= | =k8s= | =<gascity-k8s-configuration>= |  |
+| =acp= | =acp= | =<gascity-acp-session-configuration>= |  |
+| =setup_timeout= | =setup-timeout= | string | Go duration |
+| =setup_max_timeout= | =setup-max-timeout= | string | Go duration |
+| =nudge_ready_timeout= | =nudge-ready-timeout= | string | Go duration |
+| =nudge_retry_interval= | =nudge-retry-interval= | string | Go duration |
+| =nudge_poll_interval= | =nudge-poll-interval= | string | Go duration |
+| =nudge_lock_timeout= | =nudge-lock-timeout= | string | Go duration |
+| =debounce_ms= | =debounce-ms= | integer |  |
+| =display_ms= | =display-ms= | integer |  |
+| =startup_timeout= | =startup-timeout= | string | Go duration |
+| =progress_stall_timeout= | =progress-stall-timeout= | string | Go duration |
+| =claim_holder_stall_timeout= | =claim-holder-stall-timeout= | string | Go duration |
+| =socket= | =socket= | string |  |
+| =remote_match= | =remote-match= | string |  |
+| =program_status= | =program-status= | string | one of "off", "shadow", "on" |
+
+*** =gascity-k8s-configuration= --- =[session.k8s]=
+
+Module =(r0man guix services gascity records)=; schema type =K8sConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =namespace= | =namespace= | string |  |
+| =image= | =image= | string |  |
+| =context= | =context= | string |  |
+| =cpu_request= | =cpu-request= | string |  |
+| =mem_request= | =mem-request= | string |  |
+| =cpu_limit= | =cpu-limit= | string |  |
+| =mem_limit= | =mem-limit= | string |  |
+| =prebaked= | =prebaked?= | boolean |  |
+
+*** =gascity-acp-session-configuration= --- =[session.acp]=
+
+Module =(r0man guix services gascity records)=; schema type =ACPSessionConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =handshake_timeout= | =handshake-timeout= | string | Go duration |
+| =nudge_busy_timeout= | =nudge-busy-timeout= | string | Go duration |
+| =output_buffer_lines= | =output-buffer-lines= | integer |  |
+| =stop_grace= | =stop-grace= | string | Go duration |
+| =cancel_timeout= | =cancel-timeout= | string | Go duration |
+
+*** =gascity-session-sleep-configuration= --- =[session_sleep]=, =[rigs.session_sleep]=
+
+Module =(r0man guix services gascity records)=; schema type =SessionSleepConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =interactive_resume= | =interactive-resume= | string | Go duration or "off" |
+| =interactive_fresh= | =interactive-fresh= | string | Go duration or "off" |
+| =noninteractive= | =noninteractive= | string | Go duration or "off" |
+
+*** =gascity-mail-configuration= --- =[mail]=
+
+Module =(r0man guix services gascity records services)=; schema type =MailConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =provider= | =provider= | string or gexp |  |
+| =retention_ttl= | =retention-ttl= | string | Go duration |
+| =unread_retention_ttl= | =unread-retention-ttl= | string | Go duration |
+
+*** =gascity-events-configuration= --- =[events]=
+
+Module =(r0man guix services gascity records operations)=; schema type =EventsConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =provider= | =provider= | string or gexp |  |
+| =rotation= | =rotation= | =<gascity-events-rotation-configuration>= |  |
+| =mirror= | =mirror= | =<gascity-events-mirror-configuration>= |  |
+
+*** =gascity-events-rotation-configuration= --- =[events.rotation]=
+
+Module =(r0man guix services gascity records operations)=; schema type =EventsRotationConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =enabled= | =enabled?= | boolean |  |
+| =max_size_bytes= | =max-size-bytes= | integer |  |
+| =check_interval_records= | =check-interval-records= | integer |  |
+| =check_interval_seconds= | =check-interval-seconds= | integer |  |
+| =archive_retain_age= | =archive-retain-age= | string | Go duration |
+
+*** =gascity-events-mirror-configuration= --- =[events.mirror]=
+
+Module =(r0man guix services gascity records operations)=; schema type =EventsMirrorConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =path= | =path= | string |  |
+| =mode= | =mode= | string | octal permission string, "0001" to "0777" |
+| =max_size_bytes= | =max-size-bytes= | integer | at least 0 |
+
+*** =gascity-usage-configuration= --- =[usage]=
+
+Module =(r0man guix services gascity records services)=; schema type =UsageConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =provider= | =provider= | string or gexp |  |
+
+*** =gascity-formulas-configuration= --- =[formulas]=
+
+Module =(r0man guix services gascity records operations)=; schema type =FormulasConfig=. A formulas record emits the empty =[formulas]= table.
+
+No fields: the table has no supported key.
+
+*** =gascity-orders-configuration= --- =[orders]=
+
+Module =(r0man guix services gascity records operations)=; schema type =OrdersConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =skip= | =skip= | list of strings |  |
+| =max_timeout= | =max-timeout= | string | Go duration |
+| =max_dispatches_per_tick= | =max-dispatches-per-tick= | integer |  |
+| =overrides= | =overrides= | list of =<gascity-order-override-configuration>= |  |
+
+*** =gascity-order-override-configuration= --- =[[orders.overrides]]=
+
+Module =(r0man guix services gascity records operations)=; schema type =OrderOverride=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =name= | =name= | string | required; not blank |
+| =rig= | =rig= | string |  |
+| =enabled= | =enabled?= | boolean |  |
+| =trigger= | =trigger= | string |  |
+| =gate= | =gate= | string | deprecated alias of =trigger= |
+| =interval= | =interval= | string | Go duration |
+| =schedule= | =schedule= | string |  |
+| =check= | =check= | string or gexp |  |
+| =on= | =on= | string |  |
+| =pool= | =pool= | string |  |
+| =timeout= | =timeout= | string | Go duration |
+| =check_timeout= | =check-timeout= | string | Go duration |
+| =idempotent= | =idempotent?= | boolean |  |
+| =env= | =env= | alist of strings |  |
+
+*** =gascity-api-configuration= --- =[api]=
+
+Module =(r0man guix services gascity records services)=; schema type =APIConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =port= | =port= | integer |  |
+| =bind= | =bind= | string |  |
+| =allow_mutations= | =allow-mutations?= | boolean |  |
+| =write_auth_verify_key= | =write-auth-verify-key= | string |  |
+| =write_auth_required= | =write-auth-required?= | boolean |  |
+| =write_auth_allow_unverified= | =write-auth-allow-unverified?= | boolean |  |
+| =read_auth_verify_key= | =read-auth-verify-key= | string |  |
+| =read_auth_required= | =read-auth-required?= | boolean |  |
+
+*** =gascity-chat-sessions-configuration= --- =[chat_sessions]=
+
+Module =(r0man guix services gascity records services)=; schema type =ChatSessionsConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =idle_timeout= | =idle-timeout= | string | Go duration |
+| =grace_period= | =grace-period= | string | Go duration |
+
+*** =gascity-convergence-configuration= --- =[convergence]=
+
+Module =(r0man guix services gascity records operations)=; schema type =ConvergenceConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =max_per_agent= | =max-per-agent= | integer |  |
+| =max_total= | =max-total= | integer |  |
+
+*** =gascity-doctor-configuration= --- =[doctor]=
+
+Module =(r0man guix services gascity records operations)=; schema type =DoctorConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =worktree_rig_warn_size= | =worktree-rig-warn-size= | string |  |
+| =worktree_rig_error_size= | =worktree-rig-error-size= | string |  |
+| =nested_worktree_prune= | =nested-worktree-prune?= | boolean |  |
+| =check= | =checks= | list of =<gascity-local-doctor-check-configuration>= |  |
+
+*** =gascity-local-doctor-check-configuration= --- =[[doctor.check]]=
+
+Module =(r0man guix services gascity records operations)=; schema type =LocalDoctorCheck=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =name= | =name= | string | required; not blank |
+| =script= | =script= | string or gexp | required; not blank |
+| =description= | =description= | string |  |
+| =fix= | =fix= | string or gexp |  |
+
+*** =gascity-maintenance-configuration= --- =[maintenance]=
+
+Module =(r0man guix services gascity records operations)=; schema type =MaintenanceConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =dolt= | =dolt= | =<gascity-dolt-maintenance-configuration>= |  |
+
+*** =gascity-dolt-maintenance-configuration= --- =[maintenance.dolt]=
+
+Module =(r0man guix services gascity records operations)=; schema type =DoltMaintenance=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =enabled= | =enabled?= | boolean |  |
+| =interval= | =interval= | string | Go duration |
+| =alert_to= | =alert-to= | string |  |
+| =gc_timeout= | =gc-timeout= | string | Go duration |
+
+*** =gascity-service-configuration= --- =[[service]]=
+
+Module =(r0man guix services gascity records services)=; schema type =Service=. The kind "workflow" (the default) requires =workflow= with a =contract=; "proxy_process" requires =process= with a =command=; the publish mode "direct" allows only a public =publication=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =name= | =name= | string | required; matches =[a-zA-Z0-9][a-zA-Z0-9_-]*= |
+| =kind= | =kind= | string | one of "workflow", "proxy_process" |
+| =publish_mode= | =publish-mode= | string | one of "private", "direct" |
+| =state_root= | =state-root= | string | relative, below =.gc/services/= |
+| =publication= | =publication= | =<gascity-service-publication-configuration>= |  |
+| =workflow= | =workflow= | =<gascity-service-workflow-configuration>= |  |
+| =process= | =process= | =<gascity-service-process-configuration>= |  |
+
+*** =gascity-service-publication-configuration= --- =[service.publication]=, =[webhook.publication]=
+
+Module =(r0man guix services gascity records services)=; schema type =ServicePublicationConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =visibility= | =visibility= | string | one of "private", "public", "tenant" |
+| =hostname= | =hostname= | string | a single DNS label |
+| =allow_websockets= | =allow-websockets?= | boolean |  |
+
+*** =gascity-service-workflow-configuration= --- =[service.workflow]=
+
+Module =(r0man guix services gascity records services)=; schema type =ServiceWorkflowConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =contract= | =contract= | string | one of "gc.healthz.v1" (the contracts this gc registers) |
+
+*** =gascity-service-process-configuration= --- =[service.process]=
+
+Module =(r0man guix services gascity records services)=; schema type =ServiceProcessConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =command= | =command= | list of strings |  |
+| =health_path= | =health-path= | string |  |
+
+*** =gascity-webhook-configuration= --- =[[webhook]]=
+
+Module =(r0man guix services gascity records services)=; schema type =Webhook=. =verify= with a =scheme= and at least one rule are required; =rig= goes with the scope "rig" and only with it.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =name= | =name= | string | required; matches =[a-zA-Z0-9][a-zA-Z0-9_-]*= |
+| =scope= | =scope= | string | one of "city", "rig" |
+| =rig= | =rig= | string |  |
+| =publication= | =publication= | =<gascity-service-publication-configuration>= |  |
+| =verify= | =verify= | =<gascity-webhook-verify-configuration>= |  |
+| =rule= | =rules= | list of =<gascity-webhook-rule-configuration>= |  |
+| =max_per_minute= | =max-per-minute= | integer | at least 0 |
+
+*** =gascity-webhook-verify-configuration= --- =[webhook.verify]=
+
+Module =(r0man guix services gascity records services)=; schema type =WebhookVerify=. Every scheme but "jwt-jwks" requires =secret-env=; "hmac-sha256" requires =signature-header=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =scheme= | =scheme= | string | one of "github-hmac-sha256", "hmac-sha256", "slack-v0", "discord-ed25519", "jwt-jwks" |
+| =secret_env= | =secret-env= | string | name of an environment variable starting with GC_WEBHOOK_ |
+| =secret_key= | =secret-key= | string |  |
+| =signature_header= | =signature-header= | string |  |
+| =event_header= | =event-header= | string |  |
+| =dedup_header= | =dedup-header= | string |  |
+| =timestamp_header= | =timestamp-header= | string |  |
+| =replay_window= | =replay-window= | string | Go duration |
+| =issuer= | =issuer= | string |  |
+| =jwks_url= | =jwks-url= | string |  |
+| =audience= | =audience= | string |  |
+| =bearer_env= | =bearer-env= | string | name of an environment variable starting with GC_WEBHOOK_ |
+| =allowed_cidrs= | =allowed-cidrs= | list of strings |  |
+
+*** =gascity-webhook-rule-configuration= --- =[[webhook.rule]]=
+
+Module =(r0man guix services gascity records services)=; schema type =WebhookRule=. =order= is required unless the target is "conversation".  An =args= key may not be an environment key the controller owns (=GC_CITY=, =BEADS_DIR=, ...).
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =event= | =event= | string | required |
+| =match= | =match= | alist of strings |  |
+| =order= | =order= | string |  |
+| =rig= | =rig= | string |  |
+| =target= | =target= | string | one of "order", "conversation" |
+| =args= | =args= | alist of strings | keys match =[A-Za-z_][A-Za-z0-9_]*= |
+
+*** =gascity-webhook-policy-configuration= --- =[webhooks]=
+
+Module =(r0man guix services gascity records services)=; schema type =WebhookPolicyConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =allow_public= | =allow-public= | list of =<gascity-webhook-allow-public-configuration>= |  |
+| =jwt_policy= | =jwt-policies= | list of =<gascity-webhook-jwt-policy-configuration>= |  |
+| =rate_limit= | =rate-limit= | =<gascity-webhook-rate-limit-configuration>= |  |
+
+*** =gascity-webhook-allow-public-configuration= --- =[[webhooks.allow_public]]=
+
+Module =(r0man guix services gascity records services)=; schema type =WebhookAllowPublic=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =name= | =name= | string | required |
+| =source= | =source= | string | required |
+| =digest= | =digest= | string |  |
+
+*** =gascity-webhook-jwt-policy-configuration= --- =[[webhooks.jwt_policy]]=
+
+Module =(r0man guix services gascity records services)=; schema type =WebhookJWTPolicy=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =name= | =name= | string | required |
+| =issuer= | =issuer= | string | required |
+| =audience= | =audience= | string | required |
+| =jwks_url= | =jwks-url= | string | required |
+
+*** =gascity-webhook-rate-limit-configuration= --- =[webhooks.rate_limit]=
+
+Module =(r0man guix services gascity records services)=; schema type =WebhookRateLimitConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =per_minute= | =per-minute= | integer |  |
+| =burst= | =burst= | integer |  |
+| =override= | =overrides= | list of =<gascity-webhook-rate-limit-override-configuration>= |  |
+
+*** =gascity-webhook-rate-limit-override-configuration= --- =[[webhooks.rate_limit.override]]=
+
+Module =(r0man guix services gascity records services)=; schema type =WebhookRateLimitOverride=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =name= | =name= | string | required |
+| =per_minute= | =per-minute= | integer |  |
+| =burst= | =burst= | integer |  |
+
+*** =gascity-github-configuration= --- =[github]=
+
+Module =(r0man guix services gascity records operations)=; schema type =GitHubConfig=. Monitor names are distinct.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =pr_monitor= | =pr-monitors= | list of =<gascity-github-pr-monitor-configuration>= |  |
+
+*** =gascity-github-pr-monitor-configuration= --- =[[github.pr_monitor]]=
+
+Module =(r0man guix services gascity records operations)=; schema type =GitHubPRMonitor=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =name= | =name= | string | required; not blank |
+| =owner= | =owner= | string | required; not blank |
+| =repo= | =repo= | string | required; not blank |
+| =base_branches= | =base-branches= | list of strings | required; not empty |
+| =rig= | =rig= | string | required; not blank |
+| =authors= | =authors= | list of strings |  |
+| =notify= | =notify= | list of strings |  |
+| =repair_route= | =repair-route= | string | required; not blank |
+| =repair_workflow= | =repair-workflow= | string |  |
+| =webhook_secret_env= | =webhook-secret-env= | string | name of an environment variable |
+| =webhook_secret_key= | =webhook-secret-key= | string |  |
+| =poll_interval= | =poll-interval= | string | Go duration, positive |
+| =merge_queue= | =merge-queue= | string | one of "ignore", "observe", "repair" |
+
+*** =gascity-extmsg-configuration= --- =[extmsg]=
+
+Module =(r0man guix services gascity records services)=; schema type =ExtMsgConfig=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =default_route= | =default-routes= | list of =<gascity-extmsg-default-route-configuration>= |  |
+
+*** =gascity-extmsg-default-route-configuration= --- =[[extmsg.default_route]]=
+
+Module =(r0man guix services gascity records services)=; schema type =ExtMsgDefaultRoute=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =provider= | =provider= | string | required |
+| =account_id= | =account-id= | string |  |
+| =agent= | =agent= | string | required |
+
+*** =gascity-pack-defaults-configuration= --- =[defaults]=
+
+Module =(r0man guix services gascity records)=; schema type =PackDefaults=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =rig= | =rig= | =<gascity-pack-rig-defaults-configuration>= |  |
+
+*** =gascity-pack-rig-defaults-configuration= --- =[defaults.rig]=
+
+Module =(r0man guix services gascity records)=; schema type =PackRigDefaults=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =imports= | =imports= | alist of name to =<gascity-import-configuration>= |  |
+
+*** =gascity-model-pricing-configuration= --- =[[pricing]]=
+
+Module =(r0man guix services gascity records)=; schema type =ModelPricing=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =provider= | =provider= | string | required; not blank |
+| =model= | =model= | string | required; not blank |
+| =tier= | =tier= | =<gascity-pricing-tier-configuration>= |  |
+| =last_verified= | =last-verified= | string | a date, YYYY-MM-DD |
+
+*** =gascity-pricing-tier-configuration= --- =[pricing.tier]=
+
+Module =(r0man guix services gascity records)=; schema type =Tier=. Each rate is a real number that is not negative; an unset rate is 0 to gc.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =prompt_usd_per_1m= | =prompt-usd-per-1m= | real |  |
+| =completion_usd_per_1m= | =completion-usd-per-1m= | real |  |
+| =cache_read_usd_per_1m= | =cache-read-usd-per-1m= | real |  |
+| =cache_creation_usd_per_1m= | =cache-creation-usd-per-1m= | real |  |
+
+*** =gascity-pack-requirement-configuration= --- =[[pack.requires]]=
+
+Module =(r0man guix services gascity records)=; schema type =PackRequirement=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =scope= | =scope= | string | required; "" is refused; one of "city", "rig" |
+| =agent= | =agent= | string | required; not blank |
+
+*** =gascity-pack-patches-configuration= --- =[patches] of pack.toml=
+
+Module =(r0man guix services gascity records)=; schema type =PackPatches=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =agent= | =agents= | list of =<gascity-agent-patch-configuration>= |  |
+
+*** =gascity-pack-global-configuration= --- =[global]=
+
+Module =(r0man guix services gascity records)=; schema type =PackGlobal=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =session_live= | =session-live= | list of strings |  |
+
+*** =gascity-pack-runtime-entry-configuration= --- =[runtimes.NAME]=
+
+Module =(r0man guix services gascity records)=; schema type =PackRuntimeEntry=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =command= | =command= | string or gexp | required; not blank |
+| =protocol= | =protocol= | integer |  |
+| =prompt_delivery= | =prompt-delivery= | string | one of "nudge-fallback" |
+
+*** =gascity-pack-doctor-entry-configuration= --- =[[doctor]] of pack.toml=
+
+Module =(r0man guix services gascity records)=; schema type =PackDoctorEntry=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =name= | =name= | string | required; not blank |
+| =script= | =script= | string or gexp | required; not blank |
+| =description= | =description= | string |  |
+| =fix= | =fix= | string or gexp |  |
+| =warmup= | =warmup?= | boolean |  |
+
+*** =gascity-pack-command-entry-configuration= --- =[[commands]]=
+
+Module =(r0man guix services gascity records)=; schema type =PackCommandEntry=.
+
+| TOML key | Field | Type | Validation |
+|----------+-------+------+------------|
+| =name= | =name= | string | required; not blank |
+| =description= | =description= | string | required |
+| =long_description= | =long-description= | string | required |
+| =script= | =script= | string or gexp | required; not blank |
+
+** The record modules and the schemas
+:PROPERTIES:
+:CUSTOM_ID: record-modules
+:END:
+
+All records are written by hand, in four modules:
+
+| Module | Contents |
+|--------+----------|
+| =(r0man guix services gascity)= | the root records: supervisor, supervisor settings, city and pack; the document builders; the service |
+| =(r0man guix services gascity records)= | workspace, providers, upstreams, imports, agents, named sessions, rigs, patches, daemon, dolt, storage, beads, session, pricing and the pack tables |
+| =(r0man guix services gascity records operations)= | =[convergence]=, =[doctor]=, =[events]=, =[formulas]=, =[maintenance]=, =[orders]=, =[ops]=, =[github]= |
+| =(r0man guix services gascity records services)= | =[[service]]=, =[api]=, =[chat_sessions]=, =[extmsg]=, =[mail]=, =[usage]=, =[[webhook]]=, =[webhooks]= |
+| =(r0man guix services gascity fields)= | the conventions, the serializer helpers and the validators the records are written with |
+
+Importing the service module (or the home module) provides all of them.
+
+The reference is the pair of Gas City JSON schemas committed as
+=docs/reference/schema/{city,pack}-schema.json=, copied from the source of the
+service's default =gc= package.  =tests/r0man/guix/services/gascity-records.scm=
+checks every record against them:
+
+- every type and every key of both schemas is serialized by a record field,
+  and no record has a field the schema lacks;
+- a field set alone emits its own key and no other;
+- every value of a schema =enum= is accepted and a value outside it rejected;
+- a maximal city that sets every top-level table loads in the real =gc=
+  (=gc config show --validate=).  That part runs only with the =gc= version
+  the records model, found through =GASCITY_GC= or =PATH=; with another
+  version, or none, it is skipped and says why.  =make check-gascity-gc=
+  builds the packaged =gc=, runs the test with it and fails if it cannot run.
+
+=make check-gascity-schemas= reports when the committed schemas differ from
+the packaged =gc=, and =make update-gascity-schemas= copies the new ones; a
+key gc gains then fails the test until a record has it.
 
 * Worked examples
 
@@ -369,7 +1654,6 @@ Gas City docs:
 
 #+begin_src toml
 [workspace]
-name = "swarm"
 provider = "claude"
 
 [providers.claude]
@@ -383,9 +1667,15 @@ shutdown_timeout = "5s"
 
 [[rigs]]
 name = "checkout-service"
+path = "/var/lib/gascity/checkout-service"
 prefix = "cs"
 formula_vars = { push = "true", open_pr = "true", drain_policy = "separate" }
 #+end_src
+
+(The upstream example also has =name = "swarm"= in =[workspace]=; the service
+writes it, and the =path= of the rig, to =.gc/site.toml= instead, see
+[[#workspace-identity]].  A rig must have a =path=: gc does not start a city
+with a rig that has none.)
 
 Guix records:
 
@@ -406,6 +1696,7 @@ Guix records:
           (shutdown-timeout "5s")))
  (rigs (list (gascity-rig-configuration
               (name "checkout-service")
+              (path "/var/lib/gascity/checkout-service")
               (prefix "cs")
               (formula-vars '(("push" . "true")
                               ("open_pr" . "true")
@@ -445,6 +1736,8 @@ Attach a pack to a city with the city's =pack= field; the service writes it to
 
 #+begin_src scheme
 (gascity-pack-configuration
+ (name "swarm")
+ (schema 2)
  (agents
   (list (gascity-agent-configuration
          (name "mayor")
@@ -464,17 +1757,19 @@ the Guix configuration.  See [[#secrets]].
 
 ** City: the gastown example
 
-The typed core plus =extra-config= for a table with no dedicated record
-(=mail=):
+A city whose rigs import the gastown pack by default, with prompt fragments
+for every agent, patches for two agents of the pack, and mail handed to a
+script:
 
 #+begin_src scheme
 (gascity-city-configuration
  (name "gastown")
  (workspace (gascity-workspace-configuration
              (name "gastown")
-             (provider "claude")
-             (global-fragments '("command-glossary"
-                                 "operational-awareness"))))
+             (provider "claude")))
+ (agent-defaults (gascity-agent-defaults-configuration
+                  (append-fragments '("command-glossary"
+                                      "operational-awareness"))))
  (providers
   (list (cons "claude"
               (gascity-provider-configuration (base "builtin:claude")))))
@@ -501,8 +1796,149 @@ The typed core plus =extra-config= for a table with no dedicated record
                           (name "deacon")
                           (max-session-age "6h")
                           (max-session-age-jitter "15m"))))))
- (extra-config (list (toml-table 'mail (toml-field 'provider "smtp")))))
+ (mail (gascity-mail-configuration
+        (provider "exec:scripts/deliver-mail")
+        (retention-ttl "168h"))))
 #+end_src
+
+The upstream example sets the fragments with =[workspace] global_fragments=,
+which gc now warns about; =[agent_defaults] append_fragments= is its
+replacement.  The mail =provider= is one of gc's: unset for mail stored as
+beads, ="exec:SCRIPT"= to hand delivery to a script, or the test doubles
+="fake"= and ="fail"=.
+
+** Services, webhooks, orders, bead policies, mail and events
+:PROPERTIES:
+:CUSTOM_ID: operations-example
+:END:
+
+One city with a workspace service, an inbound webhook, an order override, a
+bead policy, a GitHub pull-request monitor and the mail and events tables.
+The webhook's HMAC key is never in the configuration: =secret-env= names the
+environment variable (in the =GC_WEBHOOK_= namespace) that the supervisor
+resolves from its =secrets-file=.
+
+#+begin_src scheme
+(gascity-city-configuration
+ (name "ops")
+ (beads (gascity-beads-configuration
+         (policies
+          `(("order_tracking" . ,(gascity-bead-policy-configuration
+                                  (delete-after-close "2d")))))))
+ (mail (gascity-mail-configuration
+        (retention-ttl "168h")))
+ (events (gascity-events-configuration
+          (rotation (gascity-events-rotation-configuration
+                     (archive-retain-age "720h")))
+          (mirror (gascity-events-mirror-configuration
+                   (path "/var/log/gascity/events.jsonl")
+                   (mode "0640")))))
+ (orders (gascity-orders-configuration
+          (overrides
+           (list (gascity-order-override-configuration
+                  (name "triage")
+                  (trigger "cooldown")
+                  (interval "15m")
+                  (idempotent? #t))))))
+ (services
+  (list (gascity-service-configuration
+         (name "dashboard")
+         (kind "proxy_process")
+         (process (gascity-service-process-configuration
+                   (command (list "/run/current-system/profile/bin/dashboard"
+                                  "--listen" "127.0.0.1:0"))
+                   (health-path "/healthz"))))))
+ (webhooks
+  (list (gascity-webhook-configuration
+         (name "github")
+         (verify (gascity-webhook-verify-configuration
+                  (scheme "github-hmac-sha256")
+                  (secret-env "GC_WEBHOOK_GITHUB_SECRET")))
+         (rules (list (gascity-webhook-rule-configuration
+                       (event "pull_request")
+                       (match '(("action" . "opened")))
+                       (order "triage")
+                       (args '(("number" . "{{pull_request.number}}")))))))))
+ (github (gascity-github-configuration
+          (pr-monitors
+           (list (gascity-github-pr-monitor-configuration
+                  (name "app-prs")
+                  (owner "example")
+                  (repo "app")
+                  (base-branches '("main"))
+                  (rig "app")
+                  (repair-route "app/polecat")
+                  (webhook-secret-env "GC_WEBHOOK_GITHUB_SECRET")
+                  (poll-interval "5m")))))))
+#+end_src
+
+generates this =city.toml=:
+
+#+begin_src toml
+[beads]
+
+[beads.policies]
+
+[beads.policies.order_tracking]
+delete_after_close = "2d"
+
+[mail]
+retention_ttl = "168h"
+
+[events]
+
+[events.rotation]
+archive_retain_age = "720h"
+
+[events.mirror]
+path = "/var/log/gascity/events.jsonl"
+mode = "0640"
+
+[orders]
+
+[[orders.overrides]]
+name = "triage"
+trigger = "cooldown"
+interval = "15m"
+idempotent = true
+
+[github]
+
+[[github.pr_monitor]]
+name = "app-prs"
+owner = "example"
+repo = "app"
+base_branches = ["main"]
+rig = "app"
+repair_route = "app/polecat"
+webhook_secret_env = "GC_WEBHOOK_GITHUB_SECRET"
+poll_interval = "5m"
+
+[[service]]
+name = "dashboard"
+kind = "proxy_process"
+
+[service.process]
+command = ["/run/current-system/profile/bin/dashboard", "--listen", "127.0.0.1:0"]
+health_path = "/healthz"
+
+[[webhook]]
+name = "github"
+
+[webhook.verify]
+scheme = "github-hmac-sha256"
+secret_env = "GC_WEBHOOK_GITHUB_SECRET"
+
+[[webhook.rule]]
+event = "pull_request"
+match = { action = "opened" }
+order = "triage"
+args = { number = "{{pull_request.number}}" }
+#+end_src
+
+Note the two duration parsers at work: =delete_after_close = "2d"= is one of
+the keys gc reads with whole days, while =interval=, =poll-interval= and the
+retention keys are plain Go durations and would reject ="2d"=.
 
 ** A minimal single-supervisor system config
 
@@ -523,13 +1959,44 @@ The typed core plus =extra-config= for a table with no dedicated record
                        (name "burningswell")
                        (workspace (gascity-workspace-configuration
                                    (name "burningswell")
-                                   (provider "claude")))))))))
+                                   (provider "claude")))
+                       ;; gc wants every provider it is told to use declared,
+                       ;; the ones it ships too.
+                       (providers
+                        (list (cons "claude"
+                                    (gascity-provider-configuration
+                                     (base "builtin:claude")))))))))))
     %base-services)))
 #+end_src
 
 A lone instance defaults to port =8372= and =GC_HOME=/var/lib/gascity/.gc=.
 Setting the Dolt author identity is optional: an unset service falls back to
 the default identity ([[#dolt-identity]]).
+
+*** What a city needs
+:PROPERTIES:
+:CUSTOM_ID: minimal-city
+:END:
+
+- *A declared provider.*  =gc= refuses a city whose =workspace= =provider=
+  (or an agent's) is not in the provider catalog -- "provider catalog is
+  missing referenced providers" -- and a builtin name is no exception: it
+  needs =[providers.claude] base = "builtin:claude"=.  =gc init= exits 1 on
+  such a city, so the provision one-shot fails and the supervisor never
+  starts (checked with =gc= 1.5.1 and =gascity-next=).  The service refuses
+  it when the configuration is evaluated if nothing else could declare the
+  provider: a city with a =pack=, =imports=, =include= or =extra-toml= is left
+  to =gc=, which composes the catalog from all of them.
+- *A pack that imports =core= and =bd=.*  When the city has no =pack=, genesis
+  writes a =pack.toml= of its own (=schema = 2=, named after the city
+  directory) that imports the two builtin packs from the copy =gc= ships,
+  pinned in =packs.lock=; no network is needed.  When you declare a =pack=,
+  that is the =pack.toml=, and it should import them itself (see
+  [[*Pack: the swarm pack]]): otherwise =gc= warns "this city does not import
+  required builtin pack(s) core, bd" on every load.
+
+After the first start, check a city with =gc config show --validate= in its
+directory, as the service user.
 
 ** Two supervisors with distinct gc-home and port
 
@@ -579,14 +2046,23 @@ share a =gc-home= or a =(bind, port)=, evaluation fails with a =formatted-messag
                       (name "burningswell")
                       (workspace (gascity-workspace-configuration
                                   (name "burningswell")
-                                  (provider "claude")))))))))))
+                                  (provider "claude")))
+                      (providers
+                       (list (cons "claude"
+                                   (gascity-provider-configuration
+                                    (base "builtin:claude")))))))))))))
 #+end_src
 
 The Home defaults: =state-directory= and =log-directory= under
 =$XDG_STATE_HOME/gascity=, =home-directory= to the user's real =$HOME= and
 =gc-home= under =$HOME/.gc=.  The =user=, =group= and =create-account?= fields
 are ignored: a Home environment has no system accounts, and the supervisor
-runs as the user who owns it.  Because =HOME= is the real home, the agents see
+runs as the user who owns it.  These path defaults are read from =$HOME= and
+=$XDG_STATE_HOME= when the Home environment is /built/, so build it as the
+user it is for, or set the four fields explicitly when another account builds
+it (root with a =guix-home= system service, =guix deploy=, a build machine);
+=guix-channel-qpb.12= tracks resolving them at start time, as =USER= and
+=LOGNAME= already are.  Because =HOME= is the real home, the agents see
 that user's own =~/.ssh=, =~/.config/gh=, =~/.gitconfig= and (unless
 =git-config= overrides it) =~/.config/git/config=; a system instance keeps the
 isolated state-directory home unless =home-directory= says otherwise.  Adding a system
@@ -596,7 +2072,9 @@ isolated state-directory home unless =home-directory= says otherwise.  Adding a 
 
 ** extra-config (structured escape hatch)
 
-=extra-config= is a list of TOML IR nodes layered over the generated document
+Every key of =city.toml= and =pack.toml= has a record field, so =extra-config=
+is a pure escape hatch: for a key a newer =gc= adds before a record has it, or
+for overriding a generated value.  It is a list of TOML IR nodes layered over the generated document
 *before* emission: a field at the same full TOML key *replaces* the generated
 field, and a table *merges recursively*.  A key declared twice inside
 =extra-config= at one level is an error.  Build the nodes with the
@@ -620,12 +2098,12 @@ Overriding a generated field:
 (gascity-city-configuration
  (name "m")
  (workspace (gascity-workspace-configuration
-             (name "a")
-             (provider "claude")))
- (extra-config (list (toml-table "workspace" (toml-field "name" "b")))))
+             (timezone "UTC")
+             (max-active-sessions 4)))
+ (extra-config (list (toml-table "workspace" (toml-field "timezone" "CET")))))
 ;; => [workspace]
-;;    name = "b"
-;;    provider = "claude"
+;;    timezone = "CET"
+;;    max_active_sessions = 4
 #+end_src
 
 ** extra-toml (raw append)
@@ -638,7 +2116,7 @@ already emitted (that would be a duplicate-table error).
 #+begin_src scheme
 (gascity-city-configuration
  (name "t")
- (workspace (gascity-workspace-configuration (name "t")))
+ (workspace (gascity-workspace-configuration (timezone "UTC")))
  (extra-toml "[extra_table]\nk = 1\n"))
 #+end_src
 
@@ -804,10 +2282,9 @@ The =bright-lights= example,
 =examples/gascity/bright-lights-home.scm=, is a runnable Home environment for
 the [[https://github.com/gastownhall/gascity][Gas City]] quickstart: one
 supervisor running a fresh city called =bright-lights= with the builtin
-=claude= provider.  It puts =claude-code= on both the supervisor's agent
-=PATH= (so =gc sling= can spawn a claude agent) and the interactive user's
-=PATH=, and shares the host Claude Code state so an existing login keeps
-working inside the container.
+=claude= provider, the builtin =pi= provider, or both.  It puts the agent CLI
+(=claude-code=, =pi-coding-agent=) on both the supervisor's agent =PATH= (so
+=gc sling= can spawn an agent) and the interactive user's =PATH=.
 
 =scripts/gascity-home-container= wraps the invocation.  It builds and runs the
 example with =guix home container=, waits (bounded) for
@@ -828,9 +2305,47 @@ cd ~/my-project && gc sling my-project/claude "your task"
 
 The example declares the tutorial's project rig =my-project= (=~ /my-project=)
 with prefix =mp=, so =gc sling my-project/claude ...= has a target out of the
-box; the wrapper runs the idempotent =gc rig add ~/my-project= before dropping
-you into the shell (the controller may not have finished initializing a
-declared rig's beads yet).  It does not call the Anthropic API itself.
+box.  The controller initializes a declared rig by itself when the city
+starts, a few seconds after the supervisor is up; the wrapper waits until the
+rig's bead store reports its prefix before dropping you into the shell.  It
+does not run =gc rig add=: run next to the controller's own initialization of
+a fresh rig, that leaves the store without its =issue_prefix= and every sling
+fails with =issue_prefix config is missing=.  The agent =my-project/claude= is
+the implicit agent of the =claude= provider in that rig; =gc status= lists it
+only once it has a session, =gc agent list= always does.  The wrapper does
+not call a model API itself.
+
+** Providers and the shared host state
+:PROPERTIES:
+:CUSTOM_ID: demo-shares
+:END:
+
+Both demos -- this one and [[*The system-service demo][the system one]], in
+its container and its VM form -- work the same way
+(=scripts/gascity-demo-lib.sh= and =examples/gascity/bright-lights-common.scm=
+hold what they share).
+
+=GASCITY_DEMO_PROVIDER= chooses the agent CLIs: =claude= (the default), =pi=,
+or both, comma-separated; the first is the city's default provider.
+
+#+begin_src sh
+GASCITY_DEMO_PROVIDER=pi scripts/gascity-home-container
+GASCITY_DEMO_PROVIDER=claude,pi scripts/gascity-home-container
+#+end_src
+
+Each provider is declared as =[providers.NAME] base = "builtin:NAME"=, and
+=gc= gives a rig one agent per provider, named after it: sling to
+=my-project/claude= or =my-project/pi=.  =pi= is a single self-contained
+executable; it needs no Node.js or Bun.
+
+The host's own agent state is shared *read-write* at the home of the account
+the agents run as, so an existing login works with no further step:
+=~/.claude= and =~/.claude.json= for Claude Code, =~/.pi= for pi.  A path that
+does not exist is skipped with a one-line notice, and that CLI is then not
+logged in.
+
+*The agents run with =--dangerously-skip-permissions= and can read and modify
+the shared host =~/.claude=, =~/.claude.json= and =~/.pi=.*
 
 ** Container workarounds
 
@@ -841,32 +2356,30 @@ failed: Permission denied").  A remount needs =CAP_SYS_ADMIN=, which the
 unprivileged container lacks, but the container user owns the node, so the
 wrapper =chmod=s =/dev/pts/ptmx= to =0666=.
 
-Claude Code's state needs no workaround: the Home service runs the supervisor
-with the user's real =$HOME= (see =home-directory=), so the shared
-=~/.claude= and =~/.claude.json= are read directly.
+The agent CLIs' state needs no workaround: the Home service runs the
+supervisor with the user's real =$HOME= (see =home-directory=), so the shared
+=~/.claude=, =~/.claude.json= and =~/.pi= are read where the CLIs expect them.
 
 ** What the container shares
 
-- =$HOME/.claude= and, when present, =$HOME/.claude.json= are mounted
-  *read-write* (=--share=), so the container reuses the host's Claude Code
-  credentials.  Only Claude Code itself writes there.  *The container is
-trusted and local:* it can read and write your Claude Code state, so run it
-  only on your own machine.
+- The host's =~/.claude=, =~/.claude.json= and =~/.pi=, read-write
+  (=--share=), for the chosen providers ([[#demo-shares]]).
 - The host =/bin= is exposed (=--expose=/bin=/bin=).  =guix home container=
   provides no =/bin= at all, but the generated bead shim (=gc-beads-bd.sh=) is
   =#!/bin/sh= and the login shell is =bash=; without it the provision one-shot
   cannot start Dolt and the supervisor never comes up.
-- The container accesses the *network* (=--network=), which =claude= needs.
+- The container accesses the *network* (=--network=), which the agent CLIs
+  need.
 
 ** The city is ephemeral
 
 The state directory is pinned to =$HOME/.local/state/gascity=, =GC_HOME= to
 =$HOME/.gc=, and =guix home container= mounts a volatile tmpfs over =$HOME=.
 The whole city therefore lives inside the container and is discarded when you
-exit: nothing is written to the host home except what Claude Code itself
-writes under the shared =~/.claude=.
+exit: nothing is written to the host home except what the agent CLIs write
+under the shared paths.
 
-The demo also shares the host *network namespace* (required for =claude=),
+The demo also shares the host *network namespace* (required for the CLIs),
 and a machine-wide supervisor already owns the default API port =8372=, so the
 example binds =18372= instead.  Override it with =GASCITY_DEMO_PORT= when the
 host already uses that port.
@@ -884,8 +2397,8 @@ scripts/gascity-home-container -- sh -c 'gc status; command -v claude'
 GASCITY_DEMO_CMD='gc status' scripts/gascity-home-container
 #+end_src
 
-If =~/.claude/.credentials.json= is missing the script still boots the demo
-but prints a warning: =claude= will not be authenticated in the container.
+When a shared path is missing the script still boots the demo and prints a
+notice: that CLI is not logged in in the container.
 
 The demo is also available as an opt-in make target.  Like the smoke tests it
 is deliberately NOT part of =make check=, as it needs the Guix daemon,
@@ -901,8 +2414,8 @@ The =bright-lights= example has a system counterpart,
 =examples/gascity/bright-lights-system.scm=, that runs the *machine-wide*
 =gascity-service-type= in a fresh, ephemeral system image.  It mirrors
 =examples/gascity/system.scm= (one supervisor, the =bright-lights= city, the
-builtin =claude= provider, the pinned builtin =core=/=bd= imports) and adds
-=claude-code= and the credential install described below.
+pinned builtin =core=/=bd= imports) and takes its providers and their CLIs
+from =GASCITY_DEMO_PROVIDER=, exactly like the Home demo ([[#demo-shares]]).
 
 =scripts/gascity-system-container= wraps the invocation.  By default it builds
 and runs a *system container* with =sudo guix system container --network= (the
@@ -926,7 +2439,7 @@ cd /var/lib/gascity/bright-lights
 gc status                        # supervisor and city status
 cd /var/lib/gascity/my-project
 gc sling my-project/claude "your task"   # route work to the claude agent
-gc session list
+gc session list                          # (my-project/pi with the pi provider)
 #+end_src
 
 The example declares the tutorial's project rig at the service user's
@@ -948,42 +2461,28 @@ exits.
 
 ** What the VM/container exposes
 
-- The demo never shares the operator's own Claude Code login
-(=~/.claude/.credentials.json=, =~/.claude.json=).  The agents run with
-=--dangerously-skip-permissions= on untrusted input and can read everything
-their user can, so they get a credential of their own.  In *container mode*
-the wrapper exposes *read-only* one of:
-  - the file named by =GASCITY_CLAUDE_OAUTH_TOKEN_FILE=, holding a token from
-    =claude setup-token=, which uses your Claude subscription (preferred);
-  - the file named by =GASCITY_ANTHROPIC_API_KEY_FILE=, a Console API key
-    created for this city alone, with a spend limit.
-
-  #+begin_src sh
-  claude setup-token                 # once, on the host; copy the token
-  install -m 600 /dev/stdin ~/.config/gascity-demo-token   # paste it, then C-d
-  GASCITY_CLAUDE_OAUTH_TOKEN_FILE=~/.config/gascity-demo-token \
-      scripts/gascity-system-container
-  #+end_src
-- At boot a one-shot Shepherd service, which =user-processes= (and hence the
-supervisor) waits for, installs it.  Root only reads the exposed file, then
-forks and drops to the =gascity= account, which writes a generated, minimal
-=~gascity/.claude.json= (onboarding done plus
-=projects[<rig>].hasTrustDialogAccepted= for each declared rig, so =claude=
-does not stop at the first-run trust dialog, whose default answer exits a
-non-interactive session) and then:
-  - for a subscription token, a =CLAUDE_CODE_OAUTH_TOKEN== line in the
-    supervisor's =secrets-file= (=/var/lib/gascity/.gc/secrets.env=, =0600=),
-    which =gc= forwards to every agent session;
-  - for an API key, =~gascity/.claude/anthropic-api-key= (=0600=) and a
-    =~gascity/.claude/settings.json= whose =apiKeyHelper= prints it.
-
-  The install cannot run in the activation phase, which precedes every
-  file-system mount.
-- =guix system vm --expose= exports a *directory* (9p cannot export a single
-file), so =scripts/gascity-system-container= stages the credential in a
-private temporary directory and exposes that instead; it is removed when the
-script exits.  Without either variable the demo boots unauthenticated: run
-=claude login= as the =gascity= user.
+- The host's =~/.claude=, =~/.claude.json= and =~/.pi=, read-write, at the
+  home of the =gascity= account (=/var/lib/gascity=), for the chosen providers
+  -- the same paths and the same rule as the Home demo ([[#demo-shares]]).
+  The agents run with =--dangerously-skip-permissions= and can read and modify
+  them.
+- The demo's =gascity= account has *your uid and gid* (the wrapper passes
+  =GASCITY_DEMO_UID= and =GASCITY_DEMO_GID=, and the example then declares the
+  account itself, with =create-account? #f= on the supervisor).  A system
+  container started by root maps uids one to one, and a VM's 9p share reports
+  the host's uids, so the service user reads and writes those files as their
+  owner, what it creates is yours on the host, and no host file changes
+  owner.
+- In the container the three paths are bind mounts.  A VM shares directories
+  only (9p), so =~/.claude= and =~/.pi= are live mounts there too, but the
+  single file =~/.claude.json= is not mounted directly: the wrapper hard-links
+  it into a private directory under =~/.cache=, shares that, and a one-shot
+  service in the guest bind-mounts the file into the service home.  Claude
+  Code then writes the host's file in place.  One limit follows: Claude Code
+  on the /host/ replaces =~/.claude.json= by renaming a new file over it, and
+  from that moment the VM holds the old file.  The wrapper notices at exit and
+  leaves what the VM wrote in =~/.claude.json.from-gascity-demo=.  The login
+  itself is not affected: it lives in =~/.claude=.
 - The VM uses QEMU's user-mode network (=%qemu-static-networking=), which
 =claude= needs.
 - On aarch64 the serial console is the PL011 UART (=ttyAMA0=) and the example
@@ -1001,8 +2500,7 @@ which QEMU's aarch64 emulator has no default machine.  On x86_64 both the
 console and the =-M= default are =ttyS0=.  A system container maps a
 65536-uid/gid range into its user namespace, which the kernel permits only for
 root (Guix does not use =newuidmap=), hence the =sudo= in the default.  The VM
-shares no credentials (QEMU's 9p virtfs hangs on file reads here), so it boots
-unauthenticated: run =claude login= inside it, or use the default container.
+shares the same host paths as the container, over 9p (see above).
 
 The VM boots a tiny root image, so the example mounts a 4 GiB tmpfs at the
 service state directory (=needed-for-boot?=): Dolt's managed server refuses to
@@ -1065,11 +2563,25 @@ the Shepherd =environment-variables=.  The generated TOML may contain only
 process environment.
 
 The document builders run =gascity-sanitize-and-validate= on every generated
-node list.  It rejects obviously literal secrets (=-sk-ant-...=, =ghp_...=,
-long high-entropy tokens, and other known credential shapes) and accepts =$VAR=
-references, ordinary paths, =sha:<hex>= pins and =builtin:= names.  A literal
-secret in a record is therefore rejected at emission, not silently written.
-=gascity-secret-value?= is the underlying predicate.
+node list (=city.toml=, =pack.toml= and =supervisor.toml=), and the service
+runs it on the supervisor's =environment-variables= and on a literal
+=extra-toml=.  It is a safety net, not a scanner.  It refuses, anywhere:
+
+- a token of a known credential family (Anthropic =sk-ant-...=, GitHub
+  =ghp_...= / =github_pat_...=, Slack =xoxb-...=, GitLab =glpat-...=, Google
+  =AIza...=, AWS =AKIA...=), recognized as a whole token at the start of a
+  word, so that =task-ant-colony= or =packs/weighs_in= is not one;
+- a URL with a password in it (=https://user:secret@host=);
+- a PEM private key block.
+
+Only where a credential is what the value is for does it also refuse a long
+opaque token: the keys =api_key=, =auth_token=, =token= and =actor_salt=, and
+environment variables whose name ends in =KEY=, =TOKEN= or =SECRET= or
+contains =PASSWORD= (but not =..._ENV= or =..._FILE=, which hold a
+reference).  Elsewhere a long string is just a long string: a branch name, a
+model identifier, a commit or digest, a path.  A =$VAR= reference is never a
+secret.  A literal secret in a record is therefore rejected at emission, not
+silently written.  =gascity-secret-value?= is the underlying predicate.
 
 The =environment-variables= field is for *non-secret* configuration only.
 
@@ -1475,15 +2987,88 @@ Then Shepherd starts the secrets-loading wrapper that =exec=s =gc supervisor
 run= as the service user, using the instance's =gc-home=, =XDG_RUNTIME_DIR= and
 =port=.
 
-Both the one-shot and the supervisor (and so every agent) also get:
+** The environment
+:PROPERTIES:
+:CUSTOM_ID: supervisor-environment
+:END:
 
-- =TMPDIR= pointing at =<state-directory>/tmp= (=0700=, created by the
-  one-shot), so agent temporary files never land in the shared =/tmp=;
+Shepherd starts the supervisor with the environment the service builds and
+nothing else.  The activation, the one-shot and the supervisor (and so every
+agent) get the same one:
+
+- =HOME= (=home-directory=), and =USER= and =LOGNAME= naming the account the
+  instance runs as: its =user= for the system service, the user who owns the
+  Home environment for the Home service (looked up from the uid when the
+  supervisor and the one-shot start, so it is right whoever built the home;
+  the =user= field is ignored there).
+  git falls back to them for an identity, and Claude Code and other tools read
+  them;
+- =PATH=, see [[#supervisor-path]];
+- =TMPDIR= pointing at =<state-directory>/tmp= (=0700=; the activation
+  creates it and prunes what is older than a week, and the one-shot creates
+  it too should it be gone), so agent temporary files never land in the
+  shared =/tmp=;
 - =GIT_TERMINAL_PROMPT=0=, so a git that wants a password fails instead of
   hanging a session;
 - =SSL_CERT_FILE=, =SSL_CERT_DIR= and =GIT_SSL_CAINFO=: the values Shepherd
   itself runs with, otherwise =/etc/ssl/certs= when it exists;
-- =GIT_CONFIG_GLOBAL= when =git-config= is set.
+- =GIT_CONFIG_GLOBAL= when =git-config= is set;
+- your =environment-variables=, last.  An entry replaces the service's own
+  variable of the same name, so no name is ever set twice.  That is allowed
+  for the variables no field decides: =USER=, =LOGNAME=,
+  =GIT_TERMINAL_PROMPT=, =GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL=, the CA
+  bundle variables and =GUIX_LOCPATH=.  The others are rejected when the
+  configuration is evaluated, with the field to set instead: =HOME=
+  (=home-directory=), =GC_HOME= and =XDG_RUNTIME_DIR= (=gc-home=),
+  =DOLT_ROOT_PATH= and =TMPDIR= (=state-directory=), =PATH= (=packages=,
+  =path-directories=) and =GIT_CONFIG_GLOBAL= (=git-config=) -- the
+  activation would keep using the field while the supervisor followed the
+  variable.  A name set twice, and an entry that is not =NAME=value=, are
+  errors too.
+
+** PATH
+:PROPERTIES:
+:CUSTOM_ID: supervisor-path
+:END:
+
+The supervisor's =PATH= is built by the service and is first-wins, in this
+order:
+
+1. =package= (the =gc= package) and everything it propagates: =bd=, =dolt=,
+   =tmux=, =jq=, coreutils, grep, procps, util-linux, lsof and the Python =gc=
+   uses.  =gascity= propagates =beads= and =dolt=; =gascity-next= propagates
+   =beads-for-gascity-next= and =dolt-next=.  These are the versions that =gc=
+   was packaged and tested with, and they always win;
+2. =packages=, in the order you list them;
+3. the helpers =gc='s scripts call by name: coreutils, git, sed, gawk, which,
+   bash, sqlite and netcat;
+4. =path-directories=, for tools that are not a package of this configuration.
+   Nothing of the system or a Home profile is on =PATH= otherwise: add
+   =(path-directories '("/run/current-system/profile/bin" "/run/privileged/bin"))=
+   to let the agents call the tools of the system profile and the privileged
+   programs (=sudo=) by name.
+
+So *leave =gc=, =bd= and =dolt= out of =packages=*: the service adds them.
+Listing the very packages =package= propagates is harmless (they are the same
+store items).  Listing *another* build of one of them is an error when the
+configuration is evaluated -- =(package gascity-next)= with the stable =beads=
+or =dolt= in =packages=, say:
+
+#+begin_example
+gascity: gascity-supervisor: 'packages' lists beads@1.3.2, but 'package'
+(gascity-next@…) already puts beads-for-gascity-next@1.3.4 first on PATH, so
+beads@1.3.2 would never run; drop it from 'packages' …
+#+end_example
+
+The stable one would be shadowed, never run, and suggest a pairing that does
+not exist.  "Another build" means a package with the same home page as one of
+those in step 1 that is not that very package; to run a different =bd= or
+=dolt=, choose (or build) the =package= that propagates it.
+
+The same care applies to a login profile, which the service does not see:
+=gascity-next= next to stable =beads= and =dolt= in one profile builds without
+a warning and runs the new =gc= against the old =bd=.  Install =gascity-next=
+alone there.
 
 ** Re-runnable gc init --preserve-existing
 
@@ -1506,6 +3091,25 @@ files or flags — yields a different stamp and provisions again;
 - =gc init= exit code 2 is also accepted as success, so a system provisioned
 by an earlier generation (which has no stamp yet) upgrades without a spurious
 failure.
+- a split-storage city (one that declares =[storage]=) keeps its sessions,
+mail and workflows in =.gc/store=, and =gascity-next= refuses to initialize a
+directory that holds one but has lost its runtime scaffold (=.gc/runtime=).
+The city declared for a directory is the one its store belongs to, so genesis
+then passes =--adopt-store= and says so in the provision log.  It does so only
+in that case and only when =gc init --help= lists the flag: stable =gascity=
+1.5.1 has neither the refusal nor the flag, and fails on a flag it does not
+know.
+
+*** Which gc
+
+The records model =gascity-next= at the commit the channel pins, and
+=package= defaults to it.  =(package gascity)= (stable) keeps working as long
+as the configuration sets nothing that =gc= does not know: a newer field ends
+up as a key in =city.toml= or =pack.toml=, and the older =gc= rejects the file
+with =unknown field=.  The service's own command lines are the same for both.
+
+=gc init --file= does not take =--storage=: a city generated by the service
+is single-store unless its =storage= record says otherwise.
 
 The generated =city.toml= and =pack.toml= must exist on disk *before* genesis,
 which is why the activation runs first.
@@ -1561,6 +3165,33 @@ multi-instance value must set =port= explicitly, and two instances that share a
 ephemeral port.  The service forwards =[supervisor].port= into the generated
 =supervisor.toml=.
 
+** Workspace identity
+:PROPERTIES:
+:CUSTOM_ID: workspace-identity
+:END:
+
+The =name= and =prefix= of a city's =workspace= record are the identity of the
+city on this machine.  Since schema 2 they belong in =.gc/site.toml=
+(=workspace_name=, =workspace_prefix=), and =gc= 1.5 and later warn on every
+configuration load of a schema-2 city whose =city.toml= still has them
+("workspace identity fields are deprecated in v2; move them to
+.gc/site.toml").  The service therefore writes them to =.gc/site.toml= only,
+as it does a rig's =path=; =provider= and every other =[workspace]= field stay
+in =city.toml=, and a =[workspace]= that held nothing else is not emitted.
+
+This is safe for a schema-1 city too: =gc= reads =.gc/site.toml= first for
+every schema, a supervisor names a city after its registration (the city
+record's =name=), and =gc init --file= never read =[workspace].name= from the
+file it is given (it names the city after its directory; the one-shot writes
+the declared site binding back after genesis).  Keeping a declared prefix
+across genesis needs =gc= 1.5 or later; an older =gc init= clears it until the
+one-shot puts it back.
+
+A pack pinned to an old revision may read =[workspace].name= from =city.toml=
+directly.  If you depend on one, put the field back with
+=(extra-config (list (toml-table "workspace" (toml-field "name" "...")))))=
+and accept the warning.
+
 ** Rigs
 
 A rig needs no =gc rig add=.  Declare it in the city's =rigs= with its =path=:
@@ -1578,6 +3209,12 @@ new =city.toml= triggers must already find the new rig's path; otherwise it
 would skip the rig until the next restart.  For the same reason, changing only
 an existing rig's =path= takes effect at the next =herd restart= of the
 supervisor.
+
+A rig has two fields for per-agent changes, =overrides= and =patches=, taking
+the same record.  They are one feature under two names: =patches= is the
+schema-2 name and =overrides= the older one, =gc= accepts both, and when a rig
+sets both =patches= wins.  Use =patches= in a new configuration and do not set
+both.
 
 ** Imports and packs.lock
 
@@ -1639,33 +3276,108 @@ owned by the service user), so agent temporaries never land in the shared
 =/tmp=.  The activation prunes what has been sitting there for more than a
 week on every reconfigure and boot; anything younger is left alone.
 
-* Migrating from burningswell
+* Adopting the service on a box with an existing city
+:PROPERTIES:
+:CUSTOM_ID: adopting
+:END:
 
-The existing =burningswell= provisioning in =~/common-lisp/burningswell-cl/.guix=
-converges a live city with awk helpers (=converge_kv=, =converge_block=,
-=converge_file=) that re-assert declared =city.toml= keys and block regions on
-every activation, reloading the controller only when something really changed.
+A city that was created by hand, by a script or by an earlier generation of
+this service can be taken over in place: point =state-directory=, =gc-home=
+and the city's =directory= at what exists.  Nothing is re-created; the
+activation rewrites the generated files and genesis finds the city
+initialized.  What changes, and what to look at first:
 
-*** This migration is a separate, user-owned change (not performed here)
+** Before the reconfigure
 
-The actual =burningswell= migration is a *separate, user-owned change outside
-this repository*, and was *not* performed by this manual.  It is not part of the
-channel and nothing in the channel reads or edits the =burningswell= =/.guix=
-tree.  The mapping below is guidance for that future change.
+- *One reconfigure.*  Bump the channel and adopt the configuration in the same
+  reconfigure.  Each change to a generated file of a running city costs an
+  import check (and an install on drift, which needs the network) and a soft
+  reload; done together it happens once.
+- *The Dolt identity file.*  Look at =<state-directory>/.dolt/config_global.json=:
+  is it a JSON object, is it a regular file, which =user.name= / =user.email=
+  does it hold?  Then decide ([[#dolt-identity]]):
+  - leave =dolt-user-name= and =dolt-user-email= unset to keep what the file
+    has (only a missing or blank key is filled with the default);
+  - declare them to make the file follow the configuration -- bead-ledger
+    commits change author from then on if the file said something else.
+  Every other key, =sqlserver.global.server_uuid= included, is kept either
+  way.  A symbolic link is left alone; a file that is not JSON is renamed
+  aside and replaced.
+- *The workspace identity.*  =name= and =prefix= leave =city.toml= and live in
+  =.gc/site.toml= only ([[#workspace-identity]]).  Harmless when the site file
+  already has them, which a =gc= 1.5 city does; check that no pack you pin
+  reads =[workspace].name= from =city.toml= (=grep= the pack for it).
+- *PATH.*  The agents get the package list and =path-directories=, nothing of
+  a login or system profile ([[#supervisor-path]]).  Whatever the agents called
+  by name before -- =curl=, =psql=, =herd=, =sudo= -- must be a package in
+  =packages= or sit in a directory you add to =path-directories=.  Drop =gc=,
+  =bd= and =dolt= from =packages=.
+- *The environment.*  Remove hand-written =USER==, =LOGNAME==, =HOME==, =PATH==
+  and =GC_HOME== entries from =environment-variables=: the service sets them,
+  and rejects the ones a field decides ([[#supervisor-environment]]).
+- *Ownership.*  Root creates and chowns only the state directory (=0700=, the
+  service user) and the log directory (=0750=, root and the service group),
+  and refuses a parent that is not root-owned or is group- or world-writable.
+  Anything else that reads below the state directory needs its own access
+  (an ACL, a group).
 
-How the awk-converging activation maps onto this service:
+** What the first activation and start do
 
-| burningswell idiom | Gas City service |
-|--------------------+------------------|
+1. The activation rewrites =.gc/site.toml=, =city.toml= and =pack.toml= when
+   they differ from the generated text -- for a hand-written =city.toml= that
+   is a full replacement by the declared one, so everything you rely on must
+   be in the records -- and installs =files= / =rig-files=.  A file the
+   previous generation of the service installed and this one does not declare
+   is removed; a file the service never installed is never removed.
+2. For a running city whose files changed it runs =gc import check= (and
+   =install= on drift, when =install-packs?=) and =gc reload --soft --async=.
+   Open sessions keep running.
+3. At the next start of the supervisor the one-shot sees new inputs and runs
+   =gc init --preserve-existing= once more; on an initialized city that is
+   "already initialized" (exit 2), which counts as success.  A split-storage
+   city whose runtime scaffold is gone is adopted with =--adopt-store=
+   ([[*Re-runnable gc init --preserve-existing]]).  Then it merges the
+   =[[cities]]= entries into =cities.toml=, keeping rig registrations.
+4. A changed environment or =gc= package changes the supervisor's Shepherd
+   service, so expect one supervisor restart on the reconfigure that
+   introduces it.  =GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL=1= is set so
+   that the agents' sessions outlive it.
+
+** Afterwards
+
+#+begin_src sh
+herd status gascity-supervisor           # running
+tail /var/log/gascity/supervisor-provision.log
+sudo -u gascity sh -c 'cd /var/lib/gascity/CITY && gc config show --validate'
+cat /var/lib/gascity/.dolt/config_global.json
+cat /var/lib/gascity/CITY/.gc/site.toml  # workspace_name, rig paths
+#+end_src
+
+=gc config show --validate= should end in =Config valid.= without the "workspace
+identity fields are deprecated" warning; the provision log should end in
+"provisioning complete" (or "already complete"); the Dolt file should still
+carry its =server_uuid=.
+
+** Coming from a converging activation script
+
+The =burningswell= provisioning this service was modelled on converged a live
+city with awk helpers (=converge_kv=, =converge_block=, =converge_file=) that
+re-asserted declared =city.toml= keys and block regions on every activation.
+That tree is not part of the channel, and nothing in the channel reads or
+edits it.  How its idioms map onto this service:
+
+| converging script | Gas City service |
+|-------------------+------------------|
 | SCAFFOLD phase (stamp-guarded: =gc init=, =gc import install=, =gc rig add=, =gc register=) | the provision one-shot: =gc init --preserve-existing= (=genesis?=) and the locked =[[cities]]= read-merge-write (=register?=), stamp-guarded under =GC_HOME=; rigs need no =gc rig add= (see [[*Rigs]]) |
 | =gc import check= / =gc import install= on drift | =install-packs? #t=: the activation and the provision re-sync on drift, non-fatally |
 | =converge_rig_checks= (pack check scripts copied into the rig, helpers symlinked) | =rig-files= with a directory source and =gascity-symlink= entries |
 | a writable =~/.gitconfig= for =beads.role= | the generated =GIT_CONFIG_GLOBAL= declares =beads.role=; the git configuration stays read-only |
+| =dolt config --global --add user.name ...= | =dolt-user-name= / =dolt-user-email=, merged into =config_global.json= |
 | CONVERGE phase (=converge_kv= restates declared =city.toml= keys every activation) | the declarative generator: activation writes whole generated =city.toml=/=pack.toml= only when they differ; the record is the source of truth |
 | =converge_block=/=converge_tree= fenced regions and whole files | =files= / =rig-files= and the typed records; whole files, no fenced markers |
-| whole generated files | =city.toml= from the city record, =pack.toml= from the city's =pack= field |
 | the list of cities and rigs | the supervisor's =cities= list and each city's =rigs= |
 | derived paths (=~/burningswell=, =%gascity-github-token-path=) | =directory=, =gc-home=, =state-directory=, =log-directory=, and =secrets-file= |
+| =PATH=~/.guix-home/profile/bin:/run/current-system/profile/bin= | =packages= and =path-directories= |
 | =gc reload --soft= when a key changed | =soft-reload? #t= (the default): the activation runs =gc reload --soft --async= for a running city whose files it changed |
 | the city is provisioned by a Home activation | the derived =home-gascity-service-type=, or the system service |
 
@@ -1673,3 +3385,43 @@ The two-phase split is the same insight: creation and machine-local
 registration are one-shot, declarative content is converged every activation.
 The service replaces the hand-rolled convergence with generated whole files and
 the idempotent =gc init --preserve-existing=.
+
+* Upgrading the channel and troubleshooting
+
+** Stale compiled modules after a channel update
+
+A channel update that changes the layout of a record (a field added or
+removed) invalidates every compiled module that uses the record.  Guix
+recompiles the channel; it does not recompile /your/ modules that it loads
+with =-L= when their source is unchanged, and Guile then reuses its cached
+copy and fails with
+
+#+begin_example
+error: #{ %make-gascity-agent-configuration-procedure/abi-check}#: unbound variable
+#+end_example
+
+(the record named varies).  The message does not say so, but the remedy is to
+recompile the consumer: =touch= the module that uses the record, or clear the
+Guile cache, =rm -rf ~/.cache/guile/ccache=.  The cache is per user: when the
+reconfigure runs as root (=sudo guix system reconfigure=, a deploy script),
+clear /root's/ too (=/root/.cache/guile/ccache=).
+
+** Errors when the configuration is evaluated
+
+The service reports its own errors as =gascity: <where>: <what>=, with the
+supervisor, the city and the path to the record (=gascity: city 'ops':
+rigs[0] 'app': ...=).  Two come from Guix's record macro instead and name only
+the field:
+
+- =extraneous field initializers (suspended)= -- the record has no field of
+  that name.  A boolean field ends in =?= (=suspended?=, =enabled?=), and a
+  field holding a list is plural where the TOML table is singular (=rules=
+  for =[[webhook.rule]]=, =pr-monitors= for =[[github.pr_monitor]]=); see the
+  [[*Field reference]].
+- =missing field initializers (name)= -- a field without a default was not
+  given.
+
+=the service value must be a list of <gascity-supervisor-configuration>
+records= means a single record was passed where the list goes: wrap it in
+=(list ...)=, or use =gascity-service-config=, which takes the supervisor's
+fields directly.
