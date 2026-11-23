@@ -584,8 +584,17 @@ run_demo_vm() {
     exec 3> "$tmp/in"
     trap 'kill "$demo_pid" 2>/dev/null || true; rm -rf "$tmp"' EXIT INT TERM
 
+    # Wait for the guest's own login prompt ("HOST login: " at the start of
+    # a line).  The wrapper's banner also says "This is the GNU system", and
+    # it is printed before the image is even built, so that text is no sign
+    # of a booted guest: commands typed then are swallowed by the build.
+    at_login_prompt() {
+        sed -e 's/\x1b\[[?0-9;]*[A-Za-z]//g' -e 's/\r//g' \
+            "$tmp/console.log" 2>/dev/null \
+            | grep -q '^[A-Za-z0-9-]* login: *$'
+    }
     waited=0
-    until grep -q "This is the GNU system" "$tmp/console.log" 2>/dev/null; do
+    until at_login_prompt; do
         if ! kill -0 "$demo_pid" 2>/dev/null || [ "$waited" -ge 1500 ]; then
             tail -n 30 "$tmp/console.log" || true
             echo "FAIL: demo-vm: the VM did not reach a login prompt" >&2
