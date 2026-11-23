@@ -1528,13 +1528,24 @@ inspection."
 
   (test-assert "a config of the examples' shape declares an explicit identity"
     (let ((config (gascity-supervisor-configuration
-                   (dolt-user-name "Gas City")
-                   (dolt-user-email "gascity@example.com"))))
-      (and (not (eq? (gascity-supervisor-configuration-dolt-user-name config)
-                     'unset))
-           (not (eq? (gascity-supervisor-configuration-dolt-user-email config)
-                     'unset))
+                   (dolt (gascity-supervisor-dolt-configuration
+                                 (user-name "Gas City")
+                                 (user-email "gascity@example.com"))))))
+      (and (gascity-supervisor-dolt-configuration?
+            (gascity-supervisor-configuration-dolt config))
            (gascity-supervisor-dolt-identity-explicit? config))))
+
+  (test-assert "the default dolt record declares nothing"
+    (let ((dolt (gascity-supervisor-configuration-dolt
+                        (gascity-supervisor-configuration))))
+      (and (eq? 'unset (gascity-supervisor-dolt-configuration-user-name
+                        dolt))
+           (eq? 'unset (gascity-supervisor-dolt-configuration-user-email
+                        dolt))
+           (null? (gascity-supervisor-dolt-configuration-extra-settings
+                   dolt))
+           (not (gascity-supervisor-dolt-identity-explicit?
+                 (gascity-supervisor-configuration))))))
 
   (test-equal "JSON strings escape quotes, backslashes and control characters"
     "\"a\\\"b\\\\c\\n\""
@@ -1549,13 +1560,96 @@ inspection."
       ())
     (append-map
      (lambda (config)
-       (list (gascity-supervisor-dolt-identity config)
-             (gascity-supervisor-dolt-identity-defaults config)))
+       (list (gascity-supervisor-dolt-settings config)
+             (gascity-supervisor-dolt-defaults config)))
      (list (gascity-supervisor-configuration)
-           (gascity-supervisor-configuration (dolt-user-name "Alice"))
            (gascity-supervisor-configuration
-            (dolt-user-name "Alice")
-            (dolt-user-email "alice@example.com"))))))
+            (dolt (gascity-supervisor-dolt-configuration
+                          (user-name "Alice"))))
+           (gascity-supervisor-configuration
+            (dolt (gascity-supervisor-dolt-configuration
+                          (user-name "Alice")
+                          (user-email "alice@example.com"))))))))
+
+(test-group "Dolt global settings"
+  (define (supervisor-with . fields)
+    (gascity-supervisor-configuration
+     (dolt (apply make-dolt fields))))
+
+  (define* (make-dolt #:key (user-name 'unset) (user-email 'unset)
+                             (extra-settings '()))
+    (gascity-supervisor-dolt-configuration
+     (user-name user-name)
+     (user-email user-email)
+     (extra-settings extra-settings)))
+
+  (define (validation-message . fields)
+    ;; The message `gascity-validate-supervisor' raises, or #f.
+    (guard (condition
+            ((formatted-message? condition)
+             (apply format #f (formatted-message-string condition)
+                    (formatted-message-arguments condition))))
+      ((@@ (r0man guix services gascity) gascity-validate-supervisor)
+       (apply supervisor-with fields))
+      #f))
+
+  (test-equal "extra settings follow the identity and are never defaults"
+    '((("user.name" . "Gas City")
+       ("user.email" . "gascity@localhost")
+       ("metrics.disabled" . "true")
+       ("init.defaultbranch" . "main"))
+      ("user.name" "user.email"))
+    (let ((config (supervisor-with
+                   #:extra-settings '(("metrics.disabled" . "true")
+                                      ("init.defaultbranch" . "main")))))
+      (list (gascity-supervisor-dolt-settings config)
+            (gascity-supervisor-dolt-defaults config))))
+
+  (test-equal "a well-formed record validates"
+    #f
+    (validation-message #:user-name "Alice"
+                        #:extra-settings '(("metrics.disabled" . "true"))))
+
+  (test-assert "the identity keys have their own fields"
+    (let ((message (validation-message
+                    #:extra-settings '(("user.name" . "Alice")))))
+      (and message
+           (string-contains message "dolt")
+           (string-contains message "extra-settings")
+           (string-contains message "\"user.name\"")
+           (string-contains message "'user-name'"))))
+
+  (test-assert "a key may not be declared twice"
+    (let ((message (validation-message
+                    #:extra-settings '(("metrics.disabled" . "true")
+                                       ("metrics.disabled" . "false")))))
+      (and message
+           (string-contains message "extra-settings")
+           (string-contains message "more than once"))))
+
+  (test-assert "keys and values are strings"
+    (and (string-contains
+          (or (validation-message #:extra-settings '(("metrics.disabled" . #t)))
+              "")
+          "alist of non-empty strings to strings")
+         (string-contains
+          (or (validation-message #:extra-settings '(("" . "x"))) "")
+          "extra-settings")
+         (string-contains
+          (or (validation-message #:extra-settings '((metrics . "x"))) "")
+          "extra-settings")))
+
+  (test-assert "an empty user-name is refused"
+    (let ((message (validation-message #:user-name "")))
+      (and message
+           (string-contains message "dolt")
+           (string-contains message "'user-name'"))))
+
+  (test-assert "the field takes the record, nothing else"
+    (guard (condition ((formatted-message? condition) #t))
+      ((@@ (r0man guix services gascity) gascity-validate-supervisor)
+       (gascity-supervisor-configuration (dolt "Alice")))
+      #f)))
 
 ;; Dolt keeps `sqlserver.global.server_uuid' next to the identity in
 ;; `config_global.json' (guix-channel-qpb.10.13).

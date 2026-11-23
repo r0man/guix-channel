@@ -278,7 +278,7 @@ status.  Its output goes to the test log when it fails."
         status))))
 
 (test-group "Dolt identity"
-  ;; The activations above ran without `dolt-user-name'/`dolt-user-email'.
+  ;; The activations above ran with the default `dolt' record.
   (define file (path "state/.dolt/config_global.json"))
 
   (define (write-file content)
@@ -287,12 +287,16 @@ status.  Its output goes to the test log when it fails."
 
   (define (with-identity . fields)
     ;; The supervisor of the other groups, with FIELDS, a list of
-    ;; (FIELD VALUE), declared: `name' and/or `email'.
+    ;; (FIELD . VALUE), declared: `name', `email' and/or `settings' (the
+    ;; `extra-settings' alist).
     (let ((base (supervisor)))
       (gascity-supervisor-configuration
        (inherit base)
-       (dolt-user-name (or (assq-ref fields 'name) 'unset))
-       (dolt-user-email (or (assq-ref fields 'email) 'unset)))))
+       (dolt (gascity-supervisor-dolt-configuration
+                     (user-name (or (assq-ref fields 'name) 'unset))
+                     (user-email (or (assq-ref fields 'email) 'unset))
+                     (extra-settings (or (assq-ref fields 'settings)
+                                         '())))))))
 
   ;; What `dolt' itself writes: one line, keys sorted, no trailing newline.
   (define dolt-file
@@ -402,6 +406,45 @@ status.  Its output goes to the test log when it fails."
                               "\"user.email\": \"gascity@localhost\"")
              (string-contains
               content "\"sqlserver.global.server_uuid\": \"e53a\"")))))
+
+  ;; `extra-settings' are explicit: a declared key is set whatever the file
+  ;; holds, and everything else in a file Dolt wrote stays as it is.
+  (test-equal "extra settings are set; server_uuid and the identity are kept"
+    (list 0
+          (string-append
+           "{\n"
+           "  \"metrics.disabled\": \"true\",\n"
+           "  \"sqlserver.global.server_uuid\": "
+           "\"e53ad8f5-f085-4395-8769-bef531936cfc\",\n"
+           "  \"user.email\": \"old@example.com\",\n"
+           "  \"user.name\": \"Old Name\",\n"
+           "  \"init.defaultbranch\": \"main\"\n"
+           "}\n"))
+    (begin
+      ;; What `dolt config --global --add metrics.disabled false' leaves.
+      (write-file
+       (string-append "{\"metrics.disabled\":\"false\","
+                      "\"sqlserver.global.server_uuid\":"
+                      "\"e53ad8f5-f085-4395-8769-bef531936cfc\","
+                      "\"user.email\":\"old@example.com\","
+                      "\"user.name\":\"Old Name\"}"))
+      (list (activate
+             (with-identity
+              '(settings . (("metrics.disabled" . "true")
+                            ("init.defaultbranch" . "main")))))
+            (read-file file))))
+
+  (test-assert "a second activation with the same settings does not rewrite"
+    (let ((inode (stat:ino (stat file))))
+      (activate
+       (with-identity '(settings . (("metrics.disabled" . "true")
+                                    ("init.defaultbranch" . "main")))))
+      (= inode (stat:ino (stat file)))))
+
+  (test-assert "a setting that is no longer declared is left in the file"
+    (begin
+      (activate (with-identity '(settings . (("metrics.disabled" . "true")))))
+      (string-contains (read-file file) "\"init.defaultbranch\": \"main\"")))
 
   (test-equal "an empty file is filled in"
     (gascity-dolt-config-global-json "Alice Liddell" "alice@example.com")

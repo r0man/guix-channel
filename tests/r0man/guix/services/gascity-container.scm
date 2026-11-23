@@ -96,8 +96,9 @@
   (car
    (gascity-supervisor-configurations
     (list (gascity-supervisor-configuration
-           (dolt-user-name "Gas City")
-           (dolt-user-email "gascity@example.com")
+           (dolt (gascity-supervisor-dolt-configuration
+                         (user-name "Gas City")
+                         (user-email "gascity@example.com")))
            (cities (list %city)))))))
 
 (define %state-directory (gascity-supervisor-state-directory %supervisor))

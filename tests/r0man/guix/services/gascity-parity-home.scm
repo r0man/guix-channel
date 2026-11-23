@@ -51,8 +51,9 @@
    (list
     (service home-gascity-service-type
              (gascity-service-config
-              (dolt-user-name "Gas City")
-              (dolt-user-email "gascity@example.com")
+              (dolt (gascity-supervisor-dolt-configuration
+                            (user-name "Gas City")
+                            (user-email "gascity@example.com")))
               (git-config (plain-file "parity-git-config"
                                       "[user]\n\tname = Parity Agent\n\temail = parity@example.com\n"))
               (cities

@@ -153,6 +153,7 @@ ACLOCAL_AMFLAGS = -I m4
 
 EXTRA_DIST =					\
   bootstrap					\
+  examples/gascity/bright-lights-common.scm	\
   examples/gascity/bright-lights-home.scm	\
   examples/gascity/bright-lights-system.scm	\
   examples/gascity/github-app.scm		\
@@ -162,6 +163,7 @@ EXTRA_DIST =					\
   scripts/gascity-container-smoke-test		\
   tests/r0man/guix/services/gascity-container.scm	\
   tests/r0man/guix/services/gascity-parity-home.scm	\
+  scripts/gascity-demo-lib.sh			\
   scripts/gascity-home-container			\
   scripts/gascity-system-container		\
   scripts/github-actions-vm-smoke-test		\
@@ -289,9 +291,10 @@ run-gascity-home-container:
 	$(top_srcdir)/scripts/gascity-home-container
 .PHONY: run-gascity-home-container
 
-# Opt-in interactive demo: boot the ephemeral bright-lights city in a rootless
-# `guix system vm' (or, with `--container', a `sudo guix system container')
-# with the host Claude Code state exposed read-only.  Deliberately NOT part of
+# Opt-in interactive demo: boot the ephemeral bright-lights city in a
+# `sudo guix system container' (or, with `--vm', a rootless `guix system vm')
+# with the host's ~/.claude, ~/.claude.json and ~/.pi shared read-write.
+# Deliberately NOT part of
 # `make check': it builds and boots a full system image and needs the Guix
 # daemon (and QEMU).
 run-gascity-system-container:

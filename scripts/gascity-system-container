@@ -15,18 +15,14 @@
 #
 # The wrapper:
 #
-#   * in container mode (the default) exposes a dedicated Claude Code
-#     credential read-only: the file named by GASCITY_CLAUDE_OAUTH_TOKEN_FILE
-#     (a token from `claude setup-token', billed to your subscription) or,
-#     failing that, by GASCITY_ANTHROPIC_API_KEY_FILE (a Console API key with
-#     a spend limit) is staged in a private temporary directory exposed as
-#     /mnt/claude-ro (a bind mount), and the example installs it for the
-#     service user at boot.  Your own ~/.claude/.credentials.json and
-#     ~/.claude.json are never shared: the agents run with
-#     --dangerously-skip-permissions and can read everything their user can;
-#   * in VM mode (`--vm') shares nothing: reading files over QEMU's 9p virtfs
-#     hangs the guest here, so the VM boots unauthenticated and you run
-#     `claude login' inside it;
+#   * shares the host's agent state read-write into the service user's home
+#     (/var/lib/gascity), in both modes, so an existing login keeps working:
+#     ~/.claude and ~/.claude.json for Claude Code, ~/.pi for pi
+#     (GASCITY_DEMO_PROVIDER chooses the CLIs; see scripts/gascity-demo-lib.sh,
+#     which scripts/gascity-home-container shares).  The demo's "gascity"
+#     account gets your uid and gid, so it reads and writes those files as
+#     their owner: a system container maps uids one to one, and the VM's 9p
+#     shares report the host's uids;
 #   * prints a banner with how to log in and the commands that matter, then
 #     boots the VM and forwards the console;
 #   * passes QEMU 2 GiB of RAM (the 128 MiB default OOM-kills `gc' during
@@ -43,6 +39,9 @@ script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -- "$script_dir/.." && pwd)
 example="$root/examples/gascity/bright-lights-system.scm"
 
+# The provider selection and the shared host paths, common to both demos.
+. "$script_dir/gascity-demo-lib.sh"
+
 usage() {
     cat <<'USAGE'
 Usage: scripts/gascity-system-container [--vm]
@@ -57,31 +56,31 @@ Options:
                     instead of the default system container
   --container       accepted for compatibility; the container is the default
 
+Environment:
+USAGE
+    demo_usage_environment
+    cat <<'USAGE'
+
 Examples:
   scripts/gascity-system-container
   scripts/gascity-system-container --vm
+  GASCITY_DEMO_PROVIDER=claude,pi scripts/gascity-system-container
 
 By default the demo builds and runs a system container with
 `sudo env PATH="$PATH" guix system container --network' (needs root: a system
 container maps a 65536-uid/gid range into its user namespace).  Interact with
 it through `sudo env PATH="$PATH" guix container exec' (see the banner).
 With `--vm' it boots a rootless
-QEMU VM whose console is the serial port; log in at the `bright-lights
-login:' prompt as `root' (no password on a fresh Guix System).
+QEMU VM whose console is the serial port; log in at the `login:' prompt
+as `root' (no password on a fresh Guix System).
 
-In container mode a dedicated Claude Code credential is exposed read-only
-and installed for the service user at boot:
+The host ~/.claude, ~/.claude.json and ~/.pi (those of the chosen providers
+that exist) are shared read-write into the home of the demo's "gascity"
+account, which runs with your uid and gid, so an existing login works and
+what the agents write stays yours.
 
-  GASCITY_CLAUDE_OAUTH_TOKEN_FILE  a file holding a token from
-                                   `claude setup-token' (uses your
-                                   subscription; preferred)
-  GASCITY_ANTHROPIC_API_KEY_FILE   a file holding a Console API key with a
-                                   spend limit (used when the token is unset)
-
-Your own Claude Code login (~/.claude/.credentials.json, ~/.claude.json) is
-never shared.  Without either variable, and in VM mode, the demo boots
-unauthenticated: run `claude login' as the gascity user.
 USAGE
+    printf '%s\n' "$demo_share_warning"
 }
 
 require_guix() {
@@ -123,74 +122,115 @@ done
 
 require_guix
 
-# Stage the dedicated Claude Code credential for the container, which shares
-# it through a bind mount.  `--expose' exports a *directory*, so it is staged
-# in a private temporary directory exposed as /mnt/claude-ro.  Only this
-# credential is staged: the operator's own login never reaches the agents.
-#
-# The VM (`--vm') deliberately shares nothing: reading any file over QEMU's
-# 9p virtfs mount hangs the guest before it reaches a login prompt, so the VM
-# boots unauthenticated and the user runs `claude login' inside it.
-if [ "$container_mode" = yes ]; then
-    staging=$(mktemp -d "${TMPDIR:-/tmp}/gascity-claude.XXXXXX")
-    chmod 700 "$staging"
-    cleanup() {
-        rm -rf "$staging"
-    }
-    trap cleanup EXIT INT TERM
+demo_select_providers
 
-    token_file=${GASCITY_CLAUDE_OAUTH_TOKEN_FILE:-}
-    key_file=${GASCITY_ANTHROPIC_API_KEY_FILE:-}
-    if [ -n "$token_file" ] && [ -f "$token_file" ]; then
-        cp "$token_file" "$staging/claude-oauth-token"
-        chmod 600 "$staging/claude-oauth-token"
-    elif [ -n "$key_file" ] && [ -f "$key_file" ]; then
-        cp "$key_file" "$staging/anthropic-api-key"
-        chmod 600 "$staging/anthropic-api-key"
-    else
-        echo "note: neither GASCITY_CLAUDE_OAUTH_TOKEN_FILE nor" >&2
-        echo "      GASCITY_ANTHROPIC_API_KEY_FILE names a file.  The demo boots," >&2
-        echo "      but claude is not authenticated.  Run 'claude setup-token'," >&2
-        echo "      save the token to a file and point GASCITY_CLAUDE_OAUTH_TOKEN_FILE" >&2
-        echo "      at it, or run 'claude login' as the gascity user." >&2
+# A VM shares directories only (9p), so a single host file such as
+# ~/.claude.json cannot be mounted as it is in a container.  Hard-link it into
+# a private directory next to it, share that directory, and let the guest
+# bind-mount the file into the service user's home (the example's
+# `gascity-demo-shared-files' service): the agents then write the host's file
+# in place.  Claude Code on the host replaces ~/.claude.json by renaming a new
+# file over it, though, and from that moment the guest holds the old file:
+# `finish_vm_shares' notices and keeps the guest's version aside.
+vm_share_dir=
+share_file_into_vm() {
+    if [ -z "$vm_share_dir" ]; then
+        mkdir -p "$HOME/.cache"
+        vm_share_dir=$(mktemp -d "$HOME/.cache/gascity-demo-vm.XXXXXX")
+        chmod 700 "$vm_share_dir"
+        trap finish_vm_shares EXIT INT TERM
     fi
+    if ln "$HOME/$1" "$vm_share_dir/$1" 2>/dev/null; then
+        vm_shared_files="${vm_shared_files:+$vm_shared_files }$1"
+        # To tell at exit whether the VM wrote the file.
+        vm_shared_sums="$vm_shared_sums$1=$(cksum < "$vm_share_dir/$1" | tr ' ' '-')
+"
+    else
+        echo "note: cannot hard-link $HOME/$1 into $vm_share_dir; not" \
+             "sharing it with the VM." >&2
+    fi
+}
 
-    # `set --' keeps the exposed source a separate argument even when a path
-    # contains spaces.
-    set -- --expose="$staging=/mnt/claude-ro"
-else
-    set --
-    echo "note: --vm boots unauthenticated (no credential is shared); run" >&2
-    echo "      'claude login' as the gascity user inside the VM, or use the" >&2
-    echo "      default container with GASCITY_CLAUDE_OAUTH_TOKEN_FILE." >&2
+finish_vm_shares() {
+    [ -n "$vm_share_dir" ] || return 0
+    for file in ${vm_shared_files:-}; do
+        [ -e "$vm_share_dir/$file" ] || continue
+        if [ "$HOME/$file" -ef "$vm_share_dir/$file" ] \
+               || case "$vm_shared_sums" in
+                      *"$file=$(cksum < "$vm_share_dir/$file" | tr ' ' '-')
+"*) true ;;
+                      *) false ;;
+                  esac; then
+            # Still the host's file, or a file the VM never wrote.
+            rm -f "$vm_share_dir/$file"
+        else
+            # The host replaced its file while the VM ran, and the VM wrote
+            # the old one: keep what it wrote.
+            mv "$vm_share_dir/$file" "$HOME/$file.from-gascity-demo"
+            echo "note: $HOME/$file was replaced on the host while the VM" \
+                 "ran; what the VM wrote is in $HOME/$file.from-gascity-demo." >&2
+        fi
+    done
+    rm -rf "$vm_share_dir"
+    vm_share_dir=
+}
+vm_shared_files=
+vm_shared_sums=
+
+# The demo's "gascity" account gets these ids (the example reads them when it
+# is built), so the shared files are its own.
+GASCITY_DEMO_UID=$(id -u)
+GASCITY_DEMO_GID=$(id -g)
+export GASCITY_DEMO_UID GASCITY_DEMO_GID
+
+# The host's agent state, read-write, in the service user's home.
+service_home=/var/lib/gascity
+set --
+shared=$(demo_shared_paths)
+while read -r path kind; do
+    [ -n "$path" ] || continue
+    if [ "$container_mode" = no ] && [ "$kind" = file ]; then
+        # A VM shares directories only (9p); see share_file_into_vm.
+        share_file_into_vm "$path"
+        continue
+    fi
+    set -- "$@" --share="$HOME/$path=$service_home/$path"
+done <<SHARED
+$shared
+SHARED
+if [ -n "$vm_share_dir" ]; then
+    set -- "$@" --share="$vm_share_dir=$service_home/.gascity-demo-shared"
 fi
 
 banner() {
     printf '\n'
     printf 'Gas City bright-lights demo (ephemeral %s)\n' "$1"
     printf '\n'
-    printf 'The city is fresh and ephemeral: it lives only in this image.  The\n'
-    printf 'agents use the dedicated credential you staged, never your own\n'
-    printf 'Claude Code login.\n'
+    printf 'The city is fresh and ephemeral: it lives only in this image.\n'
+    printf 'providers: %s\n' "$demo_providers"
+    printf '\n'
+    printf '%s\n' "$demo_share_warning" | fold -s -w 72
     printf '\n'
     if [ "$container_mode" = yes ]; then
         printf 'Log in with:\n'
         printf '    sudo env PATH="$PATH" guix container exec $(cat /tmp/bright-lights.pid) /run/current-system/profile/bin/bash --login\n'
     else
-        printf 'Log in on the serial console as root (no password):\n'
-        printf '    bright-lights login: root\n'
+        printf 'Log in on the serial console as root (no password), at the\n'
+        printf '"login:" prompt that follows "This is the GNU system."\n'
     fi
     printf '\n'
     printf 'The declared rig /var/lib/gascity/my-project is initialized for you\n'
-    printf '(as the gascity user) when the city starts; do NOT run `gc rig add`\n'
-    printf 'as root -- that would create root-owned beads files the gascity\n'
-    printf 'supervisor cannot read.\n'
+    printf '(as the gascity user) a few seconds after the city starts; do NOT run\n'
+    printf '`gc rig add`: it would leave the rig without its bead prefix, and as\n'
+    printf 'root it would create files the gascity supervisor cannot read.  The\n'
+    printf 'rig is ready when this prints its prefix, "mp":\n'
+    printf '    (cd /var/lib/gascity/my-project && bd config get issue_prefix)\n'
     printf '\n'
-    printf 'Then:\n'
+    printf 'Then, as the gascity user (su gascity -s "$SHELL"):\n'
     printf '    export GC_HOME=/var/lib/gascity/.gc\n'
     printf '    cd /var/lib/gascity/bright-lights\n'
     printf '    gc status\n'
-    printf '    gc sling my-project/claude "your task"\n'
+    printf '    %s\n' "$(demo_banner_sling my-project)"
     printf '    gc session list\n'
     printf '\n'
 }
@@ -204,7 +244,13 @@ if [ "$container_mode" = yes ]; then
     # build and run it with sudo.  `--network' shares the host network; Guix
     # then replaces the OS's static networking with a no-op (see
     # `containerized-operating-system').
-    launcher=$(sudo env PATH="$PATH" guix system container -L "$root/modules" --network \
+    # sudo resets the environment: hand the variables the example reads over.
+    launcher=$(sudo env PATH="$PATH" \
+                    GASCITY_DEMO_PROVIDER="$GASCITY_DEMO_PROVIDER" \
+                    GASCITY_DEMO_UID="$GASCITY_DEMO_UID" \
+                    GASCITY_DEMO_GID="$GASCITY_DEMO_GID" \
+                    ${GASCITY_DEMO_PORT:+GASCITY_DEMO_PORT="$GASCITY_DEMO_PORT"} \
+                    guix system container -L "$root/modules" --network \
                     "$@" "$example")
     sudo "$launcher" --pid-file=/tmp/bright-lights.pid
 else

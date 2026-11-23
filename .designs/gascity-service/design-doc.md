@@ -42,9 +42,12 @@ the implementation does the following, and the sections below are historical:
   §16.18 ("a default identity is written only when no file exists yet") and
   any mention of `gascity-supervisor-dolt-config-global` are superseded: the
   activation merges the identity into an existing
-  `<state-directory>/.dolt/config_global.json`, an explicit
-  `dolt-user-name`/`dolt-user-email` wins, and a default only fills a key that
-  is missing.
+  `<state-directory>/.dolt/config_global.json`.  The flat
+  `dolt-user-name`/`dolt-user-email` fields are gone: the supervisor has one
+  `dolt` field holding a `gascity-supervisor-dolt-configuration` record
+  (`user-name`, `user-email`, `extra-settings`).  A declared value wins, a
+  default identity only fills a key that is missing, and every other key of
+  the file is preserved.
 - **Workspace identity lives in `.gc/site.toml` only.**  The workspace `name`
   and `prefix` and the `path` of each rig are written there and stripped from
   the generated `city.toml`, which is what schema-2 `gc` expects.

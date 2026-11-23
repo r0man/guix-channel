@@ -107,8 +107,15 @@
             gascity-supervisor-configuration-path-directories
             gascity-supervisor-configuration-environment-variables
             gascity-supervisor-configuration-secrets-file
-            gascity-supervisor-configuration-dolt-user-name
-            gascity-supervisor-configuration-dolt-user-email
+            gascity-supervisor-configuration-dolt
+
+            <gascity-supervisor-dolt-configuration>
+            gascity-supervisor-dolt-configuration
+            make-gascity-supervisor-dolt-configuration
+            gascity-supervisor-dolt-configuration?
+            gascity-supervisor-dolt-configuration-user-name
+            gascity-supervisor-dolt-configuration-user-email
+            gascity-supervisor-dolt-configuration-extra-settings
             gascity-supervisor-configuration-cities
             gascity-supervisor-configuration-shepherd-requirement
             gascity-supervisor-configuration-git-config
@@ -248,8 +255,8 @@
             gascity-supervisor-dolt-user-email
             gascity-supervisor-dolt-identity-explicit?
             gascity-supervisor-dolt-config-file
-            gascity-supervisor-dolt-identity
-            gascity-supervisor-dolt-identity-defaults
+            gascity-supervisor-dolt-settings
+            gascity-supervisor-dolt-defaults
             gascity-dolt-config-global-json
             gascity-supervisor-log-file
             gascity-supervisor-static-environment
@@ -291,6 +298,35 @@
 ;;;
 ;;; Supervisor records.
 ;;;
+
+;; Dolt's global configuration file, `config_global.json': a flat JSON object
+;; of string keys and string values that Dolt reads from `$DOLT_ROOT_PATH/.dolt'
+;; (the service pins it to the state directory).  Dolt writes to the file
+;; itself (`sqlserver.global.server_uuid', what `dolt config --global' sets),
+;; so the service never owns it as a whole: it sets the keys declared here and
+;; preserves every other one.  This is service configuration, not a TOML
+;; record; the `[dolt]' table of a city is <gascity-dolt-configuration>.
+(define-record-type* <gascity-supervisor-dolt-configuration>
+  gascity-supervisor-dolt-configuration
+  make-gascity-supervisor-dolt-configuration
+  gascity-supervisor-dolt-configuration?
+  ;; String: the commit author name, `user.name'.  A declared name always
+  ;; wins over the file.  Unset: "Gas City", but only when the file has none,
+  ;; so an identity already there is kept.
+  (user-name      gascity-supervisor-dolt-configuration-user-name
+                  (default 'unset))
+  ;; String: the commit author email, `user.email'; as `user-name'.  Unset:
+  ;; "gascity@localhost" when the file has none.
+  (user-email     gascity-supervisor-dolt-configuration-user-email
+                  (default 'unset))
+  ;; Alist of key to value, both strings: other keys of the file to set, such
+  ;; as (("metrics.disabled" . "true")).  A declared key is set to its value
+  ;; whatever the file holds; a key that is not declared is left alone, and
+  ;; nothing is ever removed.  `user.name' and `user.email' have their own
+  ;; fields and may not be given here.
+  (extra-settings gascity-supervisor-dolt-configuration-extra-settings
+                  (default '())))
+
 
 (define-record-type* <gascity-supervisor-configuration>
   gascity-supervisor-configuration
@@ -347,10 +383,12 @@
    (default '()))                                   ;list of "KEY=value" strings
   (secrets-file        gascity-supervisor-configuration-secrets-file
                        (default 'unset))            ;string, gexp or 'unset
-  (dolt-user-name      gascity-supervisor-configuration-dolt-user-name
-                       (default 'unset))            ;string or 'unset
-  (dolt-user-email     gascity-supervisor-configuration-dolt-user-email
-                       (default 'unset))            ;string or 'unset
+  ;; A <gascity-supervisor-dolt-configuration>: what the service keeps in Dolt's
+  ;; global configuration file, `<state-directory>/.dolt/config_global.json'.
+  ;; Not to be confused with the `dolt' field of a city, which is the `[dolt]'
+  ;; table of its `city.toml'.
+  (dolt         gascity-supervisor-configuration-dolt
+                       (default (gascity-supervisor-dolt-configuration)))
   (cities              gascity-supervisor-configuration-cities
                        (default '()))               ;list of city records
   ;; Extra Shepherd services the provision one-shot and the supervisor
@@ -1111,8 +1149,8 @@ and must be 1 or 2, got ~s")
 (define %gascity-default-dolt-user-name
   ;; Dolt requires a commit author identity, and `gc init' of a managed bd
   ;; store fails at genesis without one.  This is the identity a pristine
-  ;; service falls back to when the operator sets neither `dolt-user-name'
-  ;; nor `dolt-user-email' and no identity file exists yet.
+  ;; service falls back to when the `dolt' record sets neither
+  ;; `user-name' nor `user-email' and the file holds no identity yet.
   "Gas City")
 
 (define %gascity-default-dolt-user-email
@@ -1191,24 +1229,29 @@ service gexp (§16.17)."
 
 (define (gascity-supervisor-dolt-user-name config)
   "Return the effective Dolt `user.name' of the supervisor instance CONFIG:
-its `dolt-user-name' field, or the default identity when unset."
-  (let ((name (gascity-supervisor-configuration-dolt-user-name config)))
+the `user-name' of its `dolt' record, or the default identity when
+unset."
+  (let ((name (gascity-supervisor-dolt-configuration-user-name
+               (gascity-supervisor-configuration-dolt config))))
     (if (eq? name 'unset) %gascity-default-dolt-user-name name)))
 
 (define (gascity-supervisor-dolt-user-email config)
   "Return the effective Dolt `user.email' of the supervisor instance CONFIG:
-its `dolt-user-email' field, or the default identity when unset."
-  (let ((email (gascity-supervisor-configuration-dolt-user-email config)))
+the `user-email' of its `dolt' record, or the default identity when
+unset."
+  (let ((email (gascity-supervisor-dolt-configuration-user-email
+                (gascity-supervisor-configuration-dolt config))))
     (if (eq? email 'unset) %gascity-default-dolt-user-email email)))
 
 (define (gascity-supervisor-dolt-identity-explicit? config)
-  "Return #t when the operator set the supervisor instance CONFIG's
-`dolt-user-name' or `dolt-user-email' field, i.e. declared a Dolt author
-identity explicitly."
-  (or (not (eq? (gascity-supervisor-configuration-dolt-user-name config)
-                'unset))
-      (not (eq? (gascity-supervisor-configuration-dolt-user-email config)
-                'unset))))
+  "Return #t when the operator set the `user-name' or the `user-email' of the
+`dolt' record of the supervisor instance CONFIG, i.e. declared a Dolt
+author identity explicitly."
+  (let ((dolt (gascity-supervisor-configuration-dolt config)))
+    (or (not (eq? (gascity-supervisor-dolt-configuration-user-name dolt)
+                  'unset))
+        (not (eq? (gascity-supervisor-dolt-configuration-user-email dolt)
+                  'unset)))))
 
 (define (gascity-dolt-config-global-json name email)
   "Return the text of a Dolt global configuration file (`config_global.json')
@@ -1227,27 +1270,34 @@ through `$DOLT_ROOT_PATH'/`$HOME', both pinned to the state directory."
   (string-append (gascity-supervisor-state-directory config)
                  "/.dolt/config_global.json"))
 
-(define (gascity-supervisor-dolt-identity config)
-  "Return the Dolt commit author identity of the supervisor instance CONFIG
-as the alist of `config_global.json' keys and values the activation merges
-into that file: `user.name' and `user.email', the default identity standing
-in for a field that is unset."
+(define (gascity-supervisor-dolt-settings config)
+  "Return what the activation merges into the Dolt global configuration file
+of the supervisor instance CONFIG, as an alist of `config_global.json' keys
+and values: `user.name' and `user.email' (the default identity standing in
+for a field that is unset), then the `extra-settings' of the `dolt'
+record of CONFIG."
   `(("user.name" . ,(gascity-supervisor-dolt-user-name config))
-    ("user.email" . ,(gascity-supervisor-dolt-user-email config))))
+    ("user.email" . ,(gascity-supervisor-dolt-user-email config))
+    ,@(gascity-supervisor-dolt-configuration-extra-settings
+       (gascity-supervisor-configuration-dolt config))))
 
-(define (gascity-supervisor-dolt-identity-defaults config)
-  "Return the keys of `gascity-supervisor-dolt-identity' that are only
-defaults for the supervisor instance CONFIG, i.e. whose field the operator
-left unset: the activation sets such a key when `config_global.json' has no
-value for it (genesis needs an identity) and leaves an existing value alone.
-A key that is not listed was declared, and is set whatever the file says."
-  (append
-   (if (eq? (gascity-supervisor-configuration-dolt-user-name config) 'unset)
-       '("user.name")
-       '())
-   (if (eq? (gascity-supervisor-configuration-dolt-user-email config) 'unset)
-       '("user.email")
-       '())))
+(define (gascity-supervisor-dolt-defaults config)
+  "Return the keys of `gascity-supervisor-dolt-settings' that are only
+defaults for the supervisor instance CONFIG, i.e. the identity fields the
+operator left unset: the activation sets such a key when `config_global.json'
+has no value for it (genesis needs an identity) and leaves an existing value
+alone.  A key that is not listed was declared, and is set whatever the file
+says; that includes every key of `extra-settings'."
+  (let ((dolt (gascity-supervisor-configuration-dolt config)))
+    (append
+     (if (eq? (gascity-supervisor-dolt-configuration-user-name dolt)
+              'unset)
+         '("user.name")
+         '())
+     (if (eq? (gascity-supervisor-dolt-configuration-user-email dolt)
+              'unset)
+         '("user.email")
+         '()))))
 
 (define (gascity-supervisor-log-file config)
   "Return the log file of the supervisor instance CONFIG, named after its id."
@@ -1576,6 +1626,59 @@ component of its default directory."
        (not (member name '("." "..")))
        (not (string-contains name "/"))))
 
+(define (gascity-validate-supervisor-dolt supervisor dolt)
+  "Raise a `formatted-message' unless DOLT-GLOBAL, the
+<gascity-supervisor-dolt-configuration> of the supervisor instance named
+SUPERVISOR, is well formed: the identity fields are non-empty strings or
+`unset', and `extra-settings' is an alist of non-empty string keys to string
+values, without a key twice and without the identity keys."
+  (define (fail-field field value)
+    (raise (formatted-message
+            (G_ "gascity: ~a: dolt: field '~a' must be a non-empty \
+string or 'unset, got ~s")
+            supervisor field value)))
+  (let ((user-name (gascity-supervisor-dolt-configuration-user-name dolt))
+        (user-email (gascity-supervisor-dolt-configuration-user-email dolt))
+        (settings (gascity-supervisor-dolt-configuration-extra-settings
+                   dolt)))
+    (unless (or (eq? user-name 'unset)
+                (and (string? user-name) (not (gascity-blank? user-name))))
+      (fail-field 'user-name user-name))
+    (unless (or (eq? user-email 'unset)
+                (and (string? user-email) (not (gascity-blank? user-email))))
+      (fail-field 'user-email user-email))
+    (unless (and (list? settings)
+                 (every (lambda (entry)
+                          (and (pair? entry)
+                               (string? (car entry))
+                               (not (string-null? (car entry)))
+                               (string? (cdr entry))))
+                        settings))
+      (raise (formatted-message
+              (G_ "gascity: ~a: dolt: field 'extra-settings' must be \
+an alist of non-empty strings to strings, such as ((\"metrics.disabled\" . \
+\"true\")), got ~s")
+              supervisor settings)))
+    (for-each
+     (lambda (entry)
+       (when (member (car entry) '("user.name" "user.email"))
+         (raise (formatted-message
+                 (G_ "gascity: ~a: dolt: field 'extra-settings' may \
+not set ~s; use the field '~a' of the record instead")
+                 supervisor (car entry)
+                 (if (string=? (car entry) "user.name")
+                     'user-name
+                     'user-email)))))
+     settings)
+    (let loop ((keys (map car settings)))
+      (unless (null? keys)
+        (when (member (car keys) (cdr keys))
+          (raise (formatted-message
+                  (G_ "gascity: ~a: dolt: field 'extra-settings' has \
+the key ~s more than once")
+                  supervisor (car keys))))
+        (loop (cdr keys))))))
+
 (define (gascity-validate-supervisor config)
   "Raise a `formatted-message' unless the service-level fields of the
 supervisor instance CONFIG have the type and shape the rest of the service
@@ -1683,12 +1786,11 @@ once")
                       (file-like? file)
                       (gexp? file))))
          "an absolute file name, a file-like object or a gexp")
-  (check 'dolt-user-name
-         (gascity-supervisor-configuration-dolt-user-name config)
-         (maybe non-empty-string?) "a non-empty string")
-  (check 'dolt-user-email
-         (gascity-supervisor-configuration-dolt-user-email config)
-         (maybe non-empty-string?) "a non-empty string")
+  (check 'dolt (gascity-supervisor-configuration-dolt config)
+         gascity-supervisor-dolt-configuration?
+         "a <gascity-supervisor-dolt-configuration> record")
+  (gascity-validate-supervisor-dolt
+   name (gascity-supervisor-configuration-dolt config))
   (check 'cities (gascity-supervisor-configuration-cities config)
          (lambda (cities)
            (and (list? cities) (every gascity-city-configuration? cities)))
@@ -2304,9 +2406,10 @@ environment, so it writes everything in-process."
         (gc-home (gascity-supervisor-gc-home config))
         (supervisor-toml (gascity-supervisor-toml-string config))
         (dolt-config-file (gascity-supervisor-dolt-config-file config))
-        (dolt-identity (gascity-supervisor-dolt-identity config))
-        (dolt-identity-defaults
-         (gascity-supervisor-dolt-identity-defaults config))
+        (dolt-settings
+         (gascity-supervisor-dolt-settings config))
+        (dolt-defaults
+         (gascity-supervisor-dolt-defaults config))
         (cities (gascity-supervisor-cities config)))
     (program-file
      "gascity-activation"
@@ -2604,8 +2707,9 @@ environment, so it writes everything in-process."
              ;; `$DOLT_ROOT_PATH/.dolt/config_global.json' (pinned to the
              ;; state directory).  Dolt keeps other settings in that file,
              ;; its SQL server identity (`sqlserver.global.server_uuid')
-             ;; among them, so the identity is merged into the file and never
-             ;; replaces it: a declared field always wins, and a field left
+             ;; among them, so what the `dolt' record declares is
+             ;; merged into the file and never replaces it: a declared field
+             ;; or extra setting always wins, and an identity field left
              ;; unset is only a default for a file that has no value for it.
              ;; A file that already holds what it should (an operator- or
              ;; sops-provided identity, when nothing is declared) is not
@@ -2615,8 +2719,8 @@ environment, so it writes everything in-process."
                ;; its event/telemetry data to `<state>/.dolt/eventsData'.
                (ensure-directory (dirname dolt-config-file))
                (gascity-install-json-object
-                dolt-config-file '#$dolt-identity warn
-                #:keep-existing '#$dolt-identity-defaults
+                dolt-config-file '#$dolt-settings warn
+                #:keep-existing '#$dolt-defaults
                 #:mode #o600))
 
              #$@(append-map

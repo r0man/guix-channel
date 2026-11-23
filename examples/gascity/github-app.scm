@@ -99,8 +99,9 @@
    (service github-app-token-service-type (list %token-minter))
    (service gascity-service-type
             (gascity-service-config
-             (dolt-user-name %bot-name)
-             (dolt-user-email %bot-email)
+             (dolt (gascity-supervisor-dolt-configuration
+                           (user-name %bot-name)
+                           (user-email %bot-email)))
              ;; Start after the first token was minted (the one-shot always
              ;; succeeds; the timer heals a failed boot-time mint).
              (shepherd-requirement

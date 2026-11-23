@@ -65,8 +65,9 @@
             (gascity-service-config
              ;; Dolt requires a commit author identity for managed bd
              ;; storage; without one `gc init' fails at genesis.
-             (dolt-user-name "Gas City")
-             (dolt-user-email "gascity@example.com")
+             (dolt (gascity-supervisor-dolt-configuration
+                           (user-name "Gas City")
+                           (user-email "gascity@example.com")))
              (cities
               (list
                (gascity-city-configuration

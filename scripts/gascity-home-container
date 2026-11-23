@@ -8,13 +8,15 @@
 # container' and drop the user into a login shell where the Gas City
 # supervisor is already up.  The city is fresh and ephemeral: its state, its
 # GC_HOME and the whole home directory live on the container's tmpfs, so
-# nothing is written to the host except what Claude Code itself writes under
-# the shared ~/.claude.
+# nothing is written to the host except what the agent CLIs write under the
+# shared directories.
 #
 # The wrapper:
 #
-#   * shares the host Claude Code state read-write so an existing login
-#     keeps working: ~/.claude and, when present, ~/.claude.json;
+#   * shares the host's agent state read-write so an existing login keeps
+#     working: ~/.claude and ~/.claude.json for Claude Code, ~/.pi for pi
+#     (GASCITY_DEMO_PROVIDER chooses the CLIs; see scripts/gascity-demo-lib.sh,
+#     which scripts/gascity-system-container shares);
 #   * exposes the host /bin.  `guix home container' provides no /bin at all,
 #     but the generated bead shim (`gc-beads-bd.sh') and the login shell are
 #     `#!/bin/sh', so without it the provision one-shot cannot start Dolt and
@@ -24,11 +26,12 @@
 #   * chmods /dev/pts/ptmx before the supervisor uses tmux:
 #     `guix home container' mounts devpts with ptmxmode=000, so /dev/ptmx is
 #     unopenable and tmux cannot allocate a PTY to fork a window into;
-#   * allows the container to reach the network, which `claude' needs;
+#   * allows the container to reach the network, which the agent CLIs need;
 #   * waits (bounded) for home-gascity-supervisor to reach Started, prints a
 #     short banner, and then runs the given command or execs a login shell.
-#     The example declares the tutorial's ~/my-project rig; the wrapper
-#     provisions it with an idempotent `gc rig add' so it is ready to sling.
+#     The example declares the tutorial's ~/my-project rig; the controller
+#     initializes it when the city starts, and the wrapper waits until its
+#     bead store is ready to sling into (it does not run `gc rig add').
 #
 # With `-- CMD...' the command runs in the container instead of the shell
 # (still after the wait) and its exit status is propagated.  The
@@ -40,6 +43,9 @@ set -eu
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -- "$script_dir/.." && pwd)
 example="$root/examples/gascity/bright-lights-home.scm"
+
+# The provider selection and the shared host paths, common to both demos.
+. "$script_dir/gascity-demo-lib.sh"
 
 usage() {
     cat <<'USAGE'
@@ -58,18 +64,23 @@ Options:
 Environment:
   GASCITY_DEMO_CMD  a command line to run instead of the login shell when no
                     `-- CMD' is given (used for non-interactive checks)
-  GASCITY_DEMO_PORT a supervisor port other than the example's default 18372
+USAGE
+    demo_usage_environment
+    cat <<'USAGE'
 
 Examples:
   scripts/gascity-home-container
+  GASCITY_DEMO_PROVIDER=claude,pi scripts/gascity-home-container
   scripts/gascity-home-container -- gc status
   scripts/gascity-home-container -- sh -c 'gc status; command -v claude'
 
-The host ~/.claude (and ~/.claude.json, when present) are mounted read-write
-so an existing Claude Code login works inside the container.  The city, its
-GC_HOME and the container home are ephemeral: only Claude Code itself writes
-to ~/.claude.  The container is trusted and runs with the host network.
+The host ~/.claude, ~/.claude.json and ~/.pi (those of the chosen providers
+that exist) are mounted read-write, so an existing login works inside the
+container.  The city, its GC_HOME and the container home are ephemeral.  The
+container runs with the host network.
+
 USAGE
+    printf '%s\n' "$demo_share_warning"
 }
 
 require_guix() {
@@ -144,11 +155,18 @@ require_guix
 XDG_STATE_HOME="$HOME/.local/state"
 export XDG_STATE_HOME
 
-if [ ! -f "$HOME/.claude/.credentials.json" ]; then
-    echo "WARNING: $HOME/.claude/.credentials.json not found." >&2
-    echo "         The demo still boots, but claude will not be authenticated" >&2
-    echo "         in the container.  Log in with claude on the host first." >&2
-fi
+demo_select_providers
+
+# The host's agent state, read-write, at the same paths in the container: the
+# Home supervisor runs with the user's real HOME.
+set --
+shared=$(demo_shared_paths)
+while read -r path kind; do
+    [ -n "$path" ] || continue
+    set -- "$@" --share="$HOME/$path=$HOME/$path"
+done <<SHARED
+$shared
+SHARED
 
 # The container command: wait for the supervisor, print the banner, register
 # an ephemeral demo rig when possible, then run the given command or a login
@@ -217,25 +235,57 @@ printf '\n'
 printf 'Gas City bright-lights demo (ephemeral container)\n'
 printf '  city directory: %s\n' "$city"
 printf '  GC_HOME:        %s\n' "$gc_home"
+printf '  providers:      %s\n' "$GASCITY_DEMO_PROVIDER"
+printf '\n'
+printf '%s\n' "$GASCITY_DEMO_WARNING" | fold -s -w 72 | while IFS= read -r line; do
+    printf '  %s\n' "$line"
+done
 printf '\n'
 printf '  gc status\n'
-printf '  cd ~/my-project && gc sling my-project/claude "your task"\n'
+printf '  cd ~/my-project && gc sling my-project/%s "your task"\n' \
+       "${GASCITY_DEMO_PROVIDER%%,*}"
 printf '  gc session list\n'
 printf '\n'
 
-# The example declares ~/my-project, but the controller does not always
-# finish initializing a declared rig's beads before the shell's first sling.
-# `gc rig add' is idempotent (a re-add of the declared rig) and matches
-# Tutorial 01; GC_DIR above resolves the city.
+# The example declares ~/my-project, and the controller initializes the bead
+# store of a declared rig by itself when the city starts, a few seconds after
+# the supervisor reaches Started.  Wait for that, so the shell's first sling
+# finds the store ready.  Do NOT run `gc rig add' here: next to the
+# controller's own initialization of the same fresh rig it leaves the store
+# without its `issue_prefix', and every `bd create' (so every sling) then
+# fails with "mint top-level ID: issue_prefix config is missing".  The store
+# is ready when bd reports the prefix the rig declares.
 rig_dir="$HOME/my-project"
-mkdir -p "$rig_dir"
-if ( cd "$rig_dir" && gc rig add "$rig_dir" ) >/dev/null 2>&1; then
-    printf 'provisioned rig: %s\n' "$rig_dir"
-else
-    printf 'note: run "gc rig add %s" if sling fails.\n' "$rig_dir"
-fi
+i=0
+rig_prefix=""
+while [ "$i" -lt 120 ]; do
+    rig_prefix=$( (cd "$rig_dir" 2>/dev/null \
+                   && bd config get issue_prefix 2>/dev/null) || true)
+    case "$rig_prefix" in
+        ""|*"not set"*) ;;
+        *) break ;;
+    esac
+    sleep 1
+    i=$((i + 1))
+done
+case "$rig_prefix" in
+    ""|*"not set"*)
+        printf 'WARNING: the bead store of %s is not ready after 120s;\n' \
+               "$rig_dir" >&2
+        printf '  see %s/supervisor.log\n' "$state" >&2
+        ;;
+    *)
+        printf 'rig ready: %s (bead prefix %s)\n' "$rig_dir" "$rig_prefix"
+        ;;
+esac
 CHECK
 )
+
+# The quoted heredoc above cannot see this shell's variables, and the
+# container does not inherit the environment: hand the two values over.
+container_command="GASCITY_DEMO_PROVIDER='$demo_providers'
+GASCITY_DEMO_WARNING='$demo_share_warning'
+$container_command"
 
 if [ -n "$demo_cmd" ]; then
     # Run the command after the wait; the container's login shell parses the
@@ -243,24 +293,16 @@ if [ -n "$demo_cmd" ]; then
     container_command="$container_command
 $demo_cmd"
 else
-    # Drop into an interactive login shell.  /bin/bash is available through
-    # the --expose=/bin mapping above.
+    # Drop into an interactive login shell.  Re-exec the bash that is already
+    # running this command ($BASH, here /bin/sh): the host's /bin/bash may be
+    # a symlink to a store item outside the container's closure, so it cannot
+    # be relied on.  `exec -a bash' keeps bash out of its POSIX `sh' mode.
     container_command="$container_command
-exec /bin/bash -l"
-fi
-
-# Share the host Claude Code state read-write so an existing login works.
-share_claude="--share=$HOME/.claude=$HOME/.claude"
-share_claude_json=
-if [ -f "$HOME/.claude.json" ]; then
-    share_claude_json="--share=$HOME/.claude.json=$HOME/.claude.json"
-else
-    echo "note: $HOME/.claude.json not found; skipping its share." >&2
+exec -a bash \"\${BASH:-/bin/sh}\" -l"
 fi
 
 echo "building and running the Home container ($example)..." >&2
-# Deliberate word splitting: $share_claude_json is empty or one --share flag.
-# shellcheck disable=SC2086
+echo "  providers: $demo_providers" >&2
+# "$@" holds the --share options of the host's agent state.
 guix home container -L "$root/modules" --network --expose=/bin=/bin \
-    "$share_claude" $share_claude_json \
-    "$example" -- "$container_command"
+    "$@" "$example" -- "$container_command"

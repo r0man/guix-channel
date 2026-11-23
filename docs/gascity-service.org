@@ -79,23 +79,49 @@ revision and therefore needs a commit author identity.  Dolt reads it from
 genesis when it is absent, so the provision one-shot fails and the supervisor
 never starts.  The root activation (not the one-shot) materializes
 =<state-directory>/.dolt/config_global.json= (=0600=, owned by the service
-user):
+user).  What goes into that file is declared with the supervisor's
+=dolt= field, a =gascity-supervisor-dolt-configuration= record:
 
-| Field | Default |
-|-------+---------|
-| =dolt-user-name= | =Gas City= |
-| =dolt-user-email= | =gascity@localhost= |
+| Field | Key in the file | Unset |
+|-------+-----------------+-------|
+| =user-name= | =user.name= | =Gas City=, when the file has none |
+| =user-email= | =user.email= | =gascity@localhost=, when the file has none |
+| =extra-settings= | the keys of the alist | ='()=: nothing else is set |
+
+#+begin_src scheme
+(gascity-service-config
+ (dolt (gascity-supervisor-dolt-configuration
+               (user-name "Gas City")
+               (user-email "gascity@example.com")
+               ;; Any other key of Dolt's global configuration; keys and
+               ;; values are strings, as in the file.
+               (extra-settings '(("metrics.disabled" . "true")))))
+ (cities ...))
+#+end_src
+
+(=dolt= is the supervisor's field for Dolt's /global configuration
+file/.  It is unrelated to the =dolt= field of a city, which is the =[dolt]=
+table of that city's =city.toml=.)
 
 Dolt keeps other settings in the same file -- its SQL server identity
 (=sqlserver.global.server_uuid=) among them -- so the activation never replaces
-the file: it reads it, sets the identity keys (=user.name=, =user.email=) and
-writes it back with every other key and value exactly as it found them.
+the file: it reads it, sets the declared keys and writes it back with every
+other key and value exactly as it found them.
+
+- =extra-settings= is an alist of key to value, both strings, for the other
+  keys Dolt reads from the file (=metrics.disabled=, =init.defaultbranch=,
+  =versioncheck.disabled=, ...).  Each declared key is explicit intent: it is
+  set to its value whatever the file holds.  A key that is not declared is
+  left alone, and nothing is ever removed -- dropping a key from
+  =extra-settings= leaves its last value in the file.  =user.name= and
+  =user.email= have their own fields and are refused here, as are a key
+  declared twice and a value that is not a string.
 
 - A field you *set* is explicit intent: its key is set to that value, also in
   an existing file.
 - A field you leave *unset* is only a default: its key gets the default above
   when the file has no value for it (the key is missing, blank or not a
-  string), and an existing value is kept.  So setting only =dolt-user-name=
+  string), and an existing value is kept.  So setting only =user-name=
   changes the name and leaves the e-mail the file has.
 - When *both* are unset, a file that already has a name and an e-mail (an
   operator- or sops-provided identity) is not touched.  A file that lacks
@@ -309,8 +335,7 @@ account, the directories and the paths.  Its =settings= field owns the
 | =secrets-file= | =gascity-supervisor-configuration-secrets-file= | dotenv file (default =<gc-home>/secrets.env=); see [[#secrets]] |
 | =shepherd-requirement= | =gascity-supervisor-configuration-shepherd-requirement= | extra Shepherd services the provision one-shot and the supervisor require (default ='()=) |
 | =git-config= | =gascity-supervisor-configuration-git-config= | read-only git config (file-like or file name), exported as =GIT_CONFIG_GLOBAL=; see [[*GitHub identity]] |
-| =dolt-user-name= | =gascity-supervisor-configuration-dolt-user-name= | Dolt commit author name (default =Gas City=); see [[#dolt-identity]] |
-| =dolt-user-email= | =gascity-supervisor-configuration-dolt-user-email= | Dolt commit author email (default =gascity@localhost=); see [[#dolt-identity]] |
+| =dolt= | =gascity-supervisor-configuration-dolt= | a =gascity-supervisor-dolt-configuration=: the Dolt commit author (=user-name=, =user-email=) and other keys (=extra-settings=) of Dolt's global configuration file; see [[#dolt-identity]] |
 | =cities= | =gascity-supervisor-configuration-cities= | =list= of =<gascity-city-configuration>= |
 
 The system service declares one system account per distinct =user=, with a
@@ -1952,8 +1977,9 @@ retention keys are plain Go durations and would reject ="2d"=.
     (list
      (service gascity-service-type
               (gascity-service-config
-               (dolt-user-name "Gas City")
-               (dolt-user-email "gascity@example.com")
+               (dolt (gascity-supervisor-dolt-configuration
+                             (user-name "Gas City")
+                             (user-email "gascity@example.com")))
                (cities
                 (list (gascity-city-configuration
                        (name "burningswell")
@@ -2039,8 +2065,9 @@ share a =gc-home= or a =(bind, port)=, evaluation fails with a =formatted-messag
              (gascity-service-config
               (id "personal")
               (port 8372)
-              (dolt-user-name "Gas City")
-              (dolt-user-email "gascity@example.com")
+              (dolt (gascity-supervisor-dolt-configuration
+                            (user-name "Gas City")
+                            (user-email "gascity@example.com")))
               (cities
                (list (gascity-city-configuration
                       (name "burningswell")
@@ -3296,7 +3323,7 @@ initialized.  What changes, and what to look at first:
 - *The Dolt identity file.*  Look at =<state-directory>/.dolt/config_global.json=:
   is it a JSON object, is it a regular file, which =user.name= / =user.email=
   does it hold?  Then decide ([[#dolt-identity]]):
-  - leave =dolt-user-name= and =dolt-user-email= unset to keep what the file
+  - leave =user-name= and =user-email= of =dolt= unset to keep what the file
     has (only a missing or blank key is filled with the default);
   - declare them to make the file follow the configuration -- bead-ledger
     commits change author from then on if the file said something else.
@@ -3372,7 +3399,7 @@ edits it.  How its idioms map onto this service:
 | =gc import check= / =gc import install= on drift | =install-packs? #t=: the activation and the provision re-sync on drift, non-fatally |
 | =converge_rig_checks= (pack check scripts copied into the rig, helpers symlinked) | =rig-files= with a directory source and =gascity-symlink= entries |
 | a writable =~/.gitconfig= for =beads.role= | the generated =GIT_CONFIG_GLOBAL= declares =beads.role=; the git configuration stays read-only |
-| =dolt config --global --add user.name ...= | =dolt-user-name= / =dolt-user-email=, merged into =config_global.json= |
+| =dolt config --global --add user.name ...= | =dolt= (=user-name=, =user-email=, =extra-settings=), merged into =config_global.json= |
 | CONVERGE phase (=converge_kv= restates declared =city.toml= keys every activation) | the declarative generator: activation writes whole generated =city.toml=/=pack.toml= only when they differ; the record is the source of truth |
 | =converge_block=/=converge_tree= fenced regions and whole files | =files= / =rig-files= and the typed records; whole files, no fenced markers |
 | the list of cities and rigs | the supervisor's =cities= list and each city's =rigs= |
