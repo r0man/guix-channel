@@ -196,6 +196,7 @@ export GASCITY_DEMO_UID GASCITY_DEMO_GID
 
 # The host's agent state, read-write, in the service user's home.
 service_home=/var/lib/gascity
+host_share_dir=/mnt/gascity-demo-host
 set --
 shared=$(demo_shared_paths)
 while read -r path kind; do
@@ -205,7 +206,16 @@ while read -r path kind; do
         share_file_into_vm "$path"
         continue
     fi
-    set -- "$@" --share="$HOME/$path=$service_home/$path"
+    if [ "$container_mode" = yes ]; then
+        # A container's shares are mounted before the system boots, and the
+        # example mounts a tmpfs at the service home, which would cover a
+        # share placed there: the agents would find no login.  Share at a
+        # side path; the example's `gascity-demo-shared-files' one-shot
+        # bind-mounts each entry into the home once the tmpfs is there.
+        set -- "$@" --share="$HOME/$path=$host_share_dir/$path"
+    else
+        set -- "$@" --share="$HOME/$path=$service_home/$path"
+    fi
 done <<SHARED
 $shared
 SHARED
