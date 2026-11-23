@@ -63,8 +63,9 @@
             (list %qemu-static-networking))
    (service gascity-service-type
             (gascity-service-config
-             (dolt-user-name %login)
-             (dolt-user-email %email)
+             (dolt (gascity-supervisor-dolt-configuration
+                           (user-name %login)
+                           (user-email %email)))
              (git-config (github-git-config #:name %login
                                             #:email %email
                                             #:token-file %token-file))

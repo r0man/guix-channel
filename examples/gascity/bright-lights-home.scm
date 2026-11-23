@@ -1,26 +1,29 @@
 ;;; An interactive, ephemeral Home Gas City demo: a fresh "bright-lights" city.
 ;;;
 ;;; It runs one user-level Gas City supervisor with a single city named
-;;; "bright-lights" that uses the builtin "claude" provider, the same minimal
-;;; shape as examples/gascity/home.scm.  The city also declares the tutorial's
+;;; "bright-lights" that uses the builtin "claude" provider (or "pi", or both:
+;;; see GASCITY_DEMO_PROVIDER below), the same minimal shape as
+;;; examples/gascity/home.scm.  The city also declares the tutorial's
 ;;; project rig `~/my-project', so `cd ~/my-project && gc sling
-;;; my-project/claude ...' has a target out of the box (the wrapper runs the
-;;; idempotent `gc rig add ~/my-project' before dropping into the shell).  On
-;;; top of that it puts the Claude
-;;; Code CLI on both the supervisor's agent PATH (so `gc sling' can spawn a
-;;; claude agent) and the interactive user's PATH (so `claude' can be run by
-;;; hand), and it shares the host's Claude Code state so an existing login
-;;; keeps working inside the container.
+;;; my-project/claude ...' has a target out of the box (the controller
+;;; initializes the declared rig when the city starts; the wrapper waits for
+;;; its bead store before dropping into the shell, and runs no `gc rig add').  On
+;;; top of that it puts the agent CLI
+;;; on both the supervisor's agent PATH (so `gc sling' can spawn an agent) and
+;;; the interactive user's PATH (so `claude' or `pi' can be run by hand).
+;;;
+;;; GASCITY_DEMO_PROVIDER, read when the environment is built, chooses the
+;;; providers: "claude" (the default), "pi", or both, comma-separated; the
+;;; first is the city's default provider.
 ;;;
 ;;; The state and log directories live under $XDG_STATE_HOME/gascity (or
 ;;; $HOME/.local/state/gascity) and GC_HOME is $HOME/.gc, so `guix home
-;;; container' keeps the whole city on its volatile tmpfs: nothing is written
-;;; to the host home except what Claude Code itself writes under the shared
-;;; ~/.claude.
+;;; container' keeps the whole city on its volatile tmpfs.
 ;;;
-;;; scripts/gascity-home-container wraps the invocation, waits for the
-;;; supervisor, shares the host Claude Code state and drops the user into a
-;;; login shell.  Build the environment without installing anything:
+;;; scripts/gascity-home-container wraps the invocation, shares the host's
+;;; ~/.claude, ~/.claude.json and ~/.pi read-write (so an existing login
+;;; works; the agents can read and modify them), waits for the supervisor and
+;;; drops the user into a login shell.  Build the environment without installing anything:
 ;;;
 ;;;   guix home build -L modules examples/gascity/bright-lights-home.scm
 
@@ -31,36 +34,39 @@
              (gnu packages version-control)
              (gnu services)
              (guix gexp)
-             (r0man guix home services gascity)
-             (r0man guix packages claude)
-             (r0man guix toml))
+             (r0man guix home services gascity))
+
+;;; The providers of the city (GASCITY_DEMO_PROVIDER), shared with the system
+;;; demo: %demo-provider-packages, %demo-default-provider,
+;;; %demo-provider-records and %demo-port.
+(load (string-append (dirname (current-filename)) "/bright-lights-common.scm"))
 
 (home-environment
- ;; On the interactive user's PATH: claude-code, plus the git/sed/gawk that
- ;; `gc rig add' and the bundled bead shim (`gc-beads-bd.sh') look up by
+ ;; On the interactive user's PATH: the agent CLIs, plus the git/sed/gawk
+ ;; that `gc rig add' and the bundled bead shim (`gc-beads-bd.sh') look up by
  ;; name (the supervisor feeds them to its agents separately).
  (packages
-  (list claude-code git sed gawk))
+  (append %demo-provider-packages (list git sed gawk)))
  (services
-  ;; The Home service's supervisor runs with the user's real HOME, so no
-  ;; extra service is needed for claude to find the shared host ~/.claude
-  ;; and ~/.claude.json.
+  ;; The Home service's supervisor runs with the user's real HOME, so the
+  ;; agents find the host state the wrapper shares there (~/.claude,
+  ;; ~/.claude.json, ~/.pi) without an extra service.
   (cons
     (service home-gascity-service-type
              (gascity-service-config
               ;; Dolt requires a commit author identity for managed bd
               ;; storage; without one `gc init' fails at genesis.
-              (dolt-user-name "Gas City")
-              (dolt-user-email "gascity@example.com")
-              ;; claude-code on the supervisor's agent PATH so spawned claude
-              ;; sessions resolve the binary by name.
-              (packages (list claude-code))
+              (dolt (gascity-supervisor-dolt-configuration
+                            (user-name "Gas City")
+                            (user-email "gascity@example.com")))
+              ;; The agent CLIs on the supervisor's agent PATH, so that a
+              ;; spawned session resolves `claude' or `pi' by name.
+              (packages %demo-provider-packages)
               ;; The container shares the host network namespace, so the
               ;; supervisor must not sit on the default 8372 (a host
               ;; supervisor likely owns it).  GASCITY_DEMO_PORT overrides the
               ;; default for the rare host that already uses 18372.
-              (port (or (and=> (getenv "GASCITY_DEMO_PORT") string->number)
-                        18372))
+              (port %demo-port)
               (cities
                (list
                 (gascity-city-configuration
@@ -69,11 +75,8 @@
                  (install-packs? #f)
                  (workspace (gascity-workspace-configuration
                              (name "bright-lights")
-                             (provider "claude")))
-                 (providers
-                  (list (cons "claude"
-                              (gascity-provider-configuration
-                               (base "builtin:claude")))))
+                             (provider %demo-default-provider)))
+                 (providers %demo-provider-records)
                  ;; The tutorial's project rig, declared so it has a name,
                  ;; prefix and path.  HOME is the container's tmpfs home, so
                  ;; the rig lives and dies with the demo.
@@ -89,10 +92,11 @@
                  (pack (gascity-pack-configuration
                         (name "bright-lights")
                         (schema 2)
-                        ;; The builtin `core' and `bd' packs provide the bead
-                        ;; script `gc init' runs at genesis.  The gc binary
-                        ;; pre-seeds these pinned versions offline, so
-                        ;; `install-packs? #f' still fetches nothing.
+                        ;; The builtin `core' and `bd' packs provide the bead script
+                        ;; `gc init' runs at genesis.  gc resolves this pin from the
+                        ;; copy it ships, so `install-packs? #f' fetches nothing; it
+                        ;; is a pin both the stable gascity and gascity-next accept
+                        ;; (each writes a newer one of its own when it creates a pack).
                         (imports
                          (list
                           (cons "core"
@@ -103,12 +107,11 @@
                                 (gascity-import-configuration
                                  (source "https://github.com/gastownhall/gascity.git//examples/bd")
                                  (version "sha:f895c0ff47d6ee9334ed282a416387eb5b084d24")))))))
-                 ;; The extra-config escape hatch adds tables that have no
-                 ;; typed record yet; both are known to the city schema.
-                 (extra-config
-                  (list (toml-table 'mail
-                                    (toml-field 'provider "smtp")
-                                    (toml-field 'retention_ttl "24h"))
-                        (toml-table 'api
-                                    (toml-field 'bind "127.0.0.1")))))))))
+                 ;; Read mail is purged a day after it was read; mail itself stays
+                 ;; with the default provider (beads).
+                 (mail (gascity-mail-configuration
+                        (retention-ttl "24h")))
+                 ;; The city API listens on the loopback interface only.
+                 (api (gascity-api-configuration
+                       (bind "127.0.0.1"))))))))
    %base-home-services)))

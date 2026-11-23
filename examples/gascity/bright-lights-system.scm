@@ -1,7 +1,8 @@
 ;;; An interactive, ephemeral system Gas City demo: a fresh "bright-lights" city.
 ;;;
 ;;; It runs one machine-wide Gas City supervisor with a single city named
-;;; "bright-lights" that uses the builtin "claude" provider, the same minimal
+;;; "bright-lights" that uses the builtin "claude" provider (or "pi", or both:
+;;; GASCITY_DEMO_PROVIDER, see bright-lights-common.scm), the same minimal
 ;;; shape as examples/gascity/system.scm.  The city also declares the
 ;;; tutorial's project rig /var/lib/gascity/my-project (the service user's
 ;;; `~').  Because the rig is declared in the city config, the service
@@ -9,18 +10,20 @@
 ;;; starts -- `gc sling my-project/claude ...' works without running
 ;;; `gc rig add'.  (Do not run `gc rig add' as root: it would create
 ;;; root-owned beads files that the gascity supervisor cannot read.)  On top
-;;; of that it puts the Claude
-;;; Code CLI on both the supervisor's agent PATH (so `gc sling' can spawn a
-;;; claude agent) and the system PATH (so `claude' can be run by hand), and it
-;;; gives the service user a Claude Code configuration of its own at boot.
+;;; of that it puts the agent CLI on both the supervisor's agent PATH (so
+;;; `gc sling' can spawn an agent) and the system PATH (so `claude' or `pi'
+;;; can be run by hand).
 ;;;
-;;; The agents never see the operator's own Claude Code login.  The wrapper
-;;; exposes a dedicated credential read-only -- a `claude setup-token' token
-;;; for your subscription, or a Console API key
-;;; (`scripts/gascity-system-container' passes `--expose') -- and a one-shot
-;;; service installs it for the service user, with a minimal generated
-;;; `~/.claude.json', before the supervisor starts.  Without one the city
-;;; boots unauthenticated.
+;;; The agents use the operator's own logins: the wrapper
+;;; (`scripts/gascity-system-container') shares the host's `~/.claude',
+;;; `~/.claude.json' and `~/.pi' read-write into the service user's home,
+;;; exactly as the Home demo does.  For that to work the "gascity" account of
+;;; the demo gets the uid and gid of the user who starts it
+;;; (GASCITY_DEMO_UID, GASCITY_DEMO_GID, set by the wrapper): a system
+;;; container maps uids one to one, and a VM's 9p share reports the host's
+;;; uids, so the service user then reads and writes those files as their
+;;; owner and nothing on the host changes hands.  Without the two variables
+;;; the service creates its usual system account and nothing is shared.
 ;;;
 ;;; Everything else uses the service defaults: the supervisor runs as the
 ;;; "gascity" account, its state directory is /var/lib/gascity (the account
@@ -35,8 +38,8 @@
 ;;;   guix system container -L modules examples/gascity/bright-lights-system.scm
 ;;;   guix system vm        -L modules examples/gascity/bright-lights-system.scm
 ;;;
-;;; scripts/gascity-system-container wraps the VM invocation, exposes the host
-;;; Claude Code state read-only, and boots the result.  On aarch64 the
+;;; scripts/gascity-system-container wraps the invocation, shares the host's
+;;; agent state and boots the result.  On aarch64 the
 ;;; generated launcher must also be given QEMU's machine and CPU (the script
 ;;; does this; see below).
 ;;;
@@ -68,9 +71,21 @@
              (gnu tests)
              (guix gexp)
              (guix utils)
-             (r0man guix packages claude)
-             (r0man guix services gascity)
-             (r0man guix toml))
+             (gnu packages bash)
+             (gnu system shadow)
+             (r0man guix services gascity))
+
+;;; The providers of the city (GASCITY_DEMO_PROVIDER), shared with the Home
+;;; demo: %demo-provider-packages, %demo-default-provider,
+;;; %demo-provider-records and %demo-port.
+(load (string-append (dirname (current-filename)) "/bright-lights-common.scm"))
+
+;;; The uid and gid of the user who starts the demo, or #f: see the header.
+(define %demo-uid
+  (and=> (getenv "GASCITY_DEMO_UID") string->number))
+
+(define %demo-gid
+  (and=> (getenv "GASCITY_DEMO_GID") string->number))
 
 ;;; The single fresh city, mirroring examples/gascity/system.scm.
 (define %city
@@ -80,11 +95,8 @@
    (install-packs? #f)
    (workspace (gascity-workspace-configuration
                (name "bright-lights")
-               (provider "claude")))
-   (providers
-    (list (cons "claude"
-                (gascity-provider-configuration
-                 (base "builtin:claude")))))
+               (provider %demo-default-provider)))
+   (providers %demo-provider-records)
    ;; The tutorial's project rig, declared so it has a name, prefix and path.
    ;; The service runs as the "gascity" account, so its `~' is the state
    ;; directory: /var/lib/gascity/my-project.
@@ -101,8 +113,9 @@
           (name "bright-lights")
           (schema 2)
           ;; The builtin `core' and `bd' packs provide the bead script
-          ;; `gc init' runs at genesis.  The gc binary pre-seeds these pinned
-          ;; versions offline, so `install-packs? #f' still fetches nothing.
+          ;; `gc init' runs at genesis.  gc resolves this pin from the copy
+          ;; it ships, so `install-packs? #f' fetches nothing; it is a pin
+          ;; both the stable gascity and gascity-next accept.
           (imports
            (list
             (cons "core"
@@ -113,212 +126,97 @@
                   (gascity-import-configuration
                    (source "https://github.com/gastownhall/gascity.git//examples/bd")
                    (version "sha:f895c0ff47d6ee9334ed282a416387eb5b084d24")))))))
-   ;; The extra-config escape hatch adds tables that have no typed record yet;
-   ;; both are known to the city schema.
-   (extra-config
-    (list (toml-table 'mail
-                      (toml-field 'provider "smtp")
-                      (toml-field 'retention_ttl "24h"))
-          (toml-table 'api
-                      (toml-field 'bind "127.0.0.1"))))))
+   ;; Read mail is purged a day after it was read; mail itself stays
+   ;; with the default provider (beads).
+   (mail (gascity-mail-configuration
+          (retention-ttl "24h")))
+   ;; The city API listens on the loopback interface only.
+   (api (gascity-api-configuration
+         (bind "127.0.0.1")))))
 
 ;;; Normalize the supervisor once so the derived paths (state directory,
 ;;; gc-home, log file) referenced below match exactly what the service uses.
-;;; `claude-code' on the supervisor's `packages' puts the CLI on its agent
-;;; PATH so spawned claude sessions resolve the binary by name.
+;;; The agent CLIs on the supervisor's `packages' put them on its agent PATH,
+;;; so a spawned session resolves `claude' or `pi' by name.
 (define %supervisor
   (car
    (gascity-supervisor-configurations
     (list (gascity-supervisor-configuration
            ;; Dolt requires a commit author identity for managed bd storage;
            ;; without one `gc init' fails at genesis.
-           (dolt-user-name "Gas City")
-           (dolt-user-email "gascity@example.com")
+           (dolt (gascity-supervisor-dolt-configuration
+                         (user-name "Gas City")
+                         (user-email "gascity@example.com")))
            ;; The container shares the host network namespace, where a host
            ;; supervisor usually owns 8372, so bind the demo elsewhere;
            ;; override with GASCITY_DEMO_PORT at build time.
-           (port (or (and=> (getenv "GASCITY_DEMO_PORT") string->number)
-                     18372))
-           (packages (list claude-code))
+           (port %demo-port)
+           ;; With the invoking user's ids the account is declared below,
+           ;; with exactly those ids; the service must not declare it too.
+           (create-account? (not %demo-uid))
+           (packages %demo-provider-packages)
            (cities (list %city)))))))
 
 (define %service-user (gascity-supervisor-user %supervisor))
 (define %service-home (gascity-supervisor-state-directory %supervisor))
 
-;;; The exposed, read-only Claude Code credential.
-;;; `scripts/gascity-system-container' stages one of
-;;;
-;;;   - `claude-oauth-token': the file named by
-;;;     `GASCITY_CLAUDE_OAUTH_TOKEN_FILE', holding a long-lived token from
-;;;     `claude setup-token', which bills your Claude subscription;
-;;;   - `anthropic-api-key': the file named by `GASCITY_ANTHROPIC_API_KEY_FILE',
-;;;     a Console API key created for this city alone, with a spend limit;
-;;;
-;;; in a private directory and mounts it here (`--expose' can only export a
-;;; directory).  The operator's own `~/.claude/.credentials.json' and
-;;; `~/.claude.json' are never shared: the agents run with
-;;; `--dangerously-skip-permissions' on untrusted input and can read anything
-;;; their user can, so they get a credential that is theirs alone and can be
-;;; revoked without logging the operator out.
-(define %claude-source "/mnt/claude-ro")
+;;; The "gascity" account with the ids of the user who starts the demo, so
+;;; that the shared host files are its own.  The group is a system group of
+;;; its own with that gid.  A real shell, as the service gives its account:
+;;; tmux falls back to the login shell.
+(define %demo-accounts
+  (if %demo-uid
+      (list (user-account
+             (name %service-user)
+             (uid %demo-uid)
+             (group (gascity-supervisor-group %supervisor))
+             ;; No colon here: the comment is a field of /etc/passwd.
+             (comment "Gas City supervisor with the invoking user's ids")
+             (home-directory %service-home)
+             (shell (file-append bash "/bin/bash"))))
+      '()))
 
-;;; Claude Code remembers which directories it may work in
-;;; (`projects[PATH].hasTrustDialogAccepted' in `~/.claude.json'); without it,
-;;; the first start in a fresh service-user home shows the trust dialog, whose
-;;; default answer ("No, exit") makes a non-interactive `gc sling' session
-;;; quit on startup.  The generated `~/.claude.json' trusts every declared rig
-;;; path and nothing else.
-(define %rig-paths
-  (map gascity-rig-configuration-path
-       (gascity-city-configuration-rigs %city)))
+(define %demo-groups
+  (if %demo-uid
+      (list (user-group
+             (name (gascity-supervisor-group %supervisor))
+             (id (or %demo-gid %demo-uid))))
+      '()))
 
-;;; Install the Claude Code configuration into the service user's home.  The
-;;; one-shot runs as root (Shepherd services do by default), but the home
-;;; belongs to the service user, whose agents could plant symbolic links in
-;;; it, so root only reads the exposed key and then forks and drops to the
-;;; service user before it writes anything.  It writes:
-;;;
-;;;   - `~/.claude.json': onboarding done, plus the rig trust entries;
-;;;   - for a subscription token, a `CLAUDE_CODE_OAUTH_TOKEN=' line in the
-;;;     supervisor's secrets file (`<gc-home>/secrets.env', 0600).  The
-;;;     supervisor loads that file into its environment, and gc passes
-;;;     CLAUDE_CODE_OAUTH_TOKEN on to every agent session by itself;
-;;;   - for an API key, `~/.claude/anthropic-api-key' (0600) and a
-;;;     `~/.claude/settings.json' whose `apiKeyHelper' prints it.
-;;;
-;;; Without either the city still boots; run `claude login' as the service
-;;; user with an account of its own.
-(define %claude-credentials-program
-  (program-file
-   "gascity-claude-credentials"
-   (with-imported-modules '((guix build utils))
-     #~(begin
-         (use-modules (guix build utils)
-                      (ice-9 match)
-                      (ice-9 textual-ports)
-                      (srfi srfi-1))
-
-         (define home #$%service-home)
-         (define key-file (string-append home "/.claude/anthropic-api-key"))
-         (define secrets-file #$(gascity-supervisor-secrets-file %supervisor))
-
-         (define (json-string text)
-           ;; Rig paths and key paths are plain; quote and escape minimally.
-           (string-append "\""
-                          (string-concatenate
-                           (map (lambda (character)
-                                  (case character
-                                    ((#\") "\\\"")
-                                    ((#\\) "\\\\")
-                                    (else (string character))))
-                                (string->list text)))
-                          "\""))
-
-         (define claude-json
-           (string-append
-            "{\n"
-            "  \"hasCompletedOnboarding\": true,\n"
-            "  \"projects\": {\n"
-            (string-join
-             (map (lambda (path)
-                    (string-append "    " (json-string path)
-                                   ": { \"hasTrustDialogAccepted\": true }"))
-                  '#$%rig-paths)
-             ",\n")
-            "\n  }\n"
-            "}\n"))
-
-         (define settings-json
-           (string-append
-            "{\n"
-            "  \"apiKeyHelper\": "
-            (json-string (string-append "cat " key-file)) "\n"
-            "}\n"))
-
-         (define (write-file file content)
-           ;; Atomically, as the service user, readable only by them.
-           (let ((temporary (string-append file ".tmp")))
-             (when (file-exists? temporary)
-               (delete-file temporary))
-             (call-with-output-file temporary
-               (lambda (port) (display content port)))
-             (chmod temporary #o600)
-             (rename-file temporary file)))
-
-         (define (secrets-with-token token)
-           ;; The secrets file with its CLAUDE_CODE_OAUTH_TOKEN line replaced,
-           ;; keeping every other line.
-           (let ((lines (if (file-exists? secrets-file)
-                            (remove (lambda (line)
-                                      (or (string-null? line)
-                                          (string-prefix?
-                                           "CLAUDE_CODE_OAUTH_TOKEN=" line)))
-                                    (string-split
-                                     (call-with-input-file secrets-file
-                                       get-string-all)
-                                     #\newline))
-                            '())))
-             (string-join
-              (append lines
-                      (list (string-append "CLAUDE_CODE_OAUTH_TOKEN=" token)))
-              "\n" 'suffix)))
-
-         (define (read-exposed name)
-           ;; Root reads the exposed credential NAME, or #f.
-           (let ((source (string-append #$%claude-source "/" name)))
-             (and (file-exists? source)
-                  (let ((value (string-trim-both
-                                (call-with-input-file source get-string-all))))
-                    (and (not (string-null? value)) value)))))
-
-         (define token (read-exposed "claude-oauth-token"))
-         (define key (and (not token) (read-exposed "anthropic-api-key")))
-
-         ;; ...and writes nothing itself.  The account exists already:
-         ;; account activation runs before services.
-         (let ((account (getpwnam #$%service-user)))
-           (match (primitive-fork)
-             (0
-              (catch #t
-                (lambda ()
-                  (setgroups #())
-                  (setgid (passwd:gid account))
-                  (setuid (passwd:uid account))
-                  (umask #o077)
-                  (mkdir-p (string-append home "/.claude"))
-                  (chmod (string-append home "/.claude") #o700)
-                  (write-file (string-append home "/.claude.json") claude-json)
-                  (when token
-                    (mkdir-p (dirname secrets-file))
-                    (write-file secrets-file (secrets-with-token token)))
-                  (when key
-                    (write-file key-file (string-append key "\n"))
-                    (write-file (string-append home "/.claude/settings.json")
-                                settings-json))
-                  (primitive-exit 0))
-                (lambda args
-                  (format (current-error-port)
-                          "gascity-claude-credentials: ~s~%" args)
-                  (force-output (current-error-port))
-                  (primitive-exit 1))))
-             (pid
-              (match (waitpid pid)
-                ((_ . status) (exit (zero? status)))))))))))
-
-;;; The install runs after the `--expose' mounts.  In a VM those are 9p file
-;;; systems mounted by the file-system services, so a one-shot service (not
-;;; activation, which runs before any file system is mounted) is required.
-;;; Extending `user-processes' below makes the supervisor, which requires
-;;; `user-processes', start only after the credentials are in place.
-(define %claude-credentials-service
+;;; A VM shares directories only, so the wrapper cannot mount the host's
+;;; single file `~/.claude.json' there as it does in a container.  It shares
+;;; a directory holding a hard link to it at `~/.gascity-demo-shared'
+;;; instead, and this one-shot bind-mounts each file found there into the
+;;; service user's home: Claude Code, which normally replaces the file by a
+;;; rename, then writes it in place, into the host's own file.  In a
+;;; container the directory does not exist and the service does nothing.
+(define %demo-shared-files-service
   (shepherd-service
    (documentation
-    "Install the Claude Code configuration into the service user's home.")
-   (provision '(gascity-claude-credentials))
+    "Bind-mount the host files the VM demo shares into the service home.")
+   (provision '(gascity-demo-shared-files))
    (requirement '(file-systems))
    (one-shot? #t)
-   (start #~(lambda _
-              (zero? (system* #$%claude-credentials-program))))
+   (modules `((guix build syscalls) (ice-9 ftw) ,@%default-modules))
+   (start
+    (with-imported-modules '((guix build syscalls) (guix build utils))
+      #~(lambda _
+          (let ((shared #$(string-append %service-home
+                                         "/.gascity-demo-shared")))
+            (when (file-exists? shared)
+              (for-each
+               (lambda (name)
+                 (let ((source (string-append shared "/" name))
+                       (target (string-append #$%service-home "/" name)))
+                   (unless (file-exists? target)
+                     (call-with-output-file target (const #t))
+                     (chown target (stat:uid (stat source))
+                            (stat:gid (stat source))))
+                   (mount source target "none" MS_BIND)))
+               (scandir shared
+                        (lambda (name)
+                          (not (member name '("." "..")))))))
+            #t))))
    (stop #~(const #f))
    (respawn? #f)))
 
@@ -351,15 +249,14 @@
    (service static-networking-service-type
             (list %qemu-static-networking))
    (service gascity-service-type (list %supervisor))
-   ;; Install the Claude Code configuration before the supervisor starts.
-   (simple-service 'gascity-claude-credentials
+   ;; The shared files are in place before the supervisor (which requires
+   ;; `user-processes') starts.
+   (simple-service 'gascity-demo-shared-files
                    shepherd-root-service-type
-                   (list %claude-credentials-service))
-   ;; Make `user-processes' wait for the install so the supervisor (which
-   ;; requires `user-processes') never starts without its credentials.
-   (simple-service 'gascity-claude-credentials-order
+                   (list %demo-shared-files-service))
+   (simple-service 'gascity-demo-shared-files-order
                    user-processes-service-type
-                   '(gascity-claude-credentials))
+                   '(gascity-demo-shared-files))
    ;; A serial console login.  Root has no password on a fresh Guix System,
    ;; so `login:' accepts `root' directly.
    (service agetty-service-type
@@ -391,11 +288,13 @@
           (needed-for-boot? #t)
           (options "size=4096M"))
         (operating-system-file-systems %base-os)))
- ;; `claude-code' on the system PATH so `claude' can be run by hand from the
- ;; console; the supervisor's own `packages' field adds it to its agent PATH.
- ;; `git' is here because `gc rig add' and the bundled bead shim
+ (users (append %demo-accounts (operating-system-users %base-os)))
+ (groups (append %demo-groups (operating-system-groups %base-os)))
+ ;; The agent CLIs on the system PATH so `claude' or `pi' can be run by hand
+ ;; from the console; the supervisor's own `packages' field adds them to its
+ ;; agent PATH.  `git' is here because `gc rig add' and the bundled bead shim
  ;; (`gc-beads-bd.sh') look it up by name from the interactive shell.
- (packages (cons* claude-code git %base-packages))
+ (packages (append %demo-provider-packages (cons git %base-packages)))
  ;; The VM fallback boots the kernel directly with `-kernel', so the
  ;; bootloader is never installed.  u-boot-bootloader carries no package,
  ;; unlike the default grub-bootloader, which cannot even be built on

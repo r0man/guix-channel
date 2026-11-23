@@ -45,6 +45,20 @@
 #
 #   all     home, parity, then system.
 #
+#   demo-home  Run scripts/gascity-home-container the way a person does, with
+#           no command, and type `gc status' into the login shell it ends in:
+#           the exact `exec' line of the script must start a shell that can
+#           run gc.  (The other modes pass a command and never reach it.)
+#
+#   demo-vm  The same for scripts/gascity-system-container --vm: log in on
+#           the serial console as root and run the banner's commands.
+#
+#   demos   demo-home, then demo-vm.
+#
+#   The demo modes set GASCITY_DEMO_NO_SHARE, so they neither need nor touch
+#   a Claude Code or pi login on the host.  The system demo's container mode
+#   needs sudo and is not covered.
+#
 # The script must run from anywhere: it locates the repository root from $0.
 # It exits non-zero as soon as any check fails and prints PASS or FAIL.
 
@@ -54,7 +68,7 @@ script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -- "$script_dir/.." && pwd)
 
 usage() {
-    echo "usage: $0 [home|parity|system|all]" >&2
+    echo "usage: $0 [home|parity|system|all|demo-home|demo-vm|demos]" >&2
 }
 
 require_guix() {
@@ -101,9 +115,15 @@ case "$city_toml" in
     *"[workspace]"*)        ;;
     *) fail "city.toml has no [workspace] table" ;;
 esac
+# The workspace identity is site binding: it is written to .gc/site.toml only
+# (gc warns about a schema-2 city.toml that still carries it).
 case "$city_toml" in
-    *'name = "swarm"'*)     ;;
-    *) fail "city.toml has no workspace name" ;;
+    *'name = "swarm"'*) fail "city.toml carries the workspace name" ;;
+esac
+[ -f "$city/.gc/site.toml" ] || fail "$city/.gc/site.toml is missing"
+case "$(cat "$city/.gc/site.toml")" in
+    *'workspace_name = "swarm"'*) ;;
+    *) fail ".gc/site.toml has no workspace name" ;;
 esac
 case "$city_toml" in
     *"[providers.claude]"*) ;;
@@ -152,9 +172,27 @@ if [ "$running" != yes ]; then
     fail "home-gascity-supervisor did not reach Started"
 fi
 
-[ -S "$gc_home/supervisor.sock" ] || fail "$gc_home/supervisor.sock is missing"
+# Shepherd reports the service running as soon as it forked, before gc listens:
+# wait for the control socket.  gc puts it in $XDG_RUNTIME_DIR/gc (the service
+# pins XDG_RUNTIME_DIR to GC_HOME), or directly in an isolated GC_HOME.
+i=0
+socket=
+while [ "$i" -lt 60 ]; do
+    for candidate in "$gc_home/gc/supervisor.sock" "$gc_home/supervisor.sock"; do
+        [ -S "$candidate" ] && socket=$candidate
+    done
+    [ -n "$socket" ] && break
+    sleep 1
+    i=$((i + 1))
+done
+if [ -z "$socket" ]; then
+    echo "----- $state/gascity/supervisor.log (tail) -----"
+    tail -n 40 "$state/gascity/supervisor.log" 2>/dev/null || true
+    ls -la "$gc_home" "$gc_home/gc" 2>/dev/null || true
+    fail "no supervisor.sock in $gc_home/gc or $gc_home"
+fi
 [ -f "$gc_home/cities.toml" ] || fail "$gc_home/cities.toml is missing"
-echo "home-gascity-supervisor: Started"
+echo "home-gascity-supervisor: Started ($socket)"
 
 echo "PASS: home"
 CHECK
@@ -293,7 +331,10 @@ $(parity_check_body)"
 }
 
 run_home() {
-    file="$root/examples/gascity/home.scm"
+    # GASCITY_SMOKE_HOME_FILE runs another home configuration through the
+    # same checks: a copy of the example with `(package gascity)', say, to
+    # test the stable gc.  It must keep the example's city (`swarm').
+    file="${GASCITY_SMOKE_HOME_FILE:-$root/examples/gascity/home.scm}"
     [ -f "$file" ] || {
         echo "FAIL: $file not found" >&2
         exit 1
@@ -313,7 +354,7 @@ run_home() {
     check="export XDG_STATE_HOME='$state'
 $(home_check_body)"
 
-    echo "building and running the Home container (examples/gascity/home.scm)..."
+    echo "building and running the Home container ($file)..."
     # `--expose=/bin=/bin' gives the container the host `/bin', emulating a
     # real Guix System's `/bin/sh'.  `guix home container' provides no `/bin'
     # at all, but the generated bead shim (`gc-beads-bd.sh') is `#!/bin/sh';
@@ -493,7 +534,119 @@ run_system() {
 }
 
 action=${1:-all}
+# The interactive entry of the Home demo: feed the login shell its commands
+# on standard input, as if typed.
+run_demo_home() {
+    echo "running scripts/gascity-home-container with a typed command..."
+    marker="DEMO-SHELL-OK-$$"
+    # Typed into the login shell: gc works, the shell is not in POSIX mode,
+    # the declared rig has its bead prefix, and a sling creates a bead in it
+    # (which costs nothing; the container is gone before a session works).
+    out=$(cat <<TYPED | GASCITY_DEMO_NO_SHARE=1 "$root/scripts/gascity-home-container" 2>&1 || true
+gc status >/dev/null 2>&1 && echo $marker-STATUS
+shopt -oq posix && echo DEMO-SHELL-IS-POSIX
+cd ~/my-project && echo $marker-PREFIX-\$(bd config get issue_prefix 2>/dev/null)
+gc sling my-project/claude "demo smoke bead $marker" >/dev/null 2>&1 && echo $marker-SLING
+bd list 2>/dev/null | grep -q "demo smoke bead $marker" && echo $marker-BEAD
+exit
+TYPED
+)
+    fail_demo() {
+        printf '%s\n' "$out" | tail -n 30
+        echo "FAIL: demo-home: $1" >&2
+        exit 1
+    }
+    case "$out" in *DEMO-SHELL-IS-POSIX*) fail_demo "the login shell runs in POSIX mode" ;; esac
+    case "$out" in *"$marker-STATUS"*) ;; *) fail_demo "the login shell did not run 'gc status'" ;; esac
+    case "$out" in *"$marker-PREFIX-mp"*) ;; *) fail_demo "the rig has no bead prefix (issue_prefix)" ;; esac
+    case "$out" in *"$marker-SLING"*) ;; *) fail_demo "gc sling my-project/claude failed" ;; esac
+    case "$out" in *"$marker-BEAD"*) ;; *) fail_demo "the sling created no bead in the rig" ;; esac
+    echo "PASS: demo-home"
+}
+
+# The interactive entry of the system demo's VM: wait for the serial login
+# prompt, log in as root and run the commands the banner gives.
+run_demo_vm() {
+    echo "running scripts/gascity-system-container --vm with typed commands..."
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/gascity-demo-vm-smoke.XXXXXX")
+    marker="DEMO-SHELL-OK-$$"
+    mkfifo "$tmp/in"
+    # QEMU's serial console wants a terminal: `script' (util-linux) gives it
+    # a pseudo-terminal and forwards what is written to the FIFO.
+    command -v script >/dev/null 2>&1 || {
+        echo "FAIL: demo-vm needs script(1) from util-linux" >&2
+        exit 1
+    }
+    GASCITY_DEMO_NO_SHARE=1 \
+        script -qfec "'$root/scripts/gascity-system-container' --vm" /dev/null \
+        < "$tmp/in" > "$tmp/console.log" 2>&1 &
+    demo_pid=$!
+    exec 3> "$tmp/in"
+    trap 'kill "$demo_pid" 2>/dev/null || true; rm -rf "$tmp"' EXIT INT TERM
+
+    waited=0
+    until grep -q "This is the GNU system" "$tmp/console.log" 2>/dev/null; do
+        if ! kill -0 "$demo_pid" 2>/dev/null || [ "$waited" -ge 1500 ]; then
+            tail -n 30 "$tmp/console.log" || true
+            echo "FAIL: demo-vm: the VM did not reach a login prompt" >&2
+            exit 1
+        fi
+        sleep 5
+        waited=$((waited + 5))
+    done
+    # The first character of a burst typed at the idle serial console gets
+    # lost here, so every burst starts with a character to lose: an empty
+    # line, which only repeats the prompt.
+    sleep 5
+    printf '\nroot\n' >&3
+    sleep 8
+    # The banner's commands; the supervisor may still be provisioning.
+    cat >&3 <<TYPED
+
+export GC_HOME=/var/lib/gascity/.gc
+cd /var/lib/gascity/bright-lights
+i=0; until gc status >/dev/null 2>&1 || [ \$i -ge 60 ]; do sleep 5; i=\$((i+1)); done
+gc status >/dev/null 2>&1 && echo $marker-STATUS
+test -x /run/current-system/profile/bin/bash && echo $marker-BASH
+i=0; until [ "\$(cd /var/lib/gascity/my-project && bd config get issue_prefix 2>/dev/null)" = mp ] || [ \$i -ge 60 ]; do sleep 2; i=\$((i+1)); done
+echo $marker-PREFIX-\$(cd /var/lib/gascity/my-project && bd config get issue_prefix 2>/dev/null)
+su gascity -s /bin/sh -c 'export GC_HOME=/var/lib/gascity/.gc; cd /var/lib/gascity/my-project && gc sling my-project/claude "demo smoke bead $marker" >/dev/null 2>&1 && echo $marker-SLING; bd list 2>/dev/null | grep -q "demo smoke bead $marker" && echo $marker-BEAD'
+echo $marker-END
+halt
+TYPED
+    # The console log carries terminal control sequences (bracketed paste)
+    # and carriage returns in front of each output line, so strip them
+    # before anchoring: an unanchored match would also hit the echo of the
+    # typed command itself.
+    console_has() {
+        sed -e 's/\x1b\[[?0-9;]*[A-Za-z]//g' -e 's/\r//g' \
+            "$tmp/console.log" 2>/dev/null | grep -q "^$1"
+    }
+    waited=0
+    until console_has "$marker-END"; do
+        if ! kill -0 "$demo_pid" 2>/dev/null || [ "$waited" -ge 600 ]; then
+            tail -n 30 "$tmp/console.log" || true
+            echo "FAIL: demo-vm: the typed commands did not finish" >&2
+            exit 1
+        fi
+        sleep 5
+        waited=$((waited + 5))
+    done
+    for check in STATUS BASH PREFIX-mp SLING BEAD; do
+        console_has "$marker-$check" || {
+            grep "$marker" "$tmp/console.log" | tail -n 12 || true
+            echo "FAIL: demo-vm: missing $check (gc status / profile bash /" \
+                 "rig bead prefix / sling / bead)" >&2
+            exit 1
+        }
+    done
+    echo "PASS: demo-vm"
+}
+
 case "$action" in
+    demo-home) require_guix; run_demo_home ;;
+    demo-vm)   require_guix; run_demo_vm ;;
+    demos)     require_guix; run_demo_home; run_demo_vm ;;
     home)   require_guix; run_home ;;
     parity) require_guix; run_parity ;;
     system) require_guix; run_system ;;
