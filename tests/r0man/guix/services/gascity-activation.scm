@@ -61,8 +61,9 @@ run; NAME tells the files of one test run apart."
   ;; The same instance with a declared Dolt identity.
   (activation-program (gascity-supervisor-configuration
                        (inherit %config)
-                       (dolt-user-name "Alice Liddell")
-                       (dolt-user-email "alice@example.com"))
+                       (dolt (gascity-supervisor-dolt-configuration
+                                     (user-name "Alice Liddell")
+                                     (user-email "alice@example.com"))))
                       "identity"))
 
 (define %guix-modules
