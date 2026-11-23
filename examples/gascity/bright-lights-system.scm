@@ -183,17 +183,28 @@
              (id (or %demo-gid %demo-uid))))
       '()))
 
-;;; A VM shares directories only, so the wrapper cannot mount the host's
-;;; single file `~/.claude.json' there as it does in a container.  It shares
-;;; a directory holding a hard link to it at `~/.gascity-demo-shared'
-;;; instead, and this one-shot bind-mounts each file found there into the
-;;; service user's home: Claude Code, which normally replaces the file by a
-;;; rename, then writes it in place, into the host's own file.  In a
-;;; container the directory does not exist and the service does nothing.
+;;; The host's agent state reaches the service user's home through this
+;;; one-shot, which runs after the file systems are mounted:
+;;;
+;;;   - In a container the wrapper shares `~/.claude', `~/.claude.json' and
+;;;     `~/.pi' at `/mnt/gascity-demo-host', not at the home itself: the
+;;;     container's shares are mounted before the system boots, and the tmpfs
+;;;     this file mounts at the state directory would cover them (the agents
+;;;     then find no login and ask to authenticate).
+;;;   - A VM shares directories only, so the wrapper cannot mount the host's
+;;;     single file `~/.claude.json' there.  It shares a directory holding a
+;;;     hard link to it at `~/.gascity-demo-shared' instead.
+;;;
+;;; Every entry found in either directory is bind-mounted onto the entry of
+;;; the same name in the home.  Claude Code, which normally replaces
+;;; `~/.claude.json' by a rename, then writes a bind-mounted file in place,
+;;; into the host's own file.
+(define %demo-host-directory "/mnt/gascity-demo-host")
+
 (define %demo-shared-files-service
   (shepherd-service
    (documentation
-    "Bind-mount the host files the VM demo shares into the service home.")
+    "Bind-mount the host's shared agent state into the service home.")
    (provision '(gascity-demo-shared-files))
    (requirement '(file-systems))
    (one-shot? #t)
@@ -201,22 +212,26 @@
    (start
     (with-imported-modules '((guix build syscalls) (guix build utils))
       #~(lambda _
-          (let ((shared #$(string-append %service-home
-                                         "/.gascity-demo-shared")))
+          (define (bind-entries shared)
             (when (file-exists? shared)
               (for-each
                (lambda (name)
-                 (let ((source (string-append shared "/" name))
-                       (target (string-append #$%service-home "/" name)))
+                 (let* ((source (string-append shared "/" name))
+                        (target (string-append #$%service-home "/" name))
+                        (owner (stat source)))
                    (unless (file-exists? target)
-                     (call-with-output-file target (const #t))
-                     (chown target (stat:uid (stat source))
-                            (stat:gid (stat source))))
+                     (if (eq? 'directory (stat:type owner))
+                         (mkdir target)
+                         (call-with-output-file target (const #t)))
+                     (chown target (stat:uid owner) (stat:gid owner)))
                    (mount source target "none" MS_BIND)))
                (scandir shared
                         (lambda (name)
-                          (not (member name '("." "..")))))))
-            #t))))
+                          (not (member name '("." ".."))))))))
+          (bind-entries #$%demo-host-directory)
+          (bind-entries #$(string-append %service-home
+                                         "/.gascity-demo-shared"))
+          #t)))
    (stop #~(const #f))
    (respawn? #f)))
 
