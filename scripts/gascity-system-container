@@ -181,6 +181,17 @@ vm_shared_sums=
 # is built), so the shared files are its own.
 GASCITY_DEMO_UID=$(id -u)
 GASCITY_DEMO_GID=$(id -g)
+# The demo's "gascity" account takes the invoking user's uid, and the shared
+# agent state is that user's.  Started as root (`sudo scripts/...'), the
+# account would be uid 0: the supervisor and every agent would run as root,
+# and Claude Code refuses --dangerously-skip-permissions as root.  The
+# wrapper calls sudo itself where it needs it.
+if [ "$GASCITY_DEMO_UID" = 0 ]; then
+    echo "FAIL: run this script as your own user, not as root or with sudo;" >&2
+    echo "      it calls sudo itself for the container, and the demo's" >&2
+    echo "      \"gascity\" account takes your uid." >&2
+    exit 1
+fi
 export GASCITY_DEMO_UID GASCITY_DEMO_GID
 
 # The host's agent state, read-write, in the service user's home.
