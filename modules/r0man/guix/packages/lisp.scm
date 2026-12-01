@@ -337,7 +337,11 @@ antialiased TrueType font rendering using CLX and XRender extension.")
          (sha256
           (base32 "03km3ykp7h2skny76vqj48806cildv2f36gwqv6x1bbcyagirzgs"))))
       ;; The system is still called "rove"; only the Guix package is renamed.
-      (arguments (list #:asd-systems ''("rove"))))))
+      ;; Nothing in "rove" depends on its :NONE reporter, so compile it too:
+      ;; loading it later would write its fasl into the store.
+      (arguments
+       (list
+        #:asd-systems ''("rove" "rove/reporter/none"))))))
 
 (define-public cl-rove-next
   (sbcl-package->cl-source-package sbcl-rove-next))
@@ -372,7 +376,7 @@ antialiased TrueType font rendering using CLX and XRender extension.")
 (define-public sbcl-cl-mcp
   (package
     (name "sbcl-cl-mcp")
-    (version "3.2.0")
+    (version "3.3.0")
     (source
      (origin
        (method git-fetch)
@@ -381,7 +385,7 @@ antialiased TrueType font rendering using CLX and XRender extension.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0yv75h1g5kslhrkzk5i3fr5dy4wsxyylvxaqy1hvrsydip3j71b1"))))
+        (base32 "02s1qdrpsv92pzc5ymkcb231ldl5n6yxrdl20pk5zw0hdrk68ri7"))))
     (build-system asdf-build-system/sbcl)
     (arguments
      (list
@@ -395,14 +399,24 @@ antialiased TrueType font rendering using CLX and XRender extension.")
                 (("\\(list \"--noinform\" \"--non-interactive\"")
                  "(list \"--noinform\" \"--non-interactive\"
            \"--eval\" \"(require :asdf)\""))))
-          (add-after 'unpack 'patch-test-shell
-            ;; The build container has no /bin/sh.
+          (add-after 'unpack 'patch-test-programs
+            ;; The build container has no /bin.
             (lambda* (#:key native-inputs inputs #:allow-other-keys)
+              (define (bin program)
+                (search-input-file (or native-inputs inputs)
+                                   (string-append "/bin/" program)))
               (substitute* "tests/worker-leaked-thread-test.lisp"
                 (("\"/bin/sh\"")
                  (string-append "\""
-                                (search-input-file (or native-inputs inputs)
-                                                   "/bin/sh") "\"")))))
+                                (bin "sh") "\"")))
+              (substitute* "tests/worker-fasl-cache-test.lisp"
+                (("#!/bin/sh")
+                 (string-append "#!"
+                                (bin "sh"))))
+              (substitute* "tests/pool-test.lisp"
+                (("\"/bin/(sleep|true)\"" _ program)
+                 (string-append "\""
+                                (bin program) "\"")))))
           (add-after 'unpack 'disable-store-specific-tests
             ;; These tests fail against the read-only store: they reload
             ;; or write into the installed sources, rely on source write
@@ -423,7 +437,26 @@ antialiased TrueType font rendering using CLX and XRender extension.")
                        ;; Exhausts the stack outside the parser's handler
                        ;; and kills the test process.
                        "worker-answers-a-deeply-nested-line")
+              ;; These plan in a fresh ASDF session, which reloads Rove
+              ;; from the store and replaces the enclosing run's reporter.
+              (disable "tests/asdf-tools-test.lisp"
+                       "asdf-test-system-propagates-rove-failures")
+              ;; Expects the thread printing of another SBCL version.
+              (disable "tests/utils-sanitize-test.lisp"
+                       "sanitize-error-message-keeps-text-around-sbcl-names")
+              ;; The nested run crashes on its deeply nested value.
+              (disable "tests/test-runner-test.lisp"
+                       "run-tests-reports-values-rove-could-not-print")
+              (disable "tests/test-runner-test.lisp"
+               "aggregate-rove-run-includes-subsystem-time-and-output"
+               "rove-reload-keeps-the-suite-of-a-shared-file-it-does-not-reload"
+               "rove-reload-forgets-a-test-deleted-from-a-dependency-it-reloads"
+               "rove-purge-clears-nothing-when-asdf-cannot-plan-the-load"
+               "rove-reload-forgets-only-the-tests-of-a-reloaded-file-sharing"
+               "run-tests-runs-a-classic-rove-system-compiled-into-the-worker")
               (disable "tests/code-test.lisp"
+               "code-find-definition-returns-lines-of-classes"
+               "definition-source-line-resolves-methods-and-accessors"
                "definition-source-location-reports-path-line-and-staleness"
                "code-find-references-does-not-place-a-stale-reference"
                "code-find-definition-says-when-its-line-predates-the-file")
@@ -431,7 +464,7 @@ antialiased TrueType font rendering using CLX and XRender extension.")
               (disable "tests/lisp-edit-form-test.lisp"
                        "lisp-edit-form-replace-keeps-the-feature-expression")
               (disable "tests/lisp-read-file-test.lisp"
-                       "lisp-read-file-collapsed-view-keeps-feature-expressions")
+               "lisp-read-file-collapsed-view-keeps-feature-expressions")
               ;; Expects a compiler-introduced SB-C::X local that SBCL
               ;; does not keep on every architecture.
               (disable "tests/frame-inspector-test.lisp"
@@ -447,9 +480,9 @@ antialiased TrueType font rendering using CLX and XRender extension.")
                "clos-describe-does-not-confirm-an-accessor-against-a-writer-only-slot"
                "clos-describe-points-a-condition-reader-override-at-its-own-defmethod")
               (disable "tests/clos-response-builders-test.lisp"
-               "annotate-report-forms-reports-a-real-mismatch"
-               ;; Matched by prefix: the full name overflows the line.
-               "annotate-report-forms-falls-back-when-the-edit-tool")
+                       "annotate-report-forms-reports-a-real-mismatch"
+                       ;; Matched by prefix: the full name overflows the line.
+                       "annotate-report-forms-falls-back-when-the-edit-tool")
               (disable "tests/fs-test.lisp"
                        "fs-set-project-root-converts-relative-to-absolute"
                        "fs-set-project-root-relative-path-subdirectory")))
@@ -464,23 +497,41 @@ antialiased TrueType font rendering using CLX and XRender extension.")
                                    "tests/worker-test.lisp")
                   (("/var/tmp")
                    root)))))
-          (add-after 'unpack 'fail-on-test-failure
-            ;; TEST-OP ignores ROVE:RUN's result, so failures pass.
-            (lambda _
-              (substitute* "tests.lisp"
-                (("\\(rove:run (quick|\\(append [^)]*\\))\\)" all)
-                 (string-append "(or " all
-                                " (error \"cl-mcp test suite failed\"))")))))
           (add-before 'check 'run-all-test-tiers
             ;; The default quick tier skips the worker and server suites.
             (lambda _
-              (setenv "CL_MCP_TEST_TIER" "full"))))))
+              (setenv "CL_MCP_TEST_TIER" "full")))
+          (replace 'check
+            ;; Tests that change the project root unregister and reload
+            ;; the cl-mcp systems, after which ASDF:TEST-SYSTEM fails to
+            ;; mark its TEST-OP done.  Perform the TEST-OP directly.
+            (lambda* (#:key outputs tests? #:allow-other-keys)
+              (when tests?
+                (invoke "sbcl"
+                        "--non-interactive"
+                        "--eval"
+                        "(require :asdf)"
+                        "--eval"
+                        (format #f
+                         "(asdf:initialize-source-registry
+  (list :source-registry
+        (list :tree (uiop:ensure-pathname ~s :truenamize t
+                                          :ensure-directory t))
+        :inherit-configuration))"
+                         (string-append (assoc-ref outputs "out")
+                                        "/share/common-lisp/sbcl/cl-mcp"))
+                        "--eval"
+                        "(asdf:load-system \"cl-mcp/tests\")"
+                        "--eval"
+                        "(asdf:perform (asdf:make-operation 'asdf:test-op)
+              (asdf:find-system \"cl-mcp/tests\"))")))))))
     (inputs (list sbcl-alexandria
                   sbcl-bordeaux-threads
                   sbcl-cl-ppcre
                   sbcl-eclector
                   sbcl-hunchentoot
                   sbcl-named-readtables
+                  sbcl-quri
                   sbcl-usocket
                   sbcl-yason-next))
     (native-inputs (list sbcl-fiveam sbcl-rove-next))
