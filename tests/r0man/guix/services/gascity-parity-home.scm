@@ -10,8 +10,11 @@
 ;;;   - a declared rig: the controller initializes its beads store once the
 ;;;     supervisor starts the city, without any `gc rig add'.
 ;;;
-;;; Paths are resolved at build time from XDG_STATE_HOME, which the smoke test
-;;; exports for both the build and the container.
+;;; The service resolves its own paths in the container, where the home's
+;;; setup-environment sets XDG_STATE_HOME to $HOME/.local/state.  The rig path
+;;; and the symbolic link target below are plain strings, written into the
+;;; generated files as they are, so they are computed here from HOME, which
+;;; `guix home container' keeps.
 
 (use-modules (gnu home)
              (gnu home services)
@@ -20,8 +23,9 @@
              (r0man guix home services gascity))
 
 (define %state
-  (or (getenv "XDG_STATE_HOME")
-      (error "gascity-parity-home: XDG_STATE_HOME must be set")))
+  (string-append (or (getenv "HOME")
+                     (error "gascity-parity-home: HOME must be set"))
+                 "/.local/state"))
 
 (define %pin
   ;; The pin the gc binary pre-seeds, so nothing is fetched.
