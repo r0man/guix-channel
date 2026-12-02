@@ -148,12 +148,9 @@ fi
 
 require_guix
 
-# Keep the whole demo inside the container's tmpfs: the state directory is
-# baked at build time from XDG_STATE_HOME, so pin it under $HOME (mounted as
-# a tmpfs by `guix home container') rather than let a host value point at a
-# path the container cannot write.
-XDG_STATE_HOME="$HOME/.local/state"
-export XDG_STATE_HOME
+# The Home service resolves its state directory in the container, where the
+# home's setup-environment sets XDG_STATE_HOME to $HOME/.local/state (a tmpfs
+# that `guix home container' mounts); the paths below follow it.
 
 demo_select_providers
 

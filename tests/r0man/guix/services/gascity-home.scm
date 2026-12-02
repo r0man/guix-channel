@@ -74,108 +74,219 @@ A #f VALUE unsets NAME.  The previous environment is restored afterwards."
 ;;;
 ;;; Home path defaults.
 ;;;
+;;; The Home paths are runtime file names: they are resolved where the
+;;; service runs, from the account's passwd entry and XDG_STATE_HOME, and
+;;; never from the environment of whoever builds the Home environment.
 
-(test-equal "the state directory follows XDG_STATE_HOME"
+(define %home
+  ;; The home directory of the account the tests run as, which is what a
+  ;; runtime home file name resolves to.
+  (passwd:dir (getpwuid (getuid))))
+
+(define %builder-environment
+  ;; The environment of an account that builds a home for another one.
+  '(("HOME" . "/home/builder") ("XDG_STATE_HOME" . "/builder-state")))
+
+(define (resolve name)
+  "Resolve the file name NAME, a string or a runtime file name, in the current
+environment, as the process that uses it would."
+  (let ((value (gascity-file-name->gexp name)))
+    (if (gexp? value)
+        (eval (gexp->approximate-sexp value) (current-module))
+        value)))
+
+(define (key name)
+  ((@@ (r0man guix services gascity) gascity-file-name-key) name))
+
+(define (deep-string thing)
+  "Return the approximate source of THING, a gexp, a program file or a
+structure holding them, with every nested gexp and program file expanded."
+  (format #f "~s"
+          (let deep ((thing thing))
+            (cond ((gexp? thing) (deep (gexp->approximate-sexp thing)))
+                  ((program-file? thing) (deep (program-file-gexp thing)))
+                  ((pair? thing) (cons (deep (car thing)) (deep (cdr thing))))
+                  (else thing)))))
+
+(define (default-config)
+  (home-gascity-supervisor-configuration (gascity-supervisor-configuration)))
+
+(test-equal "the home defaults are runtime file names"
+  '("$XDG_STATE_HOME/gascity" "$XDG_STATE_HOME/gascity" "~" "~/.gc")
+  (with-environment %builder-environment
+    (lambda ()
+      (let ((config (default-config)))
+        (map key
+             (list (gascity-supervisor-state-directory config)
+                   (gascity-supervisor-log-directory config)
+                   (gascity-supervisor-home-directory config)
+                   (gascity-supervisor-gc-home config)))))))
+
+(test-equal "the state directory follows XDG_STATE_HOME where it runs"
   "/state/gascity"
   (with-environment '(("XDG_STATE_HOME" . "/state"))
-    home-gascity-state-directory))
+    (lambda () (resolve (home-gascity-state-directory)))))
 
-(test-equal "the state directory falls back to HOME"
-  "/home/alice/.local/state/gascity"
-  (with-environment '(("XDG_STATE_HOME" . #f) ("HOME" . "/home/alice"))
-    home-gascity-state-directory))
+(test-equal "the state directory falls back to the account's home"
+  (string-append %home "/.local/state/gascity")
+  (with-environment '(("XDG_STATE_HOME" . #f) ("HOME" . "/home/builder"))
+    (lambda () (resolve (home-gascity-state-directory)))))
+
+(test-equal "a relative XDG_STATE_HOME is ignored"
+  (string-append %home "/.local/state/gascity")
+  (with-environment '(("XDG_STATE_HOME" . "state"))
+    (lambda () (resolve (home-gascity-state-directory)))))
 
 (test-equal "the log directory is the state directory"
-  "/home/alice/.local/state/gascity"
-  (with-environment '(("XDG_STATE_HOME" . #f) ("HOME" . "/home/alice"))
-    home-gascity-log-directory))
+  (key (home-gascity-state-directory))
+  (key (home-gascity-log-directory)))
 
-(test-equal "gc-home follows HOME"
-  "/home/alice/.gc"
-  (with-environment '(("HOME" . "/home/alice"))
-    home-gascity-gc-home))
-
-(test-equal "home defaults fill the unset paths of a configuration"
-  '("/home/alice/.local/state/gascity"
-    "/home/alice/.local/state/gascity"
-    "/home/alice"
-    "/home/alice/.gc")
-  (with-environment '(("XDG_STATE_HOME" . #f) ("HOME" . "/home/alice"))
+(test-equal "gc-home and HOME come from the account, not from $HOME"
+  (list (string-append %home "/.gc") %home)
+  (with-environment '(("HOME" . "/home/builder"))
     (lambda ()
-      (let ((config (home-gascity-supervisor-configuration
-                     (gascity-supervisor-configuration))))
-        (list (gascity-supervisor-state-directory config)
-              (gascity-supervisor-log-directory config)
-              (gascity-supervisor-home-directory config)
-              (gascity-supervisor-gc-home config))))))
+      (let ((config (default-config)))
+        (list (resolve (gascity-supervisor-gc-home config))
+              (resolve (gascity-supervisor-home-directory config)))))))
 
-(test-equal "the home service's supervisor HOME is the real HOME"
-  "/home/alice"
-  (with-environment '(("HOME" . "/home/alice"))
-    (lambda ()
-      (gascity-supervisor-home-directory
-       (home-gascity-supervisor-configuration
-        (gascity-supervisor-configuration))))))
+(test-equal "derived paths stay runtime file names"
+  '("$XDG_STATE_HOME/gascity/swarm"
+    "$XDG_STATE_HOME/gascity/tmp"
+    "$XDG_STATE_HOME/gascity/.dolt/config_global.json"
+    "~/.gc/secrets.env"
+    "~/.gc/.gascity-provision-stamp")
+  (let* ((config (home-gascity-supervisor-configuration
+                  (gascity-supervisor-configuration
+                   (cities (list (gascity-city-configuration
+                                  (name "swarm")))))))
+         (city (car (gascity-supervisor-configuration-cities config))))
+    (map key
+         (list (gascity-city-directory config city)
+               ((@@ (r0man guix services gascity)
+                    gascity-supervisor-tmp-directory) config)
+               (gascity-supervisor-dolt-config-file config)
+               (gascity-supervisor-secrets-file config)
+               (gascity-supervisor-provision-stamp-file config)))))
 
-(test-equal "an explicit home-directory is not overridden by the home default"
-  "/scratch/home"
-  (with-environment '(("HOME" . "/home/alice"))
-    (lambda ()
-      (gascity-supervisor-home-directory
-       (home-gascity-supervisor-configuration
-        (gascity-supervisor-configuration
-         (home-directory "/scratch/home")))))))
-
-(test-assert "the home supervisor environment uses the real HOME"
-  (with-environment '(("HOME" . "/home/alice"))
-    (lambda ()
-      (string-contains
-       (approximate-string
-        (gascity-supervisor-environment
-         (home-gascity-supervisor-configuration
-          (gascity-supervisor-configuration))))
-       "HOME=/home/alice"))))
-
-(test-equal "an explicit state directory is not overridden by the home default"
-  "/scratch/state"
-  (with-environment '(("XDG_STATE_HOME" . #f) ("HOME" . "/home/alice"))
-    (lambda ()
-      (gascity-supervisor-state-directory
-       (home-gascity-supervisor-configuration
-        (gascity-supervisor-configuration
-         (state-directory "/scratch/state")))))))
-
-(test-equal "an explicit gc-home is not overridden by the home default"
-  "/scratch/gc"
-  (with-environment '(("HOME" . "/home/alice"))
-    (lambda ()
-      (gascity-supervisor-gc-home
-       (home-gascity-supervisor-configuration
-        (gascity-supervisor-configuration
-         (gc-home "/scratch/gc")))))))
-
-(test-equal "city directories default under the home state directory"
-  '("/home/alice/.local/state/gascity/swarm")
-  (with-environment '(("XDG_STATE_HOME" . #f) ("HOME" . "/home/alice"))
+(test-equal "a city directory resolves below the state directory"
+  "/state/gascity/swarm"
+  (with-environment '(("XDG_STATE_HOME" . "/state"))
     (lambda ()
       (let* ((config (home-gascity-supervisor-configuration
                       (gascity-supervisor-configuration
                        (cities (list (gascity-city-configuration
-                                      (name "swarm")))))))
-             (cities (gascity-supervisor-configuration-cities config)))
-        (map (lambda (city) (gascity-city-directory config city))
-             cities)))))
+                                      (name "swarm"))))))))
+        (resolve (gascity-city-directory
+                  config
+                  (car (gascity-supervisor-configuration-cities config))))))))
+
+(test-equal "explicit paths are not overridden by the home defaults"
+  '("/scratch/state" "/scratch/log" "/scratch/home" "/scratch/gc")
+  (let ((config (home-gascity-supervisor-configuration
+                 (gascity-supervisor-configuration
+                  (state-directory "/scratch/state")
+                  (log-directory "/scratch/log")
+                  (home-directory "/scratch/home")
+                  (gc-home "/scratch/gc")))))
+    (list (gascity-supervisor-state-directory config)
+          (gascity-supervisor-log-directory config)
+          (gascity-supervisor-home-directory config)
+          (gascity-supervisor-gc-home config))))
+
+(test-equal "explicit runtime file names are accepted"
+  '("~/.gc-work" "$XDG_STATE_HOME/work")
+  (let ((config (car (home-gascity-supervisor-configurations
+                      (list (gascity-supervisor-configuration
+                             (port 8372)
+                             (gc-home (gascity-home-file-name ".gc-work"))
+                             (state-directory
+                              (gascity-state-home-file-name "work"))))))))
+    (list (key (gascity-supervisor-gc-home config))
+          (key (gascity-supervisor-state-directory config)))))
+
+(test-assert "a runtime file name must be relative"
+  (guard (c ((formatted-message? c) #t))
+    (gascity-home-file-name "/etc")
+    #f))
+
+(test-assert "the system service rejects runtime file names"
+  (string-contains
+   (error-message
+    (lambda ()
+      (gascity-supervisor-configurations
+       (list (gascity-supervisor-configuration
+              (gc-home (gascity-home-file-name ".gc")))))))
+   "'gc-home' must be an absolute file name"))
+
+(test-assert "environment-variables may not move a path's XDG_STATE_HOME"
+  (string-contains
+   (error-message
+    (lambda ()
+      (home-gascity-supervisor-configurations
+       (list (gascity-supervisor-configuration
+              (port 8372)
+              (environment-variables '("XDG_STATE_HOME=/elsewhere")))))))
+   "must not set XDG_STATE_HOME"))
+
+(test-equal "environment-variables may set XDG_STATE_HOME when no path uses it"
+  1
+  (length (home-gascity-supervisor-configurations
+           (list (gascity-supervisor-configuration
+                  (port 8372)
+                  (state-directory "/scratch/state")
+                  (log-directory "/scratch/log")
+                  (environment-variables '("XDG_STATE_HOME=/elsewhere")))))))
+
+(test-assert "the home supervisor environment resolves HOME where it runs"
+  (let* ((environment (gascity-supervisor-static-environment (default-config)))
+         (home (assoc-ref environment "HOME")))
+    (and (gexp? home)
+         (string=? %home (eval (gexp->approximate-sexp home)
+                               (current-module))))))
+
+;; The point of the runtime file names: building the home as another account
+;; leaves no trace of that account's paths in what the home runs.
+(test-assert "the builder's HOME and XDG_STATE_HOME do not leak into the home"
+  (with-environment %builder-environment
+    (lambda ()
+      (let* ((value (list (gascity-supervisor-configuration
+                           (cities (list (gascity-city-configuration
+                                          (name "swarm")))))))
+             (configs (home-gascity-supervisor-configurations value))
+             (source
+              (deep-string
+               (list (map shepherd-service-start (home-shepherd-services value))
+                     (home-activation value)
+                     (map (lambda (config)
+                            (list (gascity-supervisor-activation-program
+                                   config #:chown? #f)
+                                  (gascity-supervisor-provision-program config)
+                                  (gascity-supervisor-command config)))
+                          configs)))))
+        (and (not (string-contains source "/home/builder"))
+             (not (string-contains source "/builder-state"))
+             (string-contains source "XDG_STATE_HOME")
+             (string-contains source "(passwd:dir (getpwuid (getuid)))"))))))
+
+(test-assert "the supervisor gets its secrets paths from Shepherd"
+  (let ((source (deep-string
+                 (shepherd-service-start
+                  (service-named 'home-gascity-supervisor
+                                 (home-shepherd-services
+                                  (list (supervisor))))))))
+    (string-contains source "\"/.gc/secrets.env\"")))
 
 ;;;
 ;;; The service value.
 ;;;
 
 (test-equal "the default value is one instance whose paths are the home ones"
-  (list (home-gascity-state-directory) (home-gascity-gc-home))
+  (map key (list (home-gascity-state-directory) (home-gascity-gc-home)))
   (let ((configs (home-gascity-supervisor-configurations
                   (service-type-default-value home-gascity-service-type))))
-    (list (gascity-supervisor-state-directory (car configs))
-          (gascity-supervisor-gc-home (car configs)))))
+    (map key
+         (list (gascity-supervisor-state-directory (car configs))
+               (gascity-supervisor-gc-home (car configs))))))
 
 (test-equal "a home value normalizes to its configurations"
   1
@@ -188,8 +299,8 @@ A #f VALUE unsets NAME.  The previous environment is restored afterwards."
     (lambda ()
       (let ((config (car (home-gascity-supervisor-configurations
                           (list (supervisor))))))
-        (list (gascity-supervisor-state-directory config)
-              (gascity-supervisor-log-directory config))))))
+        (list (resolve (gascity-supervisor-state-directory config))
+              (resolve (gascity-supervisor-log-directory config)))))))
 
 (test-assert "a bare configuration is rejected"
   (string-contains
@@ -297,15 +408,16 @@ A #f VALUE unsets NAME.  The previous environment is restored afterwards."
                           "#:user"))))
 
 (test-equal "the home supervisor log file is under the state directory"
-  (string-append (home-gascity-log-directory) "/supervisor-a.log")
-  (gascity-supervisor-log-file
-   (car (home-gascity-supervisor-configurations
-         (list (supervisor #:id "a"))))))
+  "$XDG_STATE_HOME/gascity/supervisor-a.log"
+  (key (gascity-supervisor-log-file
+        (car (home-gascity-supervisor-configurations
+              (list (supervisor #:id "a")))))))
 
 (test-assert "the home activation creates the state directory"
-  (string-contains
-   (approximate-string (home-activation (list (supervisor))))
-   (home-gascity-state-directory)))
+  (let ((source (deep-string (home-activation (list (supervisor))))))
+    (and (string-contains source "(for-each mkdir-p (list")
+         (string-contains source "XDG_STATE_HOME")
+         (string-contains source "\"/gascity\""))))
 
 ;;;
 ;;; System to Home service mapping.

@@ -2081,15 +2081,34 @@ share a =gc-home= or a =(bind, port)=, evaluation fails with a =formatted-messag
 #+end_src
 
 The Home defaults: =state-directory= and =log-directory= under
-=$XDG_STATE_HOME/gascity=, =home-directory= to the user's real =$HOME= and
-=gc-home= under =$HOME/.gc=.  The =user=, =group= and =create-account?= fields
+=$XDG_STATE_HOME/gascity=, =home-directory= to the user's real home and
+=gc-home= under =~/.gc=.  The =user=, =group= and =create-account?= fields
 are ignored: a Home environment has no system accounts, and the supervisor
-runs as the user who owns it.  These path defaults are read from =$HOME= and
-=$XDG_STATE_HOME= when the Home environment is /built/, so build it as the
-user it is for, or set the four fields explicitly when another account builds
-it (root with a =guix-home= system service, =guix deploy=, a build machine);
-=guix-channel-qpb.12= tracks resolving them at start time, as =USER= and
-=LOGNAME= already are.  Because =HOME= is the real home, the agents see
+runs as the user who owns it.
+
+These path defaults are resolved where the service /runs/, never when the
+Home environment is built, so another account may build it for the user
+(root with a =guix-home= system service, =guix deploy=, a build machine),
+just as =USER= and =LOGNAME= are looked up at start time.  The home directory
+is that of the account's passwd entry (not =$HOME=, which the generated
+programs set themselves); the state directory is =$XDG_STATE_HOME= when it is
+an absolute file name and =~/.local/state= otherwise, as the activation and
+the user Shepherd see it (both get it from the Home environment's
+=setup-environment=).
+
+The same runtime file names are available for explicit values, in the
+=gc-home=, =state-directory=, =home-directory=, =log-directory= and
+=secrets-file= fields and a city's =directory=: =(gascity-home-file-name
+".gc-work")= is =~/.gc-work= and =(gascity-state-home-file-name "work")= is
+=$XDG_STATE_HOME/work=, both relative to the account that runs the service.
+Only the Home service accepts them; the system service has no such account
+to resolve them against and wants absolute file names.  While a path depends
+on =$XDG_STATE_HOME=, =environment-variables= may not set that variable (the
+generated programs apply those entries and would move the path half-way
+through).  Values that end up inside a generated file, such as a rig's
+=path= or a =gascity-symlink= target, are still plain strings.
+
+Because =HOME= is the real home, the agents see
 that user's own =~/.ssh=, =~/.config/gh=, =~/.gitconfig= and (unless
 =git-config= overrides it) =~/.config/git/config=; a system instance keeps the
 isolated state-directory home unless =home-directory= says otherwise.  Adding a system
