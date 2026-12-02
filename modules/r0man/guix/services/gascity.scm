@@ -84,6 +84,7 @@
   #:use-module (r0man guix toml)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-9)
+  #:use-module (srfi srfi-9 gnu)
   #:use-module (srfi srfi-34)
   #:export (;; Record types, for `match-record' and introspection.
             <gascity-city-configuration>
@@ -266,7 +267,15 @@
             gascity-supervisor-activation-program
             gascity-supervisor-provision-program
             gascity-supervisor-provision-stamp-file
-            gascity-supervisor-program)
+            gascity-supervisor-program
+            gascity-supervisor-command
+
+            ;; File names resolved where the service runs.
+            gascity-home-file-name
+            gascity-state-home-file-name
+            gascity-runtime-file-name?
+            gascity-file-name-append
+            gascity-file-name->gexp)
   ;; The helpers the activation and provision programs import from
   ;; (r0man guix services gascity script); re-exported so a caller of this
   ;; module (and its unit tests) sees them where they always were.
@@ -1156,6 +1165,121 @@ and must be 1 or 2, got ~s")
 (define %gascity-default-dolt-user-email
   "gascity@localhost")
 
+
+;;;
+;;; File names resolved where the service runs.
+;;;
+;;; A Home environment can be built by another account than the one it runs
+;;; for (root running `guix system reconfigure' with `guix-home-service-type',
+;;; `guix deploy', a build machine), so the Home service must not read $HOME
+;;; or $XDG_STATE_HOME when it is built.  Its path defaults are runtime file
+;;; names instead: a base (the home directory of the account the process runs
+;;; as, or its XDG state directory) and a suffix.  The service computes with
+;;; them like with strings (`gascity-file-name-append') and lowers them to a
+;;; gexp that resolves the base in the process that uses the path
+;;; (`gascity-file-name->gexp').
+;;;
+;;; The home directory comes from the account's passwd entry rather than
+;;; $HOME, because the programs the service generates set HOME themselves (to
+;;; `home-directory') before they are done with the paths.  The state
+;;; directory is $XDG_STATE_HOME when it is an absolute file name, as the XDG
+;;; Base Directory specification requires, and `~/.local/state' otherwise;
+;;; the Home service reserves XDG_STATE_HOME in `environment-variables' when
+;;; a path depends on it, so no generated program changes it under its own
+;;; feet.
+
+(define-record-type <gascity-runtime-file-name>
+  (make-gascity-runtime-file-name base suffix)
+  gascity-runtime-file-name?
+  (base   gascity-runtime-file-name-base)       ;'home or 'state-home
+  (suffix gascity-runtime-file-name-suffix))    ;"" or a string starting with /
+
+(define (gascity-runtime-file-name-display name)
+  "Return a human-readable rendering of the runtime file name NAME, such as
+`~/.gc' or `$XDG_STATE_HOME/gascity'."
+  (string-append (case (gascity-runtime-file-name-base name)
+                   ((home) "~")
+                   ((state-home) "$XDG_STATE_HOME"))
+                 (gascity-runtime-file-name-suffix name)))
+
+(set-record-type-printer! <gascity-runtime-file-name>
+  (lambda (name port)
+    (format port "#<gascity-runtime-file-name ~a>"
+            (gascity-runtime-file-name-display name))))
+
+(define (gascity-runtime-file-name-suffix-for who name)
+  (unless (and (string? name)
+               (not (string-prefix? "/" name)))
+    (raise (formatted-message
+            (G_ "~a: expected a file name relative to the base directory, \
+got ~s")
+            who name)))
+  (if (string-null? name) "" (string-append "/" name)))
+
+(define* (gascity-home-file-name #:optional (name ""))
+  "Return the file name NAME below the home directory of the account the
+service runs as, resolved where the service runs rather than when it is
+built.  NAME is relative; the empty string stands for the home directory
+itself.  Only the Home service accepts such a file name."
+  (make-gascity-runtime-file-name
+   'home (gascity-runtime-file-name-suffix-for 'gascity-home-file-name name)))
+
+(define* (gascity-state-home-file-name #:optional (name ""))
+  "Return the file name NAME below the XDG state directory of the account the
+service runs as ($XDG_STATE_HOME, or ~/.local/state), resolved where the
+service runs rather than when it is built.  NAME is relative; the empty
+string stands for the state directory itself.  Only the Home service accepts
+such a file name."
+  (make-gascity-runtime-file-name
+   'state-home
+   (gascity-runtime-file-name-suffix-for 'gascity-state-home-file-name name)))
+
+(define (gascity-file-name-append name . parts)
+  "Return the file name NAME, a string or a runtime file name, with the
+strings PARTS appended, of the same kind as NAME."
+  (if (gascity-runtime-file-name? name)
+      (make-gascity-runtime-file-name
+       (gascity-runtime-file-name-base name)
+       (apply string-append (gascity-runtime-file-name-suffix name) parts))
+      (apply string-append name parts)))
+
+(define (gascity-file-name-key name)
+  "Return a string that identifies the file name NAME, a string or a runtime
+file name, for comparisons and messages."
+  (if (gascity-runtime-file-name? name)
+      (gascity-runtime-file-name-display name)
+      name))
+
+(define %gascity-runtime-home
+  ;; Guile core only: this runs in Shepherd as well as in the programs.
+  #~(passwd:dir (getpwuid (getuid))))
+
+(define %gascity-runtime-state-home
+  #~(let ((state (getenv "XDG_STATE_HOME")))
+      (if (and state (string-prefix? "/" state))
+          state
+          (string-append #$%gascity-runtime-home "/.local/state"))))
+
+(define (gascity-file-name->gexp name)
+  "Return what a gexp should splice for the file name NAME: NAME itself when
+it is not a runtime file name, otherwise a gexp that resolves it where it is
+evaluated."
+  (if (gascity-runtime-file-name? name)
+      (let ((base (case (gascity-runtime-file-name-base name)
+                    ((home) %gascity-runtime-home)
+                    ((state-home) %gascity-runtime-state-home)))
+            (suffix (gascity-runtime-file-name-suffix name)))
+        (if (string-null? suffix)
+            base
+            #~(string-append #$base #$suffix)))
+      name))
+
+(define (gascity-uses-state-home? name)
+  "Return #t when NAME is a runtime file name below the XDG state
+directory."
+  (and (gascity-runtime-file-name? name)
+       (eq? 'state-home (gascity-runtime-file-name-base name))))
+
 (define (gascity-supervisor-user config)
   "Return the user name the supervisor instance CONFIG runs as."
   (let ((user (gascity-supervisor-configuration-user config)))
@@ -1203,7 +1327,8 @@ field, the state directory (the account's home) otherwise."
 and instance lock all live under it."
   (let ((home (gascity-supervisor-configuration-gc-home config)))
     (if (eq? home 'unset)
-        (string-append (gascity-supervisor-state-directory config) "/.gc")
+        (gascity-file-name-append (gascity-supervisor-state-directory config)
+                                  "/.gc")
         home)))
 
 (define (gascity-supervisor-port config)
@@ -1224,7 +1349,8 @@ of the `$VAR' references of the generated TOML; it is never part of the
 service gexp (§16.17)."
   (let ((file (gascity-supervisor-configuration-secrets-file config)))
     (if (eq? file 'unset)
-        (string-append (gascity-supervisor-gc-home config) "/secrets.env")
+        (gascity-file-name-append (gascity-supervisor-gc-home config)
+                                  "/secrets.env")
         file)))
 
 (define (gascity-supervisor-dolt-user-name config)
@@ -1267,8 +1393,8 @@ supervisor's state directory."
   "Return the path of the Dolt global configuration file of the supervisor
 instance CONFIG: `<state-directory>/.dolt/config_global.json'.  Dolt reads it
 through `$DOLT_ROOT_PATH'/`$HOME', both pinned to the state directory."
-  (string-append (gascity-supervisor-state-directory config)
-                 "/.dolt/config_global.json"))
+  (gascity-file-name-append (gascity-supervisor-state-directory config)
+                            "/.dolt/config_global.json"))
 
 (define (gascity-supervisor-dolt-settings config)
   "Return what the activation merges into the Dolt global configuration file
@@ -1302,20 +1428,20 @@ says; that includes every key of `extra-settings'."
 (define (gascity-supervisor-log-file config)
   "Return the log file of the supervisor instance CONFIG, named after its id."
   (let ((id (gascity-supervisor-configuration-id config)))
-    (string-append (gascity-supervisor-log-directory config)
-                   "/supervisor"
-                   (if (and (string? id) (not (string-null? id)))
-                       (string-append "-" id)
-                       "")
-                   ".log")))
+    (gascity-file-name-append (gascity-supervisor-log-directory config)
+                              "/supervisor"
+                              (if (and (string? id) (not (string-null? id)))
+                                  (string-append "-" id)
+                                  "")
+                              ".log")))
 
 (define (gascity-city-directory config city)
   "Return the directory of CITY under the supervisor instance CONFIG: its
 `directory' field, `<state-directory>/<name>' otherwise."
   (let ((directory (gascity-city-configuration-directory city)))
     (if (eq? directory 'unset)
-        (string-append (gascity-supervisor-state-directory config)
-                       "/" (gascity-city-configuration-name city))
+        (gascity-file-name-append (gascity-supervisor-state-directory config)
+                                  "/" (gascity-city-configuration-name city))
         directory)))
 
 (define (gascity-supervisor-provision config)
@@ -1483,9 +1609,12 @@ shows it, cut at 60 characters."
           (string-append (string-take text 57) "...")
           text)))))
 
-(define (gascity-supervisor-configurations value)
+(define* (gascity-supervisor-configurations value
+                                            #:key (runtime-file-names? #f))
   "Return the normalized list of <gascity-supervisor-configuration> records
 the service VALUE stands for, validating it and filling in derived values.
+The path fields may hold runtime file names (see `gascity-home-file-name')
+only when RUNTIME-FILE-NAMES? is true, which is what the Home service passes.
 
 Raise a `formatted-message' when VALUE is not a list of records, when an id
 is invalid or two instances would provide the same Shepherd service, when a
@@ -1532,7 +1661,10 @@ non-empty string of letters, digits, '.', '_', and '-')")
            configs)
           configs)))
 
-  (for-each gascity-validate-supervisor normalized)
+  (for-each (lambda (config)
+              (gascity-validate-supervisor
+               config #:runtime-file-names? runtime-file-names?))
+            normalized)
 
   (let ((duplicates (gascity-find-duplicates
                      (map gascity-supervisor-provision normalized))))
@@ -1543,7 +1675,10 @@ the Shepherd service '~a'; give each instance a distinct 'id'")
               (car duplicates)))))
 
   (let ((duplicates (gascity-find-duplicates
-                     (map gascity-supervisor-gc-home normalized))))
+                     (map (lambda (config)
+                            (gascity-file-name-key
+                             (gascity-supervisor-gc-home config)))
+                          normalized))))
     (unless (null? duplicates)
       (raise (formatted-message
               (G_ "gascity: more than one supervisor instance uses 'gc-home' \
@@ -1679,10 +1814,11 @@ the key ~s more than once")
                   supervisor (car keys))))
         (loop (cdr keys))))))
 
-(define (gascity-validate-supervisor config)
+(define* (gascity-validate-supervisor config #:key (runtime-file-names? #f))
   "Raise a `formatted-message' unless the service-level fields of the
 supervisor instance CONFIG have the type and shape the rest of the service
-assumes, and unless the cities of CONFIG are well formed.
+assumes, and unless the cities of CONFIG are well formed.  The path fields
+may be runtime file names only when RUNTIME-FILE-NAMES? is true.
 
 Only the fields the service itself interprets are checked here: a
 `city.toml'/`pack.toml' field is validated by the TOML emitter, which rejects
@@ -1700,6 +1836,13 @@ broken supervisor or an unparseable `supervisor.toml' at boot."
     (lambda (value) (or (eq? value 'unset) (valid? value))))
   (define (non-empty-string? value)
     (and (string? value) (not (string-null? value))))
+  (define (file-name? value)
+    (or (gascity-absolute-file-name? value)
+        (and runtime-file-names? (gascity-runtime-file-name? value))))
+  (define file-name-expectation
+    (if runtime-file-names?
+        "an absolute file name or a runtime file name"
+        "an absolute file name"))
 
   (check 'package (gascity-supervisor-configuration-package config)
          file-like? "a package or a file-like object")
@@ -1711,16 +1854,16 @@ broken supervisor or an unparseable `supervisor.toml' at boot."
          (gascity-supervisor-configuration-create-account? config)
          boolean? "a boolean")
   (check 'gc-home (gascity-supervisor-configuration-gc-home config)
-         (maybe gascity-absolute-file-name?) "an absolute file name")
+         (maybe file-name?) file-name-expectation)
   (check 'state-directory
          (gascity-supervisor-configuration-state-directory config)
-         (maybe gascity-absolute-file-name?) "an absolute file name")
+         (maybe file-name?) file-name-expectation)
   (check 'home-directory
          (gascity-supervisor-configuration-home-directory config)
-         (maybe gascity-absolute-file-name?) "an absolute file name")
+         (maybe file-name?) file-name-expectation)
   (check 'log-directory
          (gascity-supervisor-configuration-log-directory config)
-         (maybe gascity-absolute-file-name?) "an absolute file name")
+         (maybe file-name?) file-name-expectation)
   (check 'bind (gascity-supervisor-configuration-bind config)
          non-empty-string? "a host name or IP address")
   (check 'port (gascity-supervisor-configuration-port config)
@@ -1768,6 +1911,30 @@ broken supervisor or an unparseable `supervisor.toml' at boot."
 ~a, which the service derives from ~a; set that instead")
                    name variable owner)))))
      names)
+    ;; A path resolved from XDG_STATE_HOME where it is used would move if the
+    ;; generated programs, which apply these entries, changed the variable
+    ;; half-way through.
+    (when (and (member "XDG_STATE_HOME" names)
+               (any gascity-uses-state-home?
+                    (cons (gascity-supervisor-configuration-secrets-file config)
+                          (append
+                           (list (gascity-supervisor-state-directory config)
+                                 (gascity-supervisor-home-directory config)
+                                 (gascity-supervisor-log-directory config)
+                                 (gascity-supervisor-gc-home config))
+                           (map (lambda (city)
+                                  (if (gascity-city-configuration? city)
+                                      (gascity-city-configuration-directory city)
+                                      'unset))
+                                (let ((cities
+                                       (gascity-supervisor-configuration-cities
+                                        config)))
+                                  (if (list? cities) cities '())))))))
+      (raise (formatted-message
+              (G_ "gascity: ~a: 'environment-variables' must not set \
+XDG_STATE_HOME, which a path of the service is resolved from; set the path \
+explicitly instead")
+              name)))
     (let ((duplicates (gascity-find-duplicates names)))
       (unless (null? duplicates)
         (raise (formatted-message
@@ -1782,10 +1949,10 @@ once")
    (gascity-supervisor-configuration-environment-variables config))
   (check 'secrets-file (gascity-supervisor-configuration-secrets-file config)
          (maybe (lambda (file)
-                  (or (gascity-absolute-file-name? file)
+                  (or (file-name? file)
                       (file-like? file)
                       (gexp? file))))
-         "an absolute file name, a file-like object or a gexp")
+         (string-append file-name-expectation ", a file-like object or a gexp"))
   (check 'dolt (gascity-supervisor-configuration-dolt config)
          gascity-supervisor-dolt-configuration?
          "a <gascity-supervisor-dolt-configuration> record")
@@ -1816,7 +1983,8 @@ give it a group of its own")
   (gascity-validate-path-packages config)
 
   (for-each (lambda (city)
-              (gascity-validate-city config city)
+              (gascity-validate-city
+               config city #:runtime-file-names? runtime-file-names?)
               (gascity-validate-city-providers city))
             (gascity-supervisor-configuration-cities config)))
 
@@ -1938,10 +2106,11 @@ from a schema-2 city (`IsBuiltinSystemPackInclude')."
               (equal? (take components 3) '(".gc" "system" "packs"))
               (not (string=? ".." (last components)))))))
 
-(define (gascity-validate-city config city)
+(define* (gascity-validate-city config city #:key (runtime-file-names? #f))
   "Raise a `formatted-message' unless the service-level fields of CITY, a
 <gascity-city-configuration> of the supervisor instance CONFIG, are well
-formed."
+formed.  Its `directory' may be a runtime file name only when
+RUNTIME-FILE-NAMES? is true."
   (define supervisor (gascity-supervisor-shepherd-service-name config))
   (define name (gascity-city-configuration-name city))
   (define (check field value valid? expectation)
@@ -1955,7 +2124,13 @@ formed."
 
   (check 'name name gascity-city-name? "a non-empty name without '/'")
   (check 'directory (gascity-city-configuration-directory city)
-         (maybe gascity-absolute-file-name?) "an absolute file name")
+         (maybe (lambda (directory)
+                  (or (gascity-absolute-file-name? directory)
+                      (and runtime-file-names?
+                           (gascity-runtime-file-name? directory)))))
+         (if runtime-file-names?
+             "an absolute file name or a runtime file name"
+             "an absolute file name"))
   (for-each (lambda (field accessor)
               (check field (accessor city) boolean? "a boolean"))
             '(enabled? genesis? install-packs? register? soft-reload?)
@@ -2191,7 +2366,8 @@ would be invisible and genesis would fail (§2.5)."
 `<state-directory>/tmp', mode 0700: the activation creates it and prunes
 what is older than a week, and the programs that set the environment up
 create it too should it be missing."
-  (string-append (gascity-supervisor-state-directory config) "/tmp"))
+  (gascity-file-name-append (gascity-supervisor-state-directory config)
+                            "/tmp"))
 
 (define %gascity-resolved-environment
   ;; A gexp lowering to the ordered alist of (NAME . VALUE) pairs that cannot
@@ -2254,13 +2430,16 @@ supervisor instance CONFIG whose values are known when the service is built:
 and provision programs) both render this alist and
 `%gascity-resolved-environment', so the supervisor and the programs that
 provision it always agree."
-  (let ((home (gascity-supervisor-home-directory config))
+  (let ((home (gascity-file-name->gexp
+               (gascity-supervisor-home-directory config)))
         (user (gascity-supervisor-user-name config))
-        (state (gascity-supervisor-state-directory config))
-        (gc-home (gascity-supervisor-gc-home config))
+        (state (gascity-file-name->gexp
+                (gascity-supervisor-state-directory config)))
+        (gc-home (gascity-file-name->gexp (gascity-supervisor-gc-home config)))
         (packages (gascity-supervisor-path-packages config))
         (directories (gascity-supervisor-configuration-path-directories config))
-        (tmp (gascity-supervisor-tmp-directory config))
+        (tmp (gascity-file-name->gexp
+              (gascity-supervisor-tmp-directory config)))
         (git-config (gascity-supervisor-configuration-git-config config)))
     `(("HOME" . ,home)
       ;; Shepherd starts the supervisor with this environment and nothing
@@ -2364,7 +2543,8 @@ startup (`%gascity-resolved-environment'), the operator's
                     config))
       ;; A private TMPDIR, so the agents' temporary files never land in the
       ;; shared /tmp.  The supervisor's environment points at it.
-      (let ((tmp #$(gascity-supervisor-tmp-directory config)))
+      (let ((tmp #$(gascity-file-name->gexp
+                    (gascity-supervisor-tmp-directory config))))
         (mkdir-p tmp)
         (chmod tmp #o700))))
 ;;;
@@ -2399,13 +2579,20 @@ The Home activation passes CHOWN? #f: it runs as the user that owns the Home
 environment, so it writes everything in-process."
   (let ((user (gascity-supervisor-user-name config))
         (group (gascity-supervisor-group config))
-        (state-directory (gascity-supervisor-state-directory config))
-        (log-directory (gascity-supervisor-log-directory config))
-        (log-file (gascity-supervisor-log-file config))
-        (provision-log-file (gascity-supervisor-provision-log-file config))
-        (gc-home (gascity-supervisor-gc-home config))
+        (state-directory (gascity-file-name->gexp
+                          (gascity-supervisor-state-directory config)))
+        (log-directory (gascity-file-name->gexp
+                        (gascity-supervisor-log-directory config)))
+        (log-file (gascity-file-name->gexp
+                   (gascity-supervisor-log-file config)))
+        (provision-log-file (gascity-file-name->gexp
+                             (gascity-supervisor-provision-log-file config)))
+        (gc-home (gascity-file-name->gexp (gascity-supervisor-gc-home config)))
+        (tmp-directory (gascity-file-name->gexp
+                        (gascity-supervisor-tmp-directory config)))
         (supervisor-toml (gascity-supervisor-toml-string config))
-        (dolt-config-file (gascity-supervisor-dolt-config-file config))
+        (dolt-config-file (gascity-file-name->gexp
+                           (gascity-supervisor-dolt-config-file config)))
         (dolt-settings
          (gascity-supervisor-dolt-settings config))
         (dolt-defaults
@@ -2696,8 +2883,8 @@ environment, so it writes everything in-process."
              ;; The private TMPDIR and its aging, as the service user (the
              ;; provision one-shot creates it too, but the activation owns
              ;; the state directory and must not depend on genesis).
-             (ensure-directory #$(gascity-supervisor-tmp-directory config))
-             (prune-tmp-directory #$(gascity-supervisor-tmp-directory config))
+             (ensure-directory #$tmp-directory)
+             (prune-tmp-directory #$tmp-directory)
 
              (install-file (string-append #$gc-home "/supervisor.toml")
                            #$supervisor-toml #o600)
@@ -2725,7 +2912,8 @@ environment, so it writes everything in-process."
 
              #$@(append-map
                  (lambda (city)
-                   (let* ((directory (gascity-city-directory config city))
+                   (let* ((directory (gascity-file-name->gexp
+                                      (gascity-city-directory config city)))
                           (city-toml (gascity-city->toml-string city))
                           (pack (gascity-city-configuration-pack city))
                           (files (gascity-city-configuration-files city))
@@ -2868,8 +3056,10 @@ to touch it" directory (stat:type st))))
                               (setgid gid)
                               (setuid uid)
                               (umask #o077)
-                              (setenv "HOME" #$(gascity-supervisor-home-directory
-                                                  config))
+                              (setenv "HOME"
+                                      #$(gascity-file-name->gexp
+                                         (gascity-supervisor-home-directory
+                                          config)))
                               (thunk)
                               (primitive-exit 0))
                             (lambda args
@@ -2929,7 +3119,7 @@ any of them recomputes a different stamp and provisions again.  Exit code 2
 from `gc init' is also treated as success, so a system provisioned by an
 earlier generation (with no stamp yet) upgrades without a spurious failure."
   (let ((user (gascity-supervisor-user-name config))
-        (gc-home (gascity-supervisor-gc-home config))
+        (gc-home (gascity-file-name->gexp (gascity-supervisor-gc-home config)))
         (gc (file-append (gascity-supervisor-configuration-package config)
                          "/bin/gc"))
         (cities (gascity-supervisor-cities config)))
@@ -2960,7 +3150,9 @@ earlier generation (with no stamp yet) upgrades without a spurious failure."
            ;; keyword.
            (catch #t
              (lambda ()
-               (let ((log-file #$(gascity-supervisor-provision-log-file config)))
+               (let ((log-file #$(gascity-file-name->gexp
+                                  (gascity-supervisor-provision-log-file
+                                   config))))
                  (mkdir-p (dirname log-file))
                  (let ((port (open-file log-file "a")))
                    (setvbuf port 'line)
@@ -2993,7 +3185,8 @@ earlier generation (with no stamp yet) upgrades without a spurious failure."
 
            (define city-entries
              (list #$@(map (lambda (city)
-                             #~(list #$(gascity-city-directory config city)
+                             #~(list #$(gascity-file-name->gexp
+                                        (gascity-city-directory config city))
                                      #$(gascity-city-site->toml-string city)
                                      #$(gascity-city-configuration-genesis? city)
                                      #$(gascity-city-configuration-install-packs? city)
@@ -3019,7 +3212,8 @@ earlier generation (with no stamp yet) upgrades without a spurious failure."
            ;; install-packs? / register? settings, so its stamp differs and
            ;; provisioning runs again.
            (define stamp-file
-             #$(gascity-supervisor-provision-stamp-file config))
+             #$(gascity-file-name->gexp
+                (gascity-supervisor-provision-stamp-file config)))
 
            (define (read-file file)
              (if (file-exists? file)
@@ -3208,10 +3402,13 @@ but no runtime scaffold; initializing over it with --adopt-store" directory)
 `secrets-file' of the supervisor instance CONFIG into its environment (mode
 0600, owned by the service user, or a decrypted path such as a sops-guix
 output) and then execs `gc supervisor run'.  No secret is embedded in the
-service gexp: only the file's keys reach the process environment (§16.17)."
-  (let ((package (gascity-supervisor-configuration-package config))
-        (gc-home (gascity-supervisor-gc-home config))
-        (secrets-file (gascity-supervisor-secrets-file config)))
+service gexp: only the file's keys reach the process environment (§16.17).
+
+The program takes the secrets file and the default secrets file as its two
+arguments (see `gascity-supervisor-command'): they may be runtime file
+names, which Shepherd resolves in the environment of the account, while this
+program runs in the reduced environment of the supervisor."
+  (let ((package (gascity-supervisor-configuration-package config)))
     (program-file
      "gascity-supervisor"
      (with-imported-modules '((guix build utils))
@@ -3226,8 +3423,8 @@ service gexp: only the file's keys reach the process environment (§16.17)."
                     (string-append "gascity-supervisor: " fmt "~%")
                     args))
 
-           (define secrets-file #$secrets-file)
-           (define default-secrets-file #$(string-append gc-home "/secrets.env"))
+           (define secrets-file (cadr (command-line)))
+           (define default-secrets-file (caddr (command-line)))
 
            (define (env-identifier? key)
              (and (not (string-null? key))
@@ -3310,22 +3507,33 @@ service gexp: only the file's keys reach the process environment (§16.17)."
 ;;; Shepherd services.
 ;;;
 
+(define (gascity-supervisor-command config)
+  "Return a gexp lowering to the command line Shepherd starts the supervisor
+instance CONFIG with: `gascity-supervisor-program', its secrets file and its
+default secrets file, the latter two resolved where Shepherd evaluates
+them."
+  #~(list #$(gascity-supervisor-program config)
+          #$(gascity-file-name->gexp (gascity-supervisor-secrets-file config))
+          #$(gascity-file-name->gexp
+             (gascity-file-name-append (gascity-supervisor-gc-home config)
+                                       "/secrets.env"))))
+
 (define (gascity-supervisor-provision-log-file config)
   "Return the log file of the provision one-shot of the supervisor instance
 CONFIG."
   (let ((id (gascity-supervisor-configuration-id config)))
-    (string-append (gascity-supervisor-log-directory config)
-                   "/supervisor"
-                   (if (and (string? id) (not (string-null? id)))
-                       (string-append "-" id)
-                       "")
-                   "-provision.log")))
+    (gascity-file-name-append (gascity-supervisor-log-directory config)
+                              "/supervisor"
+                              (if (and (string? id) (not (string-null? id)))
+                                  (string-append "-" id)
+                                  "")
+                              "-provision.log")))
 
 (define (gascity-supervisor-provision-stamp-file config)
   "Return the file where the provision one-shot of the supervisor instance
 CONFIG records the generated inputs of its last successful run."
-  (string-append (gascity-supervisor-gc-home config)
-                 "/.gascity-provision-stamp"))
+  (gascity-file-name-append (gascity-supervisor-gc-home config)
+                            "/.gascity-provision-stamp"))
 
 (define (gascity-supervisor-provision-shepherd-service config)
   "Return the one-shot Shepherd service of the supervisor instance CONFIG:
@@ -3357,7 +3565,8 @@ return before genesis finished and let the supervisor start too early
 CONFIG: the secrets-loading wrapper that execs `gc supervisor run'."
   (let ((user (gascity-supervisor-user config))
         (group (gascity-supervisor-group config))
-        (home (gascity-supervisor-state-directory config)))
+        (home (gascity-file-name->gexp
+               (gascity-supervisor-state-directory config))))
     (shepherd-service
      (documentation
       "Run a Gas City machine-wide supervisor (gc supervisor run).")
@@ -3367,11 +3576,12 @@ CONFIG: the secrets-loading wrapper that execs `gc supervisor run'."
                 ,(gascity-supervisor-provision config))
               (gascity-supervisor-configuration-shepherd-requirement config)))
      (start #~(make-forkexec-constructor
-               (list #$(gascity-supervisor-program config))
+               #$(gascity-supervisor-command config)
                #:user #$user
                #:group #$group
                #:directory #$home
-               #:log-file #$(gascity-supervisor-log-file config)
+               #:log-file #$(gascity-file-name->gexp
+                             (gascity-supervisor-log-file config))
                #:environment-variables #$(gascity-supervisor-environment config)))
      (stop #~(make-kill-destructor))
      (respawn? #t))))

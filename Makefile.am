@@ -162,6 +162,7 @@ EXTRA_DIST =					\
   examples/gascity/system.scm			\
   scripts/gascity-container-smoke-test		\
   tests/r0man/guix/services/gascity-container.scm	\
+  tests/r0man/guix/services/gascity-home-system-container.scm	\
   tests/r0man/guix/services/gascity-parity-home.scm	\
   scripts/gascity-demo-lib.sh			\
   scripts/gascity-home-container			\
@@ -311,6 +312,16 @@ check-gascity-system-container:
 	@echo "Running the system Gas City container smoke test (needs the Guix daemon; falls back to a VM)..."
 	$(top_srcdir)/scripts/gascity-container-smoke-test system
 .PHONY: check-gascity-system-container
+
+# Opt-in smoke test for the Home Gas City service in a home that another
+# account builds (guix-channel-qpb.12): boots
+# tests/r0man/guix/services/gascity-home-system-container.scm, whose user
+# alice gets the Home service through guix-home-service-type, and checks
+# that her supervisor uses her own paths.  Not part of `make check'.
+check-gascity-home-system-container:
+	@echo "Running the Home-in-system Gas City smoke test (needs the Guix daemon; falls back to a VM)..."
+	$(top_srcdir)/scripts/gascity-container-smoke-test home-system
+.PHONY: check-gascity-home-system-container
 
 # Run both Gas City smoke tests: the Home container, then the system
 # container/VM.

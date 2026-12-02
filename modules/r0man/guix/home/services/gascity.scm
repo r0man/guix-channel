@@ -34,27 +34,27 @@
 ;;; Home path defaults.
 ;;;
 ;;; The system service derives its paths from the account's home under
-;;; /var/lib.  The Home service derives them from the user's environment
-;;; instead, resolved when the Home environment is built: the state and log
-;;; directories under $XDG_STATE_HOME (or $HOME/.local/state), and GC_HOME
-;;; under $HOME, matching the interactive `gc' default.
-
-(define (home-gascity-state-home)
-  ;; $XDG_STATE_HOME, resolved when the Home environment is built.
-  (or (getenv "XDG_STATE_HOME")
-      (string-append (getenv "HOME") "/.local/state")))
+;;; /var/lib.  The Home service derives them from the account that runs it
+;;; instead: the state and log directories under $XDG_STATE_HOME (or
+;;; ~/.local/state), and GC_HOME under the home directory, matching the
+;;; interactive `gc' default.  They are runtime file names (see
+;;; `gascity-home-file-name'), resolved where the service runs, never when
+;;; the Home environment is built: a home can be built by another account
+;;; than the one it runs for (root running `guix system reconfigure' with
+;;; `guix-home-service-type', `guix deploy', a build machine).
 
 (define (home-gascity-state-directory)
-  "Return the state directory of the Home Gas City service:
-$XDG_STATE_HOME/gascity, or $HOME/.local/state/gascity."
-  (string-append (home-gascity-state-home) "/gascity"))
+  "Return the state directory of the Home Gas City service, a runtime file
+name: $XDG_STATE_HOME/gascity, or ~/.local/state/gascity."
+  (gascity-state-home-file-name "gascity"))
 
 (define (home-gascity-home-directory)
-  "Return the HOME of the Home Gas City service: the real home of the user
-who owns the Home environment, so a user-level supervisor sees that user's own
-tools, git configuration and SSH/GitHub credentials.  An explicit
-`home-directory' on the supervisor configuration overrides it."
-  (getenv "HOME"))
+  "Return the HOME of the Home Gas City service, a runtime file name: the
+home directory of the user who runs the Home environment, so a user-level
+supervisor sees that user's own tools, git configuration and SSH/GitHub
+credentials.  An explicit `home-directory' on the supervisor configuration
+overrides it."
+  (gascity-home-file-name))
 
 (define (home-gascity-log-directory)
   "Return the log directory of the Home Gas City service: the state
@@ -62,9 +62,10 @@ directory."
   (home-gascity-state-directory))
 
 (define (home-gascity-gc-home)
-  "Return the default GC_HOME of the Home Gas City service: $HOME/.gc, the
-registry, settings, control socket and instance lock of a user supervisor."
-  (string-append (getenv "HOME") "/.gc"))
+  "Return the default GC_HOME of the Home Gas City service, a runtime file
+name: ~/.gc, the registry, settings, control socket and instance lock of a
+user supervisor."
+  (gascity-home-file-name ".gc"))
 
 
 ;;;
@@ -74,15 +75,13 @@ registry, settings, control socket and instance lock of a user supervisor."
 (define (home-gascity-supervisor-configuration config)
   "Return the <gascity-supervisor-configuration> CONFIG with the Home path
 defaults filled in: `state-directory' and `log-directory' default to
-$XDG_STATE_HOME/gascity, `home-directory' to $HOME (the user's real home) and
-`gc-home' to $HOME/.gc.  The `group' and `create-account?' fields are
-ignored: a Home environment has no system accounts, and the supervisor runs as
-the user that owns it (see `home-gascity-supervisor-configurations' for
-`user').
+$XDG_STATE_HOME/gascity, `home-directory' to the user's home and `gc-home' to
+~/.gc.  The `group' and `create-account?' fields are ignored: a Home
+environment has no system accounts, and the supervisor runs as the user that
+owns it (see `home-gascity-supervisor-configurations' for `user').
 
-These paths are resolved from $HOME and $XDG_STATE_HOME when the Home
-environment is built, so it must be built by, or with the environment of, the
-user it is for."
+The defaults are runtime file names, resolved where the service runs, so the
+Home environment may be built by another account than the one it is for."
   (gascity-supervisor-configuration
    (inherit config)
    (state-directory
@@ -100,9 +99,10 @@ user it is for."
 
 (define (home-gascity-supervisor-configurations value)
   "Return the normalized, home-defaulted supervisor configurations of the
-Home service VALUE, validating it as the system service does.  The paths of
-each configuration default to the Home paths; an invalid VALUE is passed on
-unchanged so that the system validation raises the same error.
+Home service VALUE, validating it as the system service does, except that the
+path fields may be runtime file names.  The paths of each configuration
+default to the Home paths; an invalid VALUE is passed on unchanged so that
+the system validation raises the same error.
 
 The `user' of each configuration becomes `current', whatever it was: the
 supervisor runs as the user who owns the Home environment, and its USER and
@@ -118,7 +118,8 @@ account (root running `guix system reconfigure' with a `guix-home' service,
         (if (and (list? value)
                  (every gascity-supervisor-configuration? value))
             (map home-gascity-supervisor-configuration value)
-            value))))
+            value)
+        #:runtime-file-names? #t)))
 
 
 ;;;
@@ -169,7 +170,8 @@ packs and registry.")
   "Return the long-running Home Shepherd service of the supervisor instance
 CONFIG: the shared secrets-loading wrapper that execs `gc supervisor run' as
 the current user, with no `#:user'/`#:group' and no networking requirement."
-  (let ((home (gascity-supervisor-state-directory config)))
+  (let ((home (gascity-file-name->gexp
+               (gascity-supervisor-state-directory config))))
     (shepherd-service
      (documentation
       "Run a Gas City supervisor as a user service (gc supervisor run).")
@@ -178,9 +180,10 @@ the current user, with no `#:user'/`#:group' and no networking requirement."
       (cons (home-gascity-supervisor-provision config)
             (gascity-supervisor-configuration-shepherd-requirement config)))
      (start #~(make-forkexec-constructor
-               (list #$(gascity-supervisor-program config))
+               #$(gascity-supervisor-command config)
                #:directory #$home
-               #:log-file #$(gascity-supervisor-log-file config)
+               #:log-file #$(gascity-file-name->gexp
+                             (gascity-supervisor-log-file config))
                #:environment-variables
                #$(gascity-supervisor-environment config)))
      (stop #~(make-kill-destructor))
@@ -208,10 +211,13 @@ Home environment.  Unlike the system activation it does not chown and does
 not create the service account."
   (let* ((configs (home-gascity-supervisor-configurations value))
          (directories
-          (map gascity-supervisor-state-directory configs)))
+          (map (lambda (config)
+                 (gascity-file-name->gexp
+                  (gascity-supervisor-state-directory config)))
+               configs)))
     #~(begin
         (use-modules (guix build utils))
-        (for-each mkdir-p '#$directories)
+        (for-each mkdir-p (list #$@directories))
         #$@(map (lambda (config)
                   #~(invoke
                      #$(gascity-supervisor-activation-program

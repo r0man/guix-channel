@@ -1,7 +1,7 @@
 #!/bin/sh
 # Container smoke test for the Gas City services.
 #
-# Usage: scripts/gascity-container-smoke-test [home|system|all]
+# Usage: scripts/gascity-container-smoke-test [home|parity|system|home-system|all]
 #
 #   home    Build and run examples/gascity/home.scm with
 #           `guix home container'.  The container runs the Home activation
@@ -43,7 +43,17 @@
 #           are installed, and the controller initializes the beads store of
 #           a declared rig without `gc rig add'.
 #
-#   all     home, parity, then system.
+#   home-system
+#           Build and run tests/r0man/guix/services/gascity-home-system-container.scm
+#           the same way as `system' (a container, else a VM): an OS whose
+#           user `alice' gets a Home environment with the Home Gas City
+#           service through `guix-home-service-type'.  The home is built by
+#           whoever runs this script, never by alice, so this checks that the
+#           Home service resolves its paths where it runs
+#           (guix-channel-qpb.12): alice's supervisor, city and registry all
+#           live below /home/alice, and nothing names the builder's home.
+#
+#   all     home, parity, system, then home-system.
 #
 #   demo-home  Run scripts/gascity-home-container the way a person does, with
 #           no command, and type `gc status' into the login shell it ends in:
@@ -68,7 +78,7 @@ script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -- "$script_dir/.." && pwd)
 
 usage() {
-    echo "usage: $0 [home|parity|system|all|demo-home|demo-vm|demos]" >&2
+    echo "usage: $0 [home|parity|system|home-system|all|demo-home|demo-vm|demos]" >&2
 }
 
 require_guix() {
@@ -87,7 +97,9 @@ home_check_body() {
     cat <<'CHECK'
 set -eu
 
-state="${XDG_STATE_HOME:-$HOME/.local/state}"
+# The Home service resolves its state directory in the container, from the
+# XDG_STATE_HOME the home's setup-environment exports: $HOME/.local/state.
+state="$HOME/.local/state"
 city="$state/gascity/swarm"
 gc_home="$HOME/.gc"
 fail() {
@@ -202,7 +214,7 @@ parity_check_body() {
     cat <<'CHECK'
 set -eu
 
-state="${XDG_STATE_HOME:-$HOME/.local/state}"
+state="$HOME/.local/state"
 city="$state/gascity/parity"
 rig="$state/rig"
 fail() {
@@ -316,17 +328,11 @@ CHECK
 
 run_parity() {
     file="$root/tests/r0man/guix/services/gascity-parity-home.scm"
-    tmp=$(mktemp -d "${TMPDIR:-/tmp}/gascity-parity-smoke.XXXXXX")
-    trap 'rm -rf "$tmp"' EXIT INT TERM
-    state="$tmp/state"
-
-    check="export XDG_STATE_HOME='$state'
-$(parity_check_body)"
+    check=$(parity_check_body)
 
     echo "building and running the parity Home container..."
-    # See run_home for `--expose=/bin=/bin'.
-    XDG_STATE_HOME="$state" \
-        guix home container -L "$root/modules" --expose=/bin=/bin \
+    # See run_home for `--expose=/bin=/bin' and for where the state lives.
+    guix home container -L "$root/modules" --expose=/bin=/bin \
         "$file" -- "$check"
 }
 
@@ -340,19 +346,12 @@ run_home() {
         exit 1
     }
 
-    # Resolve a unique state directory.  The path is resolved at *build* time
-    # from XDG_STATE_HOME (the Home service bakes the home paths in), so the
-    # same value must be exported for the `guix home container' process and for
-    # the check program inside the container.  `guix home container' gives the
-    # container a volatile tmpfs /tmp and a tmpfs over $HOME, so writing under
-    # /tmp and $HOME inside the container never touches the host: the host-side
-    # mktemp directory is only used to get a unique path and is removed on exit.
-    tmp=$(mktemp -d "${TMPDIR:-/tmp}/gascity-home-smoke.XXXXXX")
-    trap 'rm -rf "$tmp"' EXIT INT TERM
-    state="$tmp/state"
-
-    check="export XDG_STATE_HOME='$state'
-$(home_check_body)"
+    # The Home service resolves its paths where it runs, so the state
+    # directory is the one the home's setup-environment gives the container
+    # ($HOME/.local/state), whatever this shell's XDG_STATE_HOME says.
+    # `guix home container' mounts a tmpfs over $HOME, so nothing written
+    # there touches the host.
+    check=$(home_check_body)
 
     echo "building and running the Home container ($file)..."
     # `--expose=/bin=/bin' gives the container the host `/bin', emulating a
@@ -360,8 +359,7 @@ $(home_check_body)"
     # at all, but the generated bead shim (`gc-beads-bd.sh') is `#!/bin/sh';
     # without it the provision one-shot cannot start Dolt and the supervisor
     # never comes up.
-    XDG_STATE_HOME="$state" \
-        guix home container -L "$root/modules" --expose=/bin=/bin \
+    guix home container -L "$root/modules" --expose=/bin=/bin \
         "$file" -- "$check"
 }
 
@@ -449,7 +447,7 @@ run_system_image() {
 report_system_result() {
     case "$system_result" in
         PASS:*)
-            echo "PASS: system"
+            echo "$system_result"
             ;;
         '')
             trap - EXIT INT TERM
@@ -475,7 +473,7 @@ report_system_result() {
 }
 
 run_system() {
-    file="$root/tests/r0man/guix/services/gascity-container.scm"
+    file="$root/tests/r0man/guix/services/${1:-gascity-container.scm}"
     [ -f "$file" ] || {
         echo "FAIL: $file not found" >&2
         exit 1
@@ -496,7 +494,7 @@ run_system() {
     # allows only for root (Guix does not use newuidmap).  Where that is not
     # possible the container exits immediately with an EPERM while writing
     # uid_map; we then fall back to a QEMU VM, which needs no privileges.
-    echo "building the system container (tests/r0man/guix/services/gascity-container.scm)..."
+    echo "building the system container ($file)..."
     if guix system container -L "$root/modules" -r "$tmp/container" \
             --share="$shared=/shared" "$file"; then
         echo "booting the container..."
@@ -659,7 +657,10 @@ case "$action" in
     home)   require_guix; run_home ;;
     parity) require_guix; run_parity ;;
     system) require_guix; run_system ;;
-    all)    require_guix; run_home; run_parity; run_system ;;
+    home-system)
+            require_guix; run_system gascity-home-system-container.scm ;;
+    all)    require_guix; run_home; run_parity; run_system
+            run_system gascity-home-system-container.scm ;;
     -h|--help) usage; exit 0 ;;
     *) usage; exit 2 ;;
 esac
