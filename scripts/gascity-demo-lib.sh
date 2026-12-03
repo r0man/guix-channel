@@ -1,20 +1,25 @@
-# Shared by scripts/gascity-home-container and scripts/gascity-system-container
-# (sourced, not run): which agent CLIs the bright-lights demo city uses and
-# which of the host's files they are given.
-#
-# Both demos hand the agents the host's own agent state, read-write, so that
-# an existing login works without further steps:
-#
-#   ~/.claude, ~/.claude.json    Claude Code
-#   ~/.pi                        pi
-#
-# The agents run without permission prompts (Claude Code with
-# --dangerously-skip-permissions) and can read and modify these.
+# Sourced by scripts/gascity-home-container, scripts/gascity-system-container
+# and scripts/gascity-container-smoke-test: the agent CLIs of the bright-lights demo city and the host state they share
+# (~/.claude and ~/.claude.json for Claude Code, ~/.pi for pi).
 
-# The one sentence every entry point prints and documents.
 demo_share_warning='The agents run with --dangerously-skip-permissions and can read and modify the shared host ~/.claude, ~/.claude.json and ~/.pi.'
 
-# The environment both wrappers document, for their usage texts.
+require_guix() {
+    command -v guix >/dev/null 2>&1 || {
+        echo "FAIL: guix is not on PATH" >&2
+        exit 1
+    }
+}
+
+# The QEMU arguments for a `guix system vm' launcher: QEMU's default 128 MiB
+# is too small for a city, and its aarch64 emulator has no default machine.
+vm_qemu_args() {
+    case "$(uname -m)" in
+        aarch64*) echo "-M virt -cpu max -m 2048" ;;
+        *) echo "-m 2048" ;;
+    esac
+}
+
 demo_usage_environment() {
     cat <<'USAGE'
   GASCITY_DEMO_PROVIDER
@@ -28,12 +33,9 @@ demo_usage_environment() {
 USAGE
 }
 
-# Validate GASCITY_DEMO_PROVIDER (default: claude), export it for the example,
-# which reads it when it is built, and set:
-#
-#   demo_providers       the list, e.g. "claude,pi"
-#   demo_first_provider  the city's default provider
-#   demo_want_claude, demo_want_pi   yes or no
+# Validate and export GASCITY_DEMO_PROVIDER (the example reads it when it is
+# built) and set demo_providers, demo_first_provider, demo_want_claude and
+# demo_want_pi.
 demo_select_providers() {
     demo_providers=${GASCITY_DEMO_PROVIDER:-claude}
     case "$demo_providers" in
@@ -53,13 +55,9 @@ demo_select_providers() {
     case ",$demo_providers," in *,pi,*) demo_want_pi=yes ;; esac
 }
 
-# Print the host paths the selected providers share, one per line, relative
-# to $HOME, each followed by its kind: "dir" or "file".  A path that does not
-# exist is skipped with a one-line notice; the demo still boots, with that CLI
-# not logged in.
+# Print the host paths to share, relative to $HOME, one per line followed by
+# their kind ("dir" or "file").  Missing paths are skipped with a notice.
 demo_shared_paths() {
-    # GASCITY_DEMO_NO_SHARE=1 shares nothing: for the smoke tests, which
-    # must run the same without any login on the host.
     if [ -n "${GASCITY_DEMO_NO_SHARE:-}" ]; then
         echo "note: GASCITY_DEMO_NO_SHARE is set; sharing none of the" \
              "host's agent state." >&2
@@ -88,8 +86,7 @@ demo_shared_paths() {
     fi
 }
 
-# Print the commands of the banner that depend on the providers.  $1 is the
-# rig name.
+# The banner's sling command for rig $1.
 demo_banner_sling() {
     printf 'gc sling %s/%s "your task"' "$1" "$demo_first_provider"
 }

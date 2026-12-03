@@ -1,34 +1,17 @@
-;;; A minimal, runnable system Gas City configuration.
+;;; A minimal system Gas City configuration: one machine-wide supervisor with
+;;; a single city, "swarm", using the builtin "claude" provider.  It runs as
+;;; the "gascity" account with its state in /var/lib/gascity, its logs in
+;;; /var/log/gascity and GC_HOME at /var/lib/gascity/.gc.
 ;;;
-;;; It runs one machine-wide Gas City supervisor with a single trivial city
-;;; named "swarm" that uses the builtin "claude" provider, the same shape as
-;;; examples/gascity/home.scm.  Everything uses the service defaults: the
-;;; supervisor runs as the "gascity" account, its state directory is
-;;; /var/lib/gascity, its log directory /var/log/gascity, and its GC_HOME
-;;; /var/lib/gascity/.gc.
+;;; From the repository root, build it or run it as a container or a VM:
 ;;;
-;;; The operating system inherits `simple-operating-system' (from (gnu tests),
-;;; the small OS used throughout Guix's own tests) so the file is directly
-;;; runnable.  Build a container or a VM:
-;;;
-;;;   guix system build   -L modules examples/gascity/system.scm
+;;;   guix system build     -L modules examples/gascity/system.scm
 ;;;   guix system container -L modules examples/gascity/system.scm
-;;;   guix system vm      -L modules examples/gascity/system.scm
+;;;   guix system vm        -L modules examples/gascity/system.scm
 ;;;
-;;; The VM console is architecture-dependent.  On x86_64 the launcher above
-;;; works as-is; on aarch64 `guix system vm' defaults to no machine and
-;;; `console=ttyS0', but QEMU's `virt' machine wires its PL011 serial device to
-;;; `ttyAMA0', so the console stays empty.  The OS therefore selects
-;;; `ttyAMA0' on aarch64 (see `%kernel-arguments' below), and the generated
-;;; launcher must also be given QEMU's machine and CPU:
+;;; On aarch64, give the VM launcher QEMU's machine and CPU:
 ;;;
 ;;;   $(guix system vm -L modules examples/gascity/system.scm) -M virt -cpu max
-;;;
-;;; With those arguments the aarch64 boot can be inspected on the serial
-;;; console.
-;;;
-;;; The system container smoke test is added separately (see
-;;; docs/gascity-service.org, "Running the examples").
 
 (use-modules (gnu)
              (gnu services)
@@ -39,12 +22,8 @@
              (guix utils)
              (r0man guix services gascity))
 
-;;; On aarch64 `guix system vm' boots with no default machine and the plain
-;;; `console=ttyS0' kernel argument, but QEMU's `virt' machine wires its PL011
-;;; serial device to `ttyAMA0'; without this the VM boots but the console
-;;; stays empty.  Select the virt machine CPU in the launcher (see the header)
-;;; and point the kernel at the PL011 UART here.  On x86_64 Guix's defaults
-;;; (ttyS0) already work.
+;;; QEMU's aarch64 `virt' machine has its serial console on ttyAMA0, not the
+;;; ttyS0 that `guix system vm' passes.
 (define %kernel-arguments
   (delete
    "quiet"
@@ -87,11 +66,8 @@
                 (pack (gascity-pack-configuration
                        (name "swarm")
                        (schema 2)
-                       ;; The builtin `core' and `bd' packs provide the bead script
-                       ;; `gc init' runs at genesis.  gc resolves this pin from the
-                       ;; copy it ships, so `install-packs? #f' fetches nothing; it
-                       ;; is a pin both the stable gascity and gascity-next accept
-                       ;; (each writes a newer one of its own when it creates a pack).
+                       ;; The builtin packs `gc init' needs; gc ships
+                       ;; these versions, so nothing is fetched.
                        (imports
                         (list
                          (cons "core"
@@ -109,8 +85,6 @@
                 ;; The city API listens on the loopback interface only.
                 (api (gascity-api-configuration
                       (bind "127.0.0.1"))))))))))
- ;; Load the virtio NIC driver before shepherd starts; on aarch64 -M virt the
- ;; NIC is virtio-net-pci.  Without this the `%qemu-static-networking' device
- ;; has no driver and the `networking' provision never comes up.
+ ;; The VM's virtio NIC needs its driver for `networking' to come up.
  (initrd-modules (cons* "virtio_net" %base-initrd-modules))
  (kernel-arguments %kernel-arguments))

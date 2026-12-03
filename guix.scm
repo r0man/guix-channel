@@ -1,14 +1,7 @@
-;;; guix.scm --- the development environment of this channel
-;;;
-;;; Run the test suite from the environment built from this file, with the
-;;; Guix and nonguix channels pinned in .guix/channels.scm:
+;;; The development environment of this channel, run with the Guix and nonguix
+;;; channels pinned in .guix/channels.scm:
 ;;;
 ;;;   ./scripts/guix-dev -- make check
-;;;
-;;; The file returns one package, `guile-r0man-channel', whose development
-;;; inputs are guile-next, guix, the autotools and texinfo, and the tools the
-;;; tests drive (coreutils, git, util-linux).  The nonguix modules come from
-;;; the pinned channels, which scripts/guix-dev puts on GUILE_LOAD_PATH.
 
 (use-modules
  ((guix licenses) #:prefix license:)
@@ -41,16 +34,11 @@
         (not (any (lambda (s) (string-contains file s))
                   (list ".git" ".dir-locals.el" "guix.scm"))))))
     (build-system gnu-build-system)
-    ;; Installing the package (rather than only its development inputs) puts
-    ;; the channel's own modules on GUILE_LOAD_PATH.
     (native-search-paths (package-native-search-paths guile-next))
     (native-inputs
      (list autoconf
            automake
-           ;; The test suite shells out to coreutils, and drives git and
-           ;; (for the root activation scenarios, inside an unprivileged
-           ;; user namespace) unshare/mount, none of which the development
-           ;; inputs otherwise provide under `guix shell --pure'.
+           ;; coreutils, git and util-linux (unshare) are used by the tests.
            coreutils
            git
            gnu-gettext

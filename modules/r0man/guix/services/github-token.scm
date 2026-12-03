@@ -31,13 +31,10 @@
 ;;;     identity, the credential helper and `insteadOf' rewrites that turn
 ;;;     SSH remotes into HTTPS ones (the service user has no SSH key).
 ;;;
-;;; The token is always read from the file at use time, never embedded in
-;;; the store.  When a sidecar `<token-file>.expires_at' exists (the minter
-;;; writes one) and it lies in the past, the helper refuses with a clear
-;;; "stale token" error instead of handing git a credential GitHub rejects.
-;;;
-;;; This module deliberately uses neither gnutls nor the Guix package graph
-;;; beyond `bash' and `git', so it can be used from both system and Home
+;;; The token is read from the file at use time, never embedded in the
+;;; store.  When a sidecar `<token-file>.expires_at' lies in the past, the
+;;; helper fails with a "stale token" error instead of handing git a
+;;; credential GitHub rejects.  The module works in both system and Home
 ;;; configurations.
 ;;;
 ;;; Code:
@@ -56,9 +53,9 @@
 ;;;
 
 (define github-token-credential-forms
-  ;; The credential helper's logic, as forms evaluated both inside the store
-  ;; program and by the unit tests.  It needs Guile core plus (ice-9 rdelim),
-  ;; (ice-9 textual-ports), (srfi srfi-1), (srfi srfi-13) and (srfi srfi-19).
+  ;; The credential helper's logic, as forms shared by the store program and
+  ;; the tests.  They need (ice-9 rdelim), (ice-9 textual-ports),
+  ;; (srfi srfi-1), (srfi srfi-13) and (srfi srfi-19).
   '((define (github-token-read-attributes port)
       ;; Read git's `key=value' lines up to a blank line or end of file.
       (let loop ((attributes '()))

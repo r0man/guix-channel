@@ -1,27 +1,8 @@
-;;; A test-only operating system for the `home-system' Gas City smoke test:
-;;; the Home service in a home that another account builds.
-;;;
-;;; Like gascity-container.scm this is not an importable module:
-;;; `scripts/gascity-container-smoke-test home-system' feeds the file to
-;;; `guix system container FILE' (or `guix system vm'), so the last
-;;; expression is the `operating-system'.
-;;;
-;;; The user `alice' of `simple-operating-system' gets a Home environment
-;;; through `guix-home-service-type', with `home-gascity-service-type' running
-;;; one trivial "swarm" city.  The home is built by whoever runs `guix
-;;; system', never by alice, which is the situation guix-channel-qpb.12 is
-;;; about: a Home service that resolved $HOME or $XDG_STATE_HOME when it was
-;;; built would point alice's supervisor at the builder's directories.
-;;;
-;;; At boot, the system Shepherd's `guix-home-alice' one-shot runs the home's
-;;; activation as alice (with no HOME in its environment: the activation
-;;; looks the home up itself), which materializes the generated city.  The
-;;; user Shepherd normally starts at alice's first login; the check program
-;;; stands in for that login: it creates /run/user/<uid>, as elogind would,
-;;; and runs the home's `on-first-login' as alice.  It then waits for the
-;;; supervisor and checks that everything lives below /home/alice: the
-;;; supervisor's environment, the city, the registry, and the ownership, and
-;;; that nothing mentions the builder's home.
+;;; Operating system for `scripts/gascity-container-smoke-test home-system':
+;;; alice's home, with `home-gascity-service-type', is built through
+;;; `guix-home-service-type' by another account.  The check program starts
+;;; alice's user Shepherd as a login would and asserts that the supervisor
+;;; uses only alice's paths, never the builder's.
 
 (use-modules (gnu)
              (gnu bootloader)
@@ -43,11 +24,8 @@
 (define %user "alice")
 
 (define %builder-home
-  ;; The home of the account that builds this system (and thus alice's home):
-  ;; none of it may show up in what alice runs.
   (getenv "HOME"))
 
-;;; The single trivial city, as in gascity-container.scm.
 (define %city
   (gascity-city-configuration
    (name "swarm")
@@ -62,8 +40,6 @@
    (pack (gascity-pack-configuration
           (name "swarm")
           (schema 2)
-          ;; The gc binary pre-seeds these pinned versions offline, so
-          ;; `install-packs? #f' fetches nothing.
           (imports
            (list
             (cons "core"
@@ -93,7 +69,7 @@
                "/bin/gc"))
 
 (define %kernel-arguments
-  ;; See gascity-container.scm: the PL011 console of aarch64 `-M virt'.
+  ;; The serial console of aarch64 `-M virt' is the PL011 UART.
   (delete
    "quiet"
    (append
@@ -102,7 +78,6 @@
         '())
     %default-kernel-arguments)))
 
-;;; The assertion program.  It runs as root.
 (define %check-program
   (program-file
    "gascity-home-system-check"
@@ -122,7 +97,6 @@
          (define home (passwd:dir account))
          (define builder-home #$%builder-home)
 
-         ;; Where the Home service must have put things for alice.
          (define state-directory (string-append home "/.local/state/gascity"))
          (define gc-home (string-append home "/.gc"))
          (define city-directory (string-append state-directory "/swarm"))
@@ -189,7 +163,6 @@
              (const #f)))
 
          (define (wait-for what ready? seconds)
-           ;; Poll READY? once a second; fail the test after SECONDS.
            (log "waiting (up to ~as) for ~a..." seconds what)
            (let loop ((remaining seconds))
              (cond ((ready?) (log "~a: ok" what))
@@ -199,9 +172,7 @@
                    (else (sleep 1) (loop (- remaining 1))))))
 
          (define (start-user-shepherd)
-           ;; What a login does: elogind creates /run/user/<uid>, and the
-           ;; login shell sources setup-environment and runs on-first-login,
-           ;; which starts the user Shepherd.  Run it detached as alice.
+           ;; Do what elogind and a login shell would.
            (mkdir-p runtime-directory)
            (chown runtime-directory uid gid)
            (chmod runtime-directory #o700)
@@ -236,7 +207,6 @@
               (log "started on-first-login as ~a (pid ~a)" user pid))))
 
          (define (supervisor-pids)
-           ;; The processes whose command line is `gc supervisor run'.
            (filter-map
             (lambda (name)
               (and (string-every char-numeric? name)
@@ -263,8 +233,6 @@
            (lambda ()
              (log "alice's home: ~a; built with HOME=~a" home builder-home)
 
-             ;; The system Shepherd's guix-home-alice one-shot activates the
-             ;; home at boot, which materializes the city.
              (wait-for "the home activation to materialize city.toml"
                        (lambda () (file-exists? city-toml))
                        300)
@@ -286,7 +254,6 @@
                (unless condition
                  (set! problems (cons message problems))))
 
-             ;; Everything is below alice's home and hers.
              (for-each
               (lambda (file)
                 (expect (and (file-exists? file)
@@ -301,7 +268,6 @@
                        "cities.toml does not register the swarm city at its \
 home path"))
 
-             ;; The supervisor runs as alice, with alice's paths.
              (let* ((pid (car (supervisor-pids)))
                     (environment (process-environment pid)))
                (expect (= uid (stat:uid (stat (string-append "/proc/" pid))))
@@ -321,7 +287,6 @@ home path"))
                   ("USER" . ,user)
                   ("LOGNAME" . ,user)))
 
-               ;; Nothing the supervisor sees names the builder's home.
                (when (and builder-home
                           (not (string-null? builder-home))
                           (not (string=? builder-home home)))
@@ -339,7 +304,6 @@ builder's home ~a: ~a" (car entry) builder-home (cdr entry))))
                                       file builder-home))))
                   (list registry supervisor-toml site-toml))))
 
-             ;; gc accepts the generated city.
              (setenv "HOME" home)
              (setenv "GC_HOME" gc-home)
              (setenv "XDG_RUNTIME_DIR" gc-home)
@@ -383,10 +347,7 @@ builder's home ~a: ~a" (car entry) builder-home (cdr entry))))
 
 (operating-system
  (inherit %base-os)
- ;; Dolt's managed server refuses to start below 0.5 GiB of free space, more
- ;; than the tiny root image of `guix system vm' has: give the homes a roomy
- ;; tmpfs, mounted from the initrd so it is there before the activation
- ;; creates alice's home (see gascity-container.scm).
+ ;; The VM root image is too small for Dolt's 0.5 GiB free-space floor.
  (file-systems
   (cons (file-system
           (mount-point "/home")
@@ -398,7 +359,6 @@ builder's home ~a: ~a" (car entry) builder-home (cdr entry))))
         (operating-system-file-systems %base-os)))
  (initrd-modules (cons* "virtio_net" %base-initrd-modules))
  (kernel-arguments %kernel-arguments)
- ;; The VM boots the kernel directly; see gascity-container.scm.
  (bootloader
   (bootloader-configuration
    (bootloader u-boot-bootloader)

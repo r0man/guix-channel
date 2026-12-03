@@ -1,32 +1,9 @@
-;;; System test for the gascity-service-type, following the conventions of
-;;; the (gnu tests ...) modules of upstream Guix: the file defines the test
-;;; OS and exports a `system-test' object, whose value is the marionette
-;;; derivation.  The derivation runs the SRFI-64 assertions via
-;;; `system-test-runner', which exits non-zero on failure, so the build log
-;;; holds the test output and the derivation only succeeds when all
-;;; assertions pass.  Inspect the log of a failing test with:
+;;; Marionette system test for gascity-service-type: three supervisor
+;;; instances, each with its own gc-home, port and city, one of them reusing
+;;; an account the OS declares (`create-account?' #f).  Read the output of a
+;;; failing run with:
 ;;;
 ;;;   guix build --log-file $(guix build -e '(@ (tests r0man guix services gascity-system) %test-gascity-system)')
-;;;
-;;; The VM boots the kernel directly (-kernel) on both x86_64 and aarch64:
-;;; the bootloader is a placeholder (u-boot-bootloader carries no package, so
-;;; nothing is built or installed on either architecture; grub-pc, by
-;;; contrast, cannot be built on aarch64 hosts), and the QEMU machine, CPU,
-;;; and console differ per architecture.
-;;;
-;;; The test boots a system with three supervisor instances, each with its own
-;;; gc-home and port and one trivial city.  `install-packs?' is #f, so the
-;;; provisioning one-shot never reaches the network.  It asserts that the
-;;; paired `gascity-supervisor-<id>' Shepherd services run, that each
-;;; instance's `cities.toml' lists only its own city, and that the instances'
-;;; control socket and lock paths differ (§16.2).
-;;;
-;;; The third instance runs as `gascity-reuse', an account the operating
-;;; system itself declares, with `create-account?' #f.  The test asserts that
-;;; the service neither duplicates that account nor the `users' group it uses,
-;;; and that the instance's state directory belongs to the declared account:
-;;; the cutover an operator makes when reusing an account the OS already
-;;; declares (see the burningswell migration in the manual).
 
 (define-module (tests r0man guix services gascity-system)
   #:use-module (gnu bootloader)
@@ -45,20 +22,15 @@
   #:use-module (srfi srfi-64)
   #:export (%test-gascity-system))
 
-;; The VM boots the kernel directly via -kernel, so the bootloader is never
-;; installed.  u-boot-bootloader is used as a placeholder because it carries
-;; no package: there is nothing to build on any architecture (grub, by
-;; contrast, cannot be built for aarch64 hosts).
+;; Never installed (the VM boots with -kernel); unlike GRUB it builds on
+;; aarch64.
 (define %bootloader
   (bootloader-configuration
    (bootloader u-boot-bootloader)
    (targets '("/dev/sdX"))))
 
-;; On aarch64 there is no default machine Guix's serial console works with:
-;; use the virt machine, a CPU that advertises every feature the active
-;; accelerator provides, and the PL011 UART (ttyAMA0).  On x86_64, Guix's
-;; defaults (ttyS0) work as-is.  net.ifnames=0 makes the NIC appear as eth0,
-;; which %qemu-static-networking configures.
+;; On aarch64 the serial console is the PL011 UART of the virt machine.
+;; net.ifnames=0 names the NIC eth0, which %qemu-static-networking expects.
 (define %marionette-qemu-args
   (if (target-aarch64?) '("-M" "virt" "-cpu" "max") '()))
 
@@ -72,11 +44,6 @@
     '("net.ifnames=0")
     %default-kernel-arguments)))
 
-;; Three supervisor instances, each with its own gc-home, port and one trivial
-;; city.  The cities only need genesis and registration; no pack is fetched
-;; (install-packs? #f), so provisioning stays on the local machine.  Instance
-;; `c' runs as an account the OS declares and sets `create-account?' #f, so
-;; the service must leave that account and its `users' group alone.
 (define %gascity-os
   (operating-system
     (inherit
@@ -117,21 +84,18 @@
                                      (genesis? #t)
                                      (install-packs? #f)
                                      (register? #t)))))))))
-    ;; The account instance `c' runs as.  Declaring it here (rather than
-    ;; letting the service create it) is what `create-account? #f' is for.
+    ;; The account instance `c' reuses.
     (users (cons* (user-account
                    (name "gascity-reuse")
                    (group "users")
                    (home-directory "/home/gascity-reuse"))
                   %base-user-accounts))
-    ;; Make sure the virtio NIC driver is loaded before shepherd starts the
-    ;; networking service; on aarch64 -M virt the NIC is virtio-net-pci.
     (initrd-modules (cons* "virtio_net" %base-initrd-modules))
     (bootloader %bootloader)
     (kernel-arguments %kernel-arguments)))
 
 (define (run-gascity-system-test)
-  "Run tests in %gascity-os, which runs two Gas City supervisor instances."
+  "Run tests in %gascity-os, which runs three Gas City supervisor instances."
   (define os
     (marionette-operating-system %gascity-os))
 
@@ -152,8 +116,6 @@
             (make-marionette (cons* #$vm '#$%marionette-qemu-args)))
 
           (define (eventually predicate)
-            ;; The supervisor starts only after its paired provision one-shot
-            ;; has run, so give shepherd a bounded window to converge.
             (let loop ((attempt 0))
               (or (predicate)
                   (>= attempt 60)
@@ -275,8 +237,6 @@
           (test-end))))
   (gexp->derivation "gascity-system-test" test))
 
-;; The VM test needs the kernel and emulator of one of these systems; skip
-;; elsewhere instead of failing.
 (define %supported-systems '("x86_64-linux" "aarch64-linux"))
 
 (define (skip-derivation)

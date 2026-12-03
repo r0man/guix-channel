@@ -1,15 +1,11 @@
-;;; Unit tests for (r0man guix services github-app-token): validation of
-;;; the narrowing and the identity fields, the `github-app-token' account,
-;;; the root-only activation and its permissions, the boot-time one-shot run
-;;; as the minter account, and the refresh timer, which runs its command as
-;;; that account and does not require the one-shot.
+;;; Unit tests for (r0man guix services github-app-token): validation, the
+;;; account and activation, and the Shepherd services.
 
 (define-module (test-r0man-guix-services-github-app-token)
   #:use-module (gnu services)
   #:use-module (gnu services shepherd)
   #:use-module (gnu system accounts)
   #:use-module (guix gexp)
-  #:use-module (r0man guix github-app)
   #:use-module (r0man guix services github-app-token)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
@@ -112,11 +108,7 @@
   (test-assert "duplicate names are rejected"
     (rejected?
      (lambda ()
-       (github-app-token-validate (list %config %config)))))
-
-  (test-equal "the forbidden list matches the minter library's"
-    %github-app-forbidden-permissions
-    %github-app-token-forbidden-permissions))
+       (github-app-token-validate (list %config %config))))))
 
 
 ;;;

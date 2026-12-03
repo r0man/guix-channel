@@ -1,29 +1,8 @@
-;;; An interactive, ephemeral Home Gas City demo: a fresh "bright-lights" city.
-;;;
-;;; It runs one user-level Gas City supervisor with a single city named
-;;; "bright-lights" that uses the builtin "claude" provider (or "pi", or both:
-;;; see GASCITY_DEMO_PROVIDER below), the same minimal shape as
-;;; examples/gascity/home.scm.  The city also declares the tutorial's
-;;; project rig `~/my-project', so `cd ~/my-project && gc sling
-;;; my-project/claude ...' has a target out of the box (the controller
-;;; initializes the declared rig when the city starts; the wrapper waits for
-;;; its bead store before dropping into the shell, and runs no `gc rig add').  On
-;;; top of that it puts the agent CLI
-;;; on both the supervisor's agent PATH (so `gc sling' can spawn an agent) and
-;;; the interactive user's PATH (so `claude' or `pi' can be run by hand).
-;;;
-;;; GASCITY_DEMO_PROVIDER, read when the environment is built, chooses the
-;;; providers: "claude" (the default), "pi", or both, comma-separated; the
-;;; first is the city's default provider.
-;;;
-;;; The state and log directories live under $XDG_STATE_HOME/gascity (or
-;;; $HOME/.local/state/gascity) and GC_HOME is $HOME/.gc, so `guix home
-;;; container' keeps the whole city on its volatile tmpfs.
-;;;
-;;; scripts/gascity-home-container wraps the invocation, shares the host's
-;;; ~/.claude, ~/.claude.json and ~/.pi read-write (so an existing login
-;;; works; the agents can read and modify them), waits for the supervisor and
-;;; drops the user into a login shell.  Build the environment without installing anything:
+;;; An interactive Home Gas City demo: the "bright-lights" city with the
+;;; agent CLIs of bright-lights-common.scm and a declared rig, ~/my-project,
+;;; ready for `gc sling my-project/claude ...'.  Run it with
+;;; scripts/gascity-home-container, which shares your agent logins and drops
+;;; you into a shell in an ephemeral `guix home container'.
 ;;;
 ;;;   guix home build -L modules examples/gascity/bright-lights-home.scm
 
@@ -36,21 +15,14 @@
              (guix gexp)
              (r0man guix home services gascity))
 
-;;; The providers of the city (GASCITY_DEMO_PROVIDER), shared with the system
-;;; demo: %demo-provider-packages, %demo-default-provider,
-;;; %demo-provider-records and %demo-port.
+;;; The %demo-* definitions.
 (load (string-append (dirname (current-filename)) "/bright-lights-common.scm"))
 
 (home-environment
- ;; On the interactive user's PATH: the agent CLIs, plus the git/sed/gawk
- ;; that `gc rig add' and the bundled bead shim (`gc-beads-bd.sh') look up by
- ;; name (the supervisor feeds them to its agents separately).
+ ;; The agent CLIs, and the tools gc's bead scripts expect on PATH.
  (packages
   (append %demo-provider-packages (list git sed gawk)))
  (services
-  ;; The Home service's supervisor runs with the user's real HOME, so the
-  ;; agents find the host state the wrapper shares there (~/.claude,
-  ;; ~/.claude.json, ~/.pi) without an extra service.
   (cons
     (service home-gascity-service-type
              (gascity-service-config
@@ -59,13 +31,8 @@
               (dolt (gascity-supervisor-dolt-configuration
                             (user-name "Gas City")
                             (user-email "gascity@example.com")))
-              ;; The agent CLIs on the supervisor's agent PATH, so that a
-              ;; spawned session resolves `claude' or `pi' by name.
+              ;; The agent CLIs on the agents' PATH.
               (packages %demo-provider-packages)
-              ;; The container shares the host network namespace, so the
-              ;; supervisor must not sit on the default 8372 (a host
-              ;; supervisor likely owns it).  GASCITY_DEMO_PORT overrides the
-              ;; default for the rare host that already uses 18372.
               (port %demo-port)
               (cities
                (list
@@ -77,9 +44,8 @@
                              (name "bright-lights")
                              (provider %demo-default-provider)))
                  (providers %demo-provider-records)
-                 ;; The tutorial's project rig, declared so it has a name,
-                 ;; prefix and path.  HOME is the container's tmpfs home, so
-                 ;; the rig lives and dies with the demo.
+                 ;; The controller initializes a declared rig itself; do
+                 ;; not also run `gc rig add'.
                  (rigs
                   (list
                    (gascity-rig-configuration
@@ -92,11 +58,8 @@
                  (pack (gascity-pack-configuration
                         (name "bright-lights")
                         (schema 2)
-                        ;; The builtin `core' and `bd' packs provide the bead script
-                        ;; `gc init' runs at genesis.  gc resolves this pin from the
-                        ;; copy it ships, so `install-packs? #f' fetches nothing; it
-                        ;; is a pin both the stable gascity and gascity-next accept
-                        ;; (each writes a newer one of its own when it creates a pack).
+                        ;; The builtin packs `gc init' needs; gc ships
+                        ;; these versions, so nothing is fetched.
                         (imports
                          (list
                           (cons "core"
