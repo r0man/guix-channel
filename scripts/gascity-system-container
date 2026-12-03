@@ -247,8 +247,8 @@ banner() {
     printf 'rig is ready when this prints its prefix, "mp":\n'
     printf '    (cd /var/lib/gascity/my-project && bd config get issue_prefix)\n'
     printf '\n'
-    printf 'Then, as the gascity user (su gascity -s "$SHELL"):\n'
-    printf '    export GC_HOME=/var/lib/gascity/.gc\n'
+    printf 'Then, as the gascity user (su gascity -s "$SHELL"); GC_HOME and the\n'
+    printf "agents' TMUX_TMPDIR are already set in every login and su shell:\n"
     printf '    cd /var/lib/gascity/bright-lights\n'
     printf '    gc status\n'
     printf '    %s\n' "$(demo_banner_sling my-project)"

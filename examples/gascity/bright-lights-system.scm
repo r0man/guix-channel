@@ -68,6 +68,7 @@
              (gnu system)
              (gnu system file-systems)
              (gnu system linux-initrd)
+             (gnu system pam)
              (gnu tests)
              (guix gexp)
              (guix utils)
@@ -134,14 +135,10 @@
    (api (gascity-api-configuration
          (bind "127.0.0.1")))))
 
-;;; Normalize the supervisor once so the derived paths (state directory,
-;;; gc-home, log file) referenced below match exactly what the service uses.
-;;; The agent CLIs on the supervisor's `packages' put them on its agent PATH,
-;;; so a spawned session resolves `claude' or `pi' by name.
-(define %supervisor
-  (car
-   (gascity-supervisor-configurations
-    (list (gascity-supervisor-configuration
+;;; The supervisor as declared.  The agent CLIs on its `packages' put them on
+;;; its agent PATH, so a spawned session resolves `claude' or `pi' by name.
+(define %declared-supervisor
+  (gascity-supervisor-configuration
            ;; Dolt requires a commit author identity for managed bd storage;
            ;; without one `gc init' fails at genesis.
            (dolt (gascity-supervisor-dolt-configuration
@@ -155,10 +152,43 @@
            ;; with exactly those ids; the service must not declare it too.
            (create-account? (not %demo-uid))
            (packages %demo-provider-packages)
-           (cities (list %city)))))))
+           (cities (list %city))))
+
+;;; Where the demo's tmux keeps its sockets: GC_HOME, private to the service
+;;; account, instead of tmux's default /tmp/tmux-<uid>.
+;;;
+;;; The account has the invoking user's uid, and `guix system container
+;;; --network' shares the host's network namespace, so the container sees the
+;;; host's Unix sockets in /proc/net/unix.  gc consults that table to decide
+;;; whether its tmux server is dead, so a host city of the same name (whose
+;;; server listens at the same /tmp/tmux-<uid>/<city> path on the host) made
+;;; the container's gc believe its own, absent server was alive: it then
+;;; deferred every agent start forever.  A socket directory only the demo
+;;; uses cannot collide.  Interactive shells get the same value (see
+;;; %demo-login-environment), so `gc session peek' and friends reach the
+;;; agents' server.
+(define %demo-tmux-directory
+  (gascity-supervisor-gc-home %declared-supervisor))
+
+;;; Normalize the supervisor once so the derived paths (state directory,
+;;; gc-home, log file) referenced below match exactly what the service uses.
+(define %supervisor
+  (car
+   (gascity-supervisor-configurations
+    (list (gascity-supervisor-configuration
+           (inherit %declared-supervisor)
+           (environment-variables
+            (list (string-append "TMUX_TMPDIR=" %demo-tmux-directory))))))))
 
 (define %service-user (gascity-supervisor-user %supervisor))
 (define %service-home (gascity-supervisor-state-directory %supervisor))
+
+;;; What every interactive shell of the demo gets, so `gc' works there as it
+;;; does for the supervisor without exporting anything by hand: GC_HOME, and
+;;; the tmux socket directory of the agents (see %demo-tmux-directory).
+(define %demo-login-environment
+  `(("GC_HOME" . ,(gascity-supervisor-gc-home %supervisor))
+    ("TMUX_TMPDIR" . ,%demo-tmux-directory)))
 
 ;;; The "gascity" account with the ids of the user who starts the demo, so
 ;;; that the shared host files are its own.  The group is a system group of
@@ -272,6 +302,23 @@
    (simple-service 'gascity-demo-shared-files-order
                    user-processes-service-type
                    '(gascity-demo-shared-files))
+   ;; The login environment twice over: PAM's pam_env applies
+   ;; /etc/environment to `login' and `su' (also without `-l'), and
+   ;; /etc/profile.d covers the login shells that bypass PAM, such as
+   ;; `guix container exec ... bash --login'.
+   (simple-service 'gascity-demo-session-environment
+                   session-environment-service-type
+                   %demo-login-environment)
+   (simple-service 'gascity-demo-profile
+                   etc-service-type
+                   (list `("profile.d/gascity-demo.sh"
+                           ,(plain-file
+                             "gascity-demo.sh"
+                             (apply string-append
+                                    (map (lambda (entry)
+                                           (string-append "export " (car entry)
+                                                          "=" (cdr entry) "\n"))
+                                         %demo-login-environment))))))
    ;; A serial console login.  Root has no password on a fresh Guix System,
    ;; so `login:' accepts `root' directly.
    (service agetty-service-type
