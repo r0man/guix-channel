@@ -1,15 +1,9 @@
 ;;; Home service counterpart of (r0man guix services gascity).
 ;;;
-;;; The service type is derived from the system service type, following the
-;;; convention of upstream services such as (gnu home services syncthing) and
-;;; (gnu home services mcron).  Like the system service, its value is a list
-;;; of supervisor configurations, one per user-level supervisor process.
-;;;
-;;; As github-actions documents (@16.4), 'system->home-service-type' alone is
-;;; not enough: the derived type keeps the system 'account-service-type'
-;;; extension (a Home environment has no system accounts) and its system
-;;; Shepherd and activation extensions hardcode a dedicated user and /var/...
-;;; paths.  This module redefines the extensions explicitly.
+;;; Like the system service, its value is a list of supervisor
+;;; configurations, one per user-level supervisor process.  The supervisors
+;;; run as the user who owns the Home environment, with state under
+;;; $XDG_STATE_HOME/gascity and GC_HOME at ~/.gc.
 
 (define-module (r0man guix home services gascity)
   #:use-module (gnu home services)
@@ -27,21 +21,15 @@
             home-gascity-supervisor-configuration
             home-gascity-supervisor-configurations
             home-gascity-supervisor-provision
-            home-gascity-supervisor-shepherd-service-name)
-  )
+            home-gascity-supervisor-shepherd-service-name))
 
 ;;;
 ;;; Home path defaults.
 ;;;
-;;; The system service derives its paths from the account's home under
-;;; /var/lib.  The Home service derives them from the account that runs it
-;;; instead: the state and log directories under $XDG_STATE_HOME (or
-;;; ~/.local/state), and GC_HOME under the home directory, matching the
-;;; interactive `gc' default.  They are runtime file names (see
-;;; `gascity-home-file-name'), resolved where the service runs, never when
-;;; the Home environment is built: a home can be built by another account
-;;; than the one it runs for (root running `guix system reconfigure' with
-;;; `guix-home-service-type', `guix deploy', a build machine).
+;;; These are runtime file names (see `gascity-home-file-name'), resolved
+;;; where the service runs rather than where the Home environment is built:
+;;; the two can be different accounts, for instance with `guix deploy' or
+;;; `guix-home-service-type'.
 
 (define (home-gascity-state-directory)
   "Return the state directory of the Home Gas City service, a runtime file
@@ -76,12 +64,8 @@ user supervisor."
   "Return the <gascity-supervisor-configuration> CONFIG with the Home path
 defaults filled in: `state-directory' and `log-directory' default to
 $XDG_STATE_HOME/gascity, `home-directory' to the user's home and `gc-home' to
-~/.gc.  The `group' and `create-account?' fields are ignored: a Home
-environment has no system accounts, and the supervisor runs as the user that
-owns it (see `home-gascity-supervisor-configurations' for `user').
-
-The defaults are runtime file names, resolved where the service runs, so the
-Home environment may be built by another account than the one it is for."
+~/.gc.  The `group' and `create-account?' fields are ignored, since a Home
+environment has no system accounts."
   (gascity-supervisor-configuration
    (inherit config)
    (state-directory
@@ -98,18 +82,11 @@ Home environment may be built by another account than the one it is for."
       (if (eq? directory 'unset) (home-gascity-gc-home) directory)))))
 
 (define (home-gascity-supervisor-configurations value)
-  "Return the normalized, home-defaulted supervisor configurations of the
-Home service VALUE, validating it as the system service does, except that the
-path fields may be runtime file names.  The paths of each configuration
-default to the Home paths; an invalid VALUE is passed on unchanged so that
-the system validation raises the same error.
-
-The `user' of each configuration becomes `current', whatever it was: the
-supervisor runs as the user who owns the Home environment, and its USER and
-LOGNAME must name that user.  Who that is is looked up when the supervisor
-and the provision one-shot start, not here: a home can be built by another
-account (root running `guix system reconfigure' with a `guix-home' service,
-`guix deploy', a build machine) than the one it runs for."
+  "Return the supervisor configurations of the Home service VALUE with the
+Home path defaults filled in, validated as the system service does except
+that path fields may be runtime file names.  The `user' of each
+configuration becomes `current': the supervisor runs as the user who owns the
+Home environment, looked up when it starts."
   (map (lambda (config)
          (gascity-supervisor-configuration
           (inherit config)
@@ -129,18 +106,14 @@ account (root running `guix system reconfigure' with a `guix-home' service,
 (define (home-gascity-supervisor-provision config)
   "Return the Home Shepherd service name of the provision one-shot of the
 supervisor instance CONFIG: `home-gascity-provision', suffixed with its id."
-  (let ((id (gascity-supervisor-configuration-id config)))
-    (if (and (string? id) (not (string-null? id)))
-        (string->symbol (string-append "home-gascity-provision-" id))
-        'home-gascity-provision)))
+  (string->symbol (string-append "home-gascity-provision"
+                                 (gascity-supervisor-id-suffix config))))
 
 (define (home-gascity-supervisor-shepherd-service-name config)
   "Return the Home Shepherd service name of the supervisor instance CONFIG:
 `home-gascity-supervisor', suffixed with its id."
-  (let ((id (gascity-supervisor-configuration-id config)))
-    (if (and (string? id) (not (string-null? id)))
-        (string->symbol (string-append "home-gascity-supervisor-" id))
-        'home-gascity-supervisor)))
+  (string->symbol (string-append "home-gascity-supervisor"
+                                 (gascity-supervisor-id-suffix config))))
 
 
 ;;;
@@ -149,9 +122,7 @@ supervisor instance CONFIG: `home-gascity-provision', suffixed with its id."
 
 (define (home-gascity-supervisor-provision-shepherd-service config)
   "Return the one-shot Home Shepherd service of the supervisor instance
-CONFIG: it runs the shared provision program as the current user and waits
-for it.  There is no `#:user'/`#:group' and no `networking'/`user-processes'
-requirement: those only exist in the system Shepherd."
+CONFIG, which runs the provision program as the current user."
   (shepherd-service
    (documentation
     "Provision a Gas City city as a user service: genesis, site binding, \
@@ -168,8 +139,7 @@ packs and registry.")
 
 (define (home-gascity-supervisor-shepherd-service config)
   "Return the long-running Home Shepherd service of the supervisor instance
-CONFIG: the shared secrets-loading wrapper that execs `gc supervisor run' as
-the current user, with no `#:user'/`#:group' and no networking requirement."
+CONFIG, which runs `gc supervisor run' as the current user."
   (let ((home (gascity-file-name->gexp
                (gascity-supervisor-state-directory config))))
     (shepherd-service
@@ -206,9 +176,8 @@ requires it."
 
 (define (home-gascity-supervisor-activation value)
   "Return the Home activation gexp of VALUE: create each instance's state
-directory and materialize its generated files for the user that owns the
-Home environment.  Unlike the system activation it does not chown and does
-not create the service account."
+directory and write its generated files, without the chown of the system
+activation."
   (let* ((configs (home-gascity-supervisor-configurations value))
          (directories
           (map (lambda (config)
@@ -238,15 +207,8 @@ not create the service account."
 (define home-gascity-service-type
   (service-type
    (inherit (system->home-service-type gascity-service-type))
-   ;; 'system->home-service-type' alone is not enough: the derived type has no
-   ;; mapping for 'account-service-type' (a Home environment has no system
-   ;; accounts), and the system Shepherd and activation extensions hardcode a
-   ;; dedicated user and /var/... paths.  Redefine the extensions explicitly,
-   ;; as github-actions does (@16.4).  The system extensions dropped on
-   ;; purpose are 'account-service-type' (no system accounts), the system
-   ;; shepherd-root and activation extensions (they run as root and under
-   ;; /var), and the system profile extension; they are replaced by the Home
-   ;; shepherd, activation and profile extensions below.
+   ;; The system extensions create an account and run as root under /var,
+   ;; so they are replaced rather than inherited.
    (extensions
     (list (service-extension home-shepherd-service-type
                              home-gascity-supervisor-shepherd-services)
@@ -255,8 +217,6 @@ not create the service account."
           (service-extension home-profile-service-type
                              home-gascity-supervisor-profile)))
    (default-value
-     ;; One instance without id, whose state directory, log directory and
-     ;; GC_HOME default to the Home paths.
      (list (home-gascity-supervisor-configuration
             (gascity-supervisor-configuration))))
    (description
@@ -276,22 +236,14 @@ before the supervisor starts.  Use @code{gascity-service-config} to configure
 the common single-instance case, and pass @code{'()} when only extending a
 configured service with further instances.")))
 
-;; Allow a Home configuration that contains a system service configuration
-;; for Gas City to be mapped to the Home service, as (gnu home services
-;; mcron) does.
+;; Let `guix-home-service-type' map the system service to this one.
 (define-service-type-mapping
   gascity-service-type => home-gascity-service-type)
 
 ;;;
-;;; Re-exports.
+;;; Re-export the whole public interface of (r0man guix services gascity),
+;;; so that a Home configuration only needs to import this module.
 ;;;
-;;; A Home configuration should need one import: this module.  The record
-;;; surface (`gascity-city-configuration', `gascity-agent-configuration', the
-;;; serializers, ...) therefore has to be re-exported.  The list is derived
-;;; from `(r0man guix services gascity)' itself rather than maintained by
-;;; hand: the hand-written list had grown to ~700 names and every new record
-;;; or accessor silently stayed invisible to Home configurations until
-;;; someone remembered to add it here.
 
 (eval-when (expand load eval)
   (module-re-export!

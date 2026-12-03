@@ -1,20 +1,10 @@
-;;; A Home Gas City configuration for `scripts/gascity-container-smoke-test
-;;; parity', which runs it with the real `gc' in `guix home container' and
-;;; checks what the burningswell migration relies on:
+;;; Home configuration run by `scripts/gascity-container-smoke-test parity'
+;;; with the real `gc' in `guix home container'.  It covers a read-only
+;;; `git-config', a directory installed at the city root, a symbolic link
+;;; rig file, and a declared rig initialized without `gc rig add'.
 ;;;
-;;;   - a read-only `git-config' (GIT_CONFIG_GLOBAL is a store file): genesis
-;;;     still succeeds, because the generated global configuration declares
-;;;     the `beads.role' gc's bd lifecycle script would otherwise write;
-;;;   - a directory source installed into the city root (`"."') and a
-;;;     `gascity-symlink' rig file;
-;;;   - a declared rig: the controller initializes its beads store once the
-;;;     supervisor starts the city, without any `gc rig add'.
-;;;
-;;; The service resolves its own paths in the container, where the home's
-;;; setup-environment sets XDG_STATE_HOME to $HOME/.local/state.  The rig path
-;;; and the symbolic link target below are plain strings, written into the
-;;; generated files as they are, so they are computed here from HOME, which
-;;; `guix home container' keeps.
+;;; Paths written into the generated files are computed from HOME, which
+;;; `guix home container' keeps; XDG_STATE_HOME is $HOME/.local/state there.
 
 (use-modules (gnu home)
              (gnu home services)
@@ -32,7 +22,6 @@
   "sha:f895c0ff47d6ee9334ed282a416387eb5b084d24")
 
 (define %city-pack
-  ;; A city pack tree: a formula and an agent prompt.
   (computed-file
    "parity-city-pack"
    #~(begin

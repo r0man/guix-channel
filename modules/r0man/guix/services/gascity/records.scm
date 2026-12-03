@@ -19,17 +19,13 @@
 
 ;;; Commentary:
 ;;;
-;;; The hand-written records for the tables of `city.toml' and `pack.toml'
-;;; below the document roots: one `define-record-type*' record per Gas City
-;;; configuration type, each with a `->toml' procedure.  The root records
-;;; (supervisor, city, pack) and the service live in
-;;; `(r0man guix services gascity)', which re-exports everything here.
-;;;
-;;; The conventions and the serializer helpers are documented in
-;;; `(r0man guix services gascity fields)'.  The Gas City JSON schemas under
-;;; docs/reference/schema/ are the reference; the schema coverage test
-;;; (tests/r0man/guix/services/gascity-records.scm) checks every record
-;;; against them.
+;;; Records for the nested tables of `city.toml' and `pack.toml', one per Gas
+;;; City configuration type, each with a `->toml' procedure.  The root records
+;;; and the service live in `(r0man guix services gascity)', which re-exports
+;;; everything here; the conventions are described in
+;;; `(r0man guix services gascity fields)'.  The schema coverage test in
+;;; tests/r0man/guix/services/gascity-records.scm checks the records against
+;;; Gas City's JSON schemas.
 ;;;
 ;;; Code:
 
@@ -727,8 +723,7 @@
 ;;; Shared value sets and validating serializers.
 ;;;
 
-;; The merge strategies `gc sling' knows (`KnownMergeStrategies' in Gas
-;; City's internal/beadmeta); the schemas do not enumerate them.
+;; The merge strategies `gc sling' knows; the schemas do not list them.
 (define %gascity-merge-strategies
   '("direct" "mr" "local"))
 
@@ -737,6 +732,18 @@
   (string->char-set
    (string-append "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
                   "0123456789._/@+=-")))
+
+(define (gascity-validate-default-branch record value)
+  "Raise unless VALUE is blank or a branch name gc accepts.  gc restricts it
+because the value is interpolated into prompts, formula variables and shell
+commands."
+  (unless (or (gascity-blank? value)
+              (and (string? value)
+                   (string-every %gascity-branch-characters value)))
+    (raise (formatted-message
+            (G_ "gascity: ~a: field 'default_branch' may only contain \
+[A-Za-z0-9._/@+=-], got ~s")
+            record value))))
 
 (define (gascity-validate-name record key value)
   "Raise unless VALUE is `unset', the empty string or a name gc accepts for an
@@ -765,8 +772,7 @@ exceed field 'max_active_sessions' (~a)")
 proxy, or nothing when VALUE is `unset'.  Raise unless VALUE is a Go duration
 that is \"0\" (never) or at least one minute, which is what gc's
 `ParseProxiedIdleTimeout' accepts."
-  ;; The key is a `*string' in gc: an empty string is not "unset" but an
-  ;; unparseable timeout, with which the scope fails to initialise.
+  ;; gc reads an empty string as an invalid timeout, not as unset.
   (when (equal? value "")
     (raise (formatted-message
             (G_ "gascity: ~a: field '~a' must be \"0\" (never) or a \
@@ -800,12 +806,10 @@ duration of at least \"1m\", got ~s")
                        (default 'unset))
   (timezone            gascity-workspace-configuration-timezone
                        (default 'unset))
-  ;; Deprecated: gc warns about `[workspace] start_command'; set the
-  ;; `start-command' of each agent instead.
+  ;; Deprecated: set the `start-command' of each agent instead.
   (start-command       gascity-workspace-configuration-start-command
                        (default 'unset))
-  ;; Deprecated: gc warns whenever `[workspace] suspended' is present, also
-  ;; for an explicit #f (it will move to `.gc/site.toml').
+  ;; Deprecated: gc warns whenever it is set, even to #f.
   (suspended?          gascity-workspace-configuration-suspended?
                        (default 'unset))
   (suspended-on-start? gascity-workspace-configuration-suspended-on-start?
@@ -814,20 +818,17 @@ duration of at least \"1m\", got ~s")
                        (default 'unset))
   (session-template    gascity-workspace-configuration-session-template
                        (default 'unset))
-  ;; Deprecated: gc warns; set `install-agent-hooks' per agent.
+  ;; Deprecated: set `install-agent-hooks' per agent.
   (install-agent-hooks gascity-workspace-configuration-install-agent-hooks
                        (default 'unset))
-  ;; Deprecated: gc warns; use `append-fragments' of the agent defaults.
+  ;; Deprecated: use `append-fragments' of the agent defaults.
   (global-fragments    gascity-workspace-configuration-global-fragments
                        (default 'unset))
-  ;; PackV1 only.  gc does not load a schema-2 city with an entry here other
-  ;; than a builtin system pack (`.gc/system/packs/NAME'), and the service
-  ;; refuses it; import packs with the `imports' of the city.
+  ;; PackV1 only: a schema-2 city may only list builtin system packs
+  ;; (`.gc/system/packs/NAME') here; use the `imports' of the city instead.
   (includes            gascity-workspace-configuration-includes
                        (default 'unset))
-  ;; PackV1 only.  gc does not load a schema-2 city that sets it, and the
-  ;; service refuses it; use the `defaults' of the city
-  ;; (`[defaults.rig.imports]').
+  ;; PackV1 only, refused for a schema-2 city; use `[defaults.rig.imports]'.
   (default-rig-includes gascity-workspace-configuration-default-rig-includes
                         (default 'unset))
   (env                 gascity-workspace-configuration-env
@@ -882,9 +883,8 @@ duration of at least \"1m\", got ~s")
                            (default 'unset))
   (ready-prompt-prefix     gascity-provider-configuration-ready-prompt-prefix
                            (default 'unset))
-  ;; List of strings: text the provider prints when it discards a prompt
-  ;; submitted before it was ready; a runtime that sees one after the startup
-  ;; prompt delivers the prompt again.  Unset declares none.
+  ;; Text the provider prints when it discards a prompt submitted before it
+  ;; was ready; seeing one after the startup prompt makes gc resend it.
   (not-ready-markers
    gascity-provider-configuration-not-ready-markers
    (default 'unset))
@@ -916,25 +916,23 @@ duration of at least \"1m\", got ~s")
                            (default 'unset))
   (fork-flag               gascity-provider-configuration-fork-flag
                            (default 'unset))
-  ;; Alist of permission mode name to CLI flags, a lookup table for external
-  ;; clients; unset declares none.
+  ;; Alist of permission mode name to CLI flags, for external clients.
   (permission-modes
    gascity-provider-configuration-permission-modes
    (default 'unset))
   (option-defaults         gascity-provider-configuration-option-defaults
                            (default 'unset))
-  ;; List of <gascity-provider-option-configuration>: the options this provider
-  ;; supports; unset declares none (or inherits those of `base').
+  ;; The options this provider supports; unset inherits those of `base'.
   (options-schema
    gascity-provider-configuration-options-schema
    (default 'unset))
-  ;; A <gascity-upstream-env-binding-configuration>: the environment variable
-  ;; names this harness reads for its upstream; unset inherits those of `base'.
+  ;; The environment variables the harness reads for its upstream; unset
+  ;; inherits those of `base'.
   (upstream-env
    gascity-provider-configuration-upstream-env
    (default 'unset))
-  ;; A <gascity-program-status-binding-configuration>: how the harness reports
-  ;; its state over OSC 7501; unset inherits the declaration of `base'.
+  ;; How the harness reports its state over OSC 7501; unset inherits that of
+  ;; `base'.
   (program-status
    gascity-provider-configuration-program-status
    (default 'unset))
@@ -976,8 +974,8 @@ duration of at least \"1m\", got ~s")
      (gascity-serialize-maybe-string "ready_prompt_prefix" ready-prompt-prefix)
      (gascity-serialize-list-of-strings "not_ready_markers" not-ready-markers)
      (gascity-serialize-list-of-strings "process_names" process-names)
-     (gascity-serialize-tri-state "emits_permission_warning"
-                                  emits-permission-warning)
+     (gascity-serialize-maybe-boolean "emits_permission_warning"
+                                      emits-permission-warning)
      (gascity-serialize-maybe-boolean "accept_startup_dialogs"
                                       accept-startup-dialogs?)
      (gascity-serialize-string-map "env" env)
@@ -1082,8 +1080,7 @@ duration of at least \"1m\", got ~s")
   (source  gascity-import-configuration-source)          ;string
   (version gascity-import-configuration-version
            (default 'unset))
-  ;; List of strings: agent templates, by their local name, to leave out of
-  ;; this import; unset imports every agent.
+  ;; Local names of agent templates to leave out of this import.
   (agents-exclude
    gascity-import-configuration-agents-exclude
    (default 'unset)))
@@ -1130,8 +1127,7 @@ duration of at least \"1m\", got ~s")
                          (default 'unset))
   (provider              gascity-agent-configuration-provider
                          (default 'unset))
-  ;; A <gascity-context-advisory-configuration>: context-pressure guidance
-  ;; for this agent; unset inherits `[agent_defaults]'.
+  ;; Context-pressure guidance; unset inherits `[agent_defaults]'.
   (context-advisory
    gascity-agent-configuration-context-advisory
    (default 'unset))
@@ -1165,9 +1161,8 @@ duration of at least \"1m\", got ~s")
                          (default 'unset))
   (scale-check           gascity-agent-configuration-scale-check
                          (default 'unset))
-  ;; Boolean: #t makes `scale-check' the last word on new demand, its zeros
-  ;; included, instead of merging it with gc's own count of routed work; unset
-  ;; means #f.
+  ;; #t makes `scale-check' authoritative for new demand (zeros included)
+  ;; instead of combining it with gc's own count of routed work.
   (scale-check-authoritative?
    gascity-agent-configuration-scale-check-authoritative?
    (default 'unset))
@@ -1254,7 +1249,6 @@ duration of at least \"1m\", got ~s")
     (gascity-validate-name record "name" name)
     (gascity-validate-session-bounds record min-active-sessions
                                      max-active-sessions)
-    ;; gc: "prompt_flag is required when prompt_mode = \"flag\"".
     (when (and (equal? prompt-mode "flag")
                (gascity-blank? prompt-flag))
       (raise (formatted-message
@@ -1290,8 +1284,8 @@ duration of at least \"1m\", got ~s")
       record "ready_delay_ms" ready-delay-ms 0 #f)
      (gascity-serialize-maybe-string "ready_prompt_prefix" ready-prompt-prefix)
      (gascity-serialize-list-of-strings "process_names" process-names)
-     (gascity-serialize-tri-state "emits_permission_warning"
-                                  emits-permission-warning)
+     (gascity-serialize-maybe-boolean "emits_permission_warning"
+                                      emits-permission-warning)
      (gascity-serialize-string-map "env" env)
      (gascity-serialize-string-map "option_defaults" option-defaults)
      (gascity-serialize-bounded-integer
@@ -1299,8 +1293,8 @@ duration of at least \"1m\", got ~s")
      (gascity-serialize-bounded-integer
       record "min_active_sessions" min-active-sessions 0 #f)
      (gascity-serialize-string-or-gexp "scale_check" scale-check)
-     (gascity-serialize-tri-state "scale_check_authoritative"
-                                  scale-check-authoritative?)
+     (gascity-serialize-maybe-boolean "scale_check_authoritative"
+                                      scale-check-authoritative?)
      (gascity-serialize-duration record "drain_timeout"
       drain-timeout)
      (gascity-serialize-string-or-gexp "on_boot" on-boot)
@@ -1334,8 +1328,8 @@ duration of at least \"1m\", got ~s")
                                      default-sling-formula)
      (gascity-serialize-list-of-strings "inject_fragments" inject-fragments)
      (gascity-serialize-list-of-strings "append_fragments" append-fragments)
-     (gascity-serialize-tri-state "inject_assigned_skills"
-                                  inject-assigned-skills)
+     (gascity-serialize-maybe-boolean "inject_assigned_skills"
+                                      inject-assigned-skills)
      (gascity-serialize-maybe-boolean "attach" attach?)
      (gascity-serialize-list-of-strings "depends_on" depends-on)
      (gascity-serialize-string-or-gexp "resume_command" resume-command)
@@ -1348,8 +1342,7 @@ duration of at least \"1m\", got ~s")
   gascity-agent-defaults-configuration
   make-gascity-agent-defaults-configuration
   gascity-agent-defaults-configuration?
-  ;; A <gascity-context-advisory-configuration>: the city-wide default
-  ;; context-pressure guidance; unset uses gc's built-in advisory.
+  ;; City-wide context-pressure guidance; unset uses gc's built-in advisory.
   (context-advisory
    gascity-agent-defaults-configuration-context-advisory
    (default 'unset))
@@ -1415,8 +1408,7 @@ duration of at least \"1m\", got ~s")
                          (default 'unset))
   (suspended?            gascity-agent-override-configuration-suspended?
                          (default 'unset))
-  ;; A <gascity-pool-override-configuration>: the legacy `[pool]' overrides,
-  ;; which map to session scaling; unset overrides nothing.
+  ;; Legacy `[pool]' spelling of the session scaling fields.
   (pool
    gascity-agent-override-configuration-pool
    (default 'unset))
@@ -1432,8 +1424,7 @@ duration of at least \"1m\", got ~s")
                          (default 'unset))
   (provider              gascity-agent-override-configuration-provider
                          (default 'unset))
-  ;; A <gascity-context-advisory-configuration>: context-pressure guidance
-  ;; for this agent; unset inherits `[agent_defaults]'.
+  ;; Context-pressure guidance; unset inherits `[agent_defaults]'.
   (context-advisory
    gascity-agent-override-configuration-context-advisory
    (default 'unset))
@@ -1526,9 +1517,8 @@ duration of at least \"1m\", got ~s")
    (default 'unset))
   (scale-check           gascity-agent-override-configuration-scale-check
                          (default 'unset))
-  ;; Boolean: #t makes `scale-check' the last word on new demand, its zeros
-  ;; included, instead of merging it with gc's own count of routed work; unset
-  ;; leaves the agent's setting alone.
+  ;; #t makes `scale-check' authoritative for new demand (zeros included)
+  ;; instead of combining it with gc's own count of routed work.
   (scale-check-authoritative?
    gascity-agent-override-configuration-scale-check-authoritative?
    (default 'unset))
@@ -1596,8 +1586,8 @@ duration of at least \"1m\", got ~s")
      (gascity-serialize-list-of-strings "skills" skills)
      (gascity-serialize-list-of-strings "mcp" mcp)
      (gascity-serialize-maybe-boolean "hooks_installed" hooks-installed?)
-     (gascity-serialize-tri-state "inject_assigned_skills"
-                                  inject-assigned-skills)
+     (gascity-serialize-maybe-boolean "inject_assigned_skills"
+                                      inject-assigned-skills)
      (gascity-serialize-list-of-strings "session_setup" session-setup)
      (gascity-serialize-string-or-gexp "session_setup_script"
                                        session-setup-script)
@@ -1630,8 +1620,8 @@ duration of at least \"1m\", got ~s")
      (gascity-serialize-bounded-integer
       record "min_active_sessions" min-active-sessions 0 #f)
      (gascity-serialize-string-or-gexp "scale_check" scale-check)
-     (gascity-serialize-tri-state "scale_check_authoritative"
-                                  scale-check-authoritative?)
+     (gascity-serialize-maybe-boolean "scale_check_authoritative"
+                                      scale-check-authoritative?)
      (gascity-serialize-string-map "option_defaults" option-defaults))))
 
 (define-record-type* <gascity-agent-patch-configuration>
@@ -1651,8 +1641,7 @@ duration of at least \"1m\", got ~s")
                          (default 'unset))
   (suspended?            gascity-agent-patch-configuration-suspended?
                          (default 'unset))
-  ;; A <gascity-pool-override-configuration>: the legacy `[pool]' overrides,
-  ;; which map to session scaling; unset overrides nothing.
+  ;; Legacy `[pool]' spelling of the session scaling fields.
   (pool
    gascity-agent-patch-configuration-pool
    (default 'unset))
@@ -1668,8 +1657,7 @@ duration of at least \"1m\", got ~s")
                          (default 'unset))
   (provider              gascity-agent-patch-configuration-provider
                          (default 'unset))
-  ;; A <gascity-context-advisory-configuration>: context-pressure guidance
-  ;; for this agent; unset inherits `[agent_defaults]'.
+  ;; Context-pressure guidance; unset inherits `[agent_defaults]'.
   (context-advisory
    gascity-agent-patch-configuration-context-advisory
    (default 'unset))
@@ -1755,9 +1743,8 @@ duration of at least \"1m\", got ~s")
                          (default 'unset))
   (scale-check           gascity-agent-patch-configuration-scale-check
                          (default 'unset))
-  ;; Boolean: #t makes `scale-check' the last word on new demand, its zeros
-  ;; included, instead of merging it with gc's own count of routed work; unset
-  ;; leaves the agent's setting alone.
+  ;; #t makes `scale-check' authoritative for new demand (zeros included)
+  ;; instead of combining it with gc's own count of routed work.
   (scale-check-authoritative?
    gascity-agent-patch-configuration-scale-check-authoritative?
    (default 'unset))
@@ -1784,7 +1771,6 @@ duration of at least \"1m\", got ~s")
           scale-check scale-check-authoritative? option-defaults)
     (gascity-validate-session-bounds record min-active-sessions
                                      max-active-sessions)
-    ;; gc: "agent patch NAME: use only one of dir or rig".
     (unless (or (gascity-blank? dir) (gascity-blank? rig))
       (raise (formatted-message
               (G_ "gascity: ~a: the fields 'dir' and 'rig' exclude each \
@@ -1833,8 +1819,8 @@ other, got ~s and ~s")
      (gascity-serialize-list-of-strings "skills_append" skills-append)
      (gascity-serialize-list-of-strings "mcp_append" mcp-append)
      (gascity-serialize-maybe-boolean "hooks_installed" hooks-installed?)
-     (gascity-serialize-tri-state "inject_assigned_skills"
-                                  inject-assigned-skills)
+     (gascity-serialize-maybe-boolean "inject_assigned_skills"
+                                      inject-assigned-skills)
      (gascity-serialize-list-of-strings "session_setup" session-setup)
      (gascity-serialize-string-or-gexp "session_setup_script"
                                        session-setup-script)
@@ -1865,8 +1851,8 @@ other, got ~s and ~s")
      (gascity-serialize-bounded-integer
       record "min_active_sessions" min-active-sessions 0 #f)
      (gascity-serialize-string-or-gexp "scale_check" scale-check)
-     (gascity-serialize-tri-state "scale_check_authoritative"
-                                  scale-check-authoritative?)
+     (gascity-serialize-maybe-boolean "scale_check_authoritative"
+                                      scale-check-authoritative?)
      (gascity-serialize-string-map "option_defaults" option-defaults))))
 
 
@@ -1924,8 +1910,8 @@ other, got ~s and ~s")
                          (default 'unset))
   (default-branch        gascity-rig-configuration-default-branch
                          (default 'unset))
-  ;; String: the merge strategy `gc sling' stamps on beads routed into the
-  ;; rig, "direct", "mr" or "local"; unset leaves beads unstamped.
+  ;; The merge strategy `gc sling' stamps on beads routed into the rig,
+  ;; "direct", "mr" or "local".
   (default-merge-strategy
    gascity-rig-configuration-default-merge-strategy
    (default 'unset))
@@ -1949,13 +1935,13 @@ other, got ~s and ~s")
                          (default 'unset))
   (default-sling-targets gascity-rig-configuration-default-sling-targets
                          (default 'unset))
-  ;; String: which of the city's agents may act on the rig's bead store,
-  ;; "city" or "rig"; unset means "city".
+  ;; Which agents may act on the rig's bead store, "city" (the default) or
+  ;; "rig".
   (federation
    gascity-rig-configuration-federation
    (default 'unset))
-  ;; String: whether another city may serve this rig's namespace, "shared" or
-  ;; "exclusive" (which requires federation "rig"); unset means "shared".
+  ;; Whether another city may serve this rig's namespace, "shared" (the
+  ;; default) or "exclusive" (which requires federation "rig").
   (namespace
    gascity-rig-configuration-namespace
    (default 'unset))
@@ -1967,8 +1953,7 @@ other, got ~s and ~s")
                          (default 'unset))
   (formula-vars          gascity-rig-configuration-formula-vars
                          (default 'unset))
-  ;; Duration string: overrides `[beads] proxied_idle_timeout' for this rig,
-  ;; "0" meaning never; unset inherits the city value.
+  ;; Overrides `[beads] proxied_idle_timeout' for this rig.
   (beads-proxied-idle-timeout
    gascity-rig-configuration-beads-proxied-idle-timeout
    (default 'unset)))
@@ -1988,16 +1973,7 @@ other, got ~s and ~s")
               (G_ "gascity: ~a: field 'name' may not be \"*\", which gc \
 reserves as the wildcard of [[orders.overrides]]")
               record)))
-    ;; gc refuses the rest: the value is interpolated into prompts, formula
-    ;; variables and shell commands.
-    (unless (or (gascity-blank? default-branch)
-                (and (string? default-branch)
-                     (string-every %gascity-branch-characters
-                                   default-branch)))
-      (raise (formatted-message
-              (G_ "gascity: ~a: field 'default_branch' may only contain \
-[A-Za-z0-9._/@+=-], got ~s")
-              record default-branch)))
+    (gascity-validate-default-branch record default-branch)
     (when (and (equal? namespace "exclusive")
                (not (equal? federation "rig")))
       (raise (formatted-message
@@ -2060,8 +2036,7 @@ makes `gc init' reject the whole city as a pre-1.0 site binding."
                        (default 'unset))
   (default-branch      gascity-rig-patch-configuration-default-branch
                        (default 'unset))
-  ;; String: overrides the rig's default merge strategy, "direct", "mr" or
-  ;; "local"; "" clears it; unset leaves it alone.
+  ;; "direct", "mr" or "local"; "" clears the rig's merge strategy.
   (default-merge-strategy
    gascity-rig-patch-configuration-default-merge-strategy
    (default 'unset))
@@ -2071,8 +2046,6 @@ makes `gc init' reject the whole city as a pre-1.0 site binding."
                        (default 'unset))
   (formula-vars        gascity-rig-patch-configuration-formula-vars
                        (default 'unset))
-  ;; Duration string: overrides the rig's beads_proxied_idle_timeout; unset
-  ;; leaves it alone.
   (beads-proxied-idle-timeout
    gascity-rig-patch-configuration-beads-proxied-idle-timeout
    (default 'unset)))
@@ -2084,16 +2057,7 @@ makes `gc init' reject the whole city as a pre-1.0 site binding."
   (match-record config <gascity-rig-patch-configuration>
     (name path prefix default-branch default-merge-strategy suspended?
           suspended-on-start? formula-vars beads-proxied-idle-timeout)
-    ;; gc refuses the rest: the value is interpolated into prompts, formula
-    ;; variables and shell commands.
-    (unless (or (gascity-blank? default-branch)
-                (and (string? default-branch)
-                     (string-every %gascity-branch-characters
-                                   default-branch)))
-      (raise (formatted-message
-              (G_ "gascity: ~a: field 'default_branch' may only contain \
-[A-Za-z0-9._/@+=-], got ~s")
-              record default-branch)))
+    (gascity-validate-default-branch record default-branch)
     (append
      (gascity-serialize-required-string "name" name)
      (gascity-serialize-string-or-gexp "path" path)
@@ -2108,17 +2072,14 @@ makes `gc init' reject the whole city as a pre-1.0 site binding."
      (gascity-serialize-proxied-idle-timeout record "beads_proxied_idle_timeout"
       beads-proxied-idle-timeout))))
 
-;; The `[patches]' table of `city.toml'.  The record of a
-;; `[[patches.github_pr_monitor]]' entry is defined with the other GitHub
-;; records, in `(r0man guix services gascity records operations)'.
+;; The `[patches]' table of `city.toml'.
 (define-record-type* <gascity-patches-configuration>
   gascity-patches-configuration
   make-gascity-patches-configuration
   gascity-patches-configuration?
   (agents    gascity-patches-configuration-agents
              (default 'unset))
-  ;; List of <gascity-named-session-patch-configuration>, emitted as
-  ;; `[[patches.named_session]]'; unset patches no named session.
+  ;; Emitted as `[[patches.named_session]]'.
   (named-sessions
    gascity-patches-configuration-named-sessions
    (default 'unset))
@@ -2126,8 +2087,7 @@ makes `gc init' reject the whole city as a pre-1.0 site binding."
              (default 'unset))
   (providers gascity-patches-configuration-providers
              (default 'unset))
-  ;; List of <gascity-github-pr-monitor-patch-configuration>, emitted as
-  ;; `[[patches.github_pr_monitor]]'; unset patches no monitor.
+  ;; Emitted as `[[patches.github_pr_monitor]]'.
   (github-pr-monitors
    gascity-patches-configuration-github-pr-monitors
    (default 'unset)))
@@ -2223,8 +2183,8 @@ makes `gc init' reject the whole city as a pre-1.0 site binding."
                          (default 'unset))
   (drift-drain-timeout   gascity-daemon-configuration-drift-drain-timeout
                          (default 'unset))
-  ;; Duration string: how long a config-drift restart may stay deferred before
-  ;; the controller emits one escalation event; unset means "1h".
+  ;; How long a config-drift restart may stay deferred before the controller
+  ;; escalates; unset means "1h".
   (drift-deferral-escalate-after
    gascity-daemon-configuration-drift-deferral-escalate-after
    (default 'unset))
@@ -2236,14 +2196,13 @@ makes `gc init' reject the whole city as a pre-1.0 site binding."
                          (default 'unset))
   (nudge-dispatcher      gascity-daemon-configuration-nudge-dispatcher
                          (default 'unset))
-  ;; String: the controller's session reconciler, "legacy" or "v2" ("off",
-  ;; "auto" and "require" are deprecated aliases of "legacy"); unset runs
-  ;; "v2" when the city can and falls back to "legacy" otherwise.
+  ;; The session reconciler, "legacy" or "v2" ("off", "auto" and "require"
+  ;; are deprecated aliases of "legacy"); unset prefers "v2".
   (session-reconciler
    gascity-daemon-configuration-session-reconciler
    (default 'unset))
-  ;; String: how the v2 reconciler paces outstanding work on pool seats, "on"
-  ;; or "off"; unset means "on".
+  ;; Whether the v2 reconciler paces outstanding work on pool seats, "on"
+  ;; (the default) or "off".
   (work-ladder
    gascity-daemon-configuration-work-ladder
    (default 'unset))
@@ -2284,7 +2243,7 @@ makes `gc init' reject the whole city as a pre-1.0 site binding."
                 auto-reap-closed-bead-worktrees-min-age-minutes
                 start-ready-timeout tick-debounce auto-prune-worker-dir?)
     (append
-     (gascity-serialize-tri-state "formula_v2" formula-v2)
+     (gascity-serialize-maybe-boolean "formula_v2" formula-v2)
      (gascity-serialize-maybe-boolean "graph_workflows" graph-workflows?)
      (gascity-serialize-duration record "patrol_interval"
       patrol-interval)
@@ -2384,18 +2343,16 @@ makes `gc init' reject the whole city as a pre-1.0 site binding."
      (gascity-serialize-duration record "dolt_lock_release_timeout"
       dolt-lock-release-timeout #:sign 'non-negative))))
 
-;; gc requires all six `classes' whenever `[storage]' is present, but checks
-;; that on the composed configuration: an included fragment may supply part
-;; of the table, so the records do not insist on it.
+;; gc requires all six `classes' once `[storage]' is present, but only in the
+;; composed configuration, where fragments may supply some of them.
 (define-record-type* <gascity-storage-configuration>
   gascity-storage-configuration
   make-gascity-storage-configuration
   gascity-storage-configuration?
   (classes gascity-storage-configuration-classes
            (default 'unset))
-  ;; Alist of binding name to <gascity-storage-binding-configuration>, emitted
-  ;; as `[storage.bindings.NAME]'; unset defines none.  The reserved "work"
-  ;; binding is synthesized by gc and must not appear.
+  ;; Alist of binding name to <gascity-storage-binding-configuration>.  gc
+  ;; synthesizes the reserved "work" binding itself.
   (bindings
    gascity-storage-configuration-bindings
    (default 'unset)))
@@ -2472,34 +2429,32 @@ name ~s; a name may only contain letters, digits, '-', '_' and '.'")
                       (default 'unset))
   (guarded-release    gascity-beads-configuration-guarded-release
                       (default 'unset))
-  ;; Tri-state: #t lets the linked beads library migrate a database whose
-  ;; schema trails it; unset means #f (a behind schema fails the preflight).
+  ;; #t lets the beads library migrate a database whose schema is behind;
+  ;; otherwise such a database fails the preflight.
   (allow-schema-behind-migrate?
    gascity-beads-configuration-allow-schema-behind-migrate?
    (default 'unset))
-  ;; Duration string: how long an idle bd-owned proxy and its Dolt child stay
-  ;; up, "0" meaning never, otherwise at least "1m"; unset means "30m".
-  ;; String or gexp: the command gc's notices name for migrating a bd database
-  ;; whose schema is behind, a one-line Go template; gc never runs it.  Unset
-  ;; names the migration of the city's own bd.
+  ;; The migration command gc's notices suggest for a bd database whose
+  ;; schema is behind, a one-line Go template; gc never runs it.
   (migrate-command
    gascity-beads-configuration-migrate-command
    (default 'unset))
+  ;; How long an idle bd-owned proxy and its Dolt child stay up: "0" (never
+  ;; stop) or at least "1m"; unset means "30m".
   (proxied-idle-timeout
    gascity-beads-configuration-proxied-idle-timeout
    (default 'unset))
-  ;; String: whether bead stores may open the native Dolt store, "auto" or
-  ;; "off"; unset means "auto".
+  ;; Whether bead stores may open the native Dolt store, "auto" (the
+  ;; default) or "off".
   (native-transport
    gascity-beads-configuration-native-transport
    (default 'unset))
-  ;; String: whether the controller tails each bead scope's mutation journal,
-  ;; "off" or "auto"; unset means "off".
+  ;; Whether the controller tails each bead scope's mutation journal, "off"
+  ;; (the default) or "auto".
   (ledger-feed
    gascity-beads-configuration-ledger-feed
    (default 'unset))
-  ;; Alist of policy name to <gascity-bead-policy-configuration>, emitted as
-  ;; `[beads.policies.NAME]'; unset uses gc's built-in policies.
+  ;; Alist of policy name to <gascity-bead-policy-configuration>.
   (policies
    gascity-beads-configuration-policies
    (default 'unset)))
@@ -2523,8 +2478,8 @@ name ~s; a name may only contain letters, digits, '-', '_' and '.'")
                              '("off" "auto" "require"))
      (gascity-serialize-enum record "guarded_release" guarded-release
                              '("off" "auto" "require"))
-     (gascity-serialize-tri-state "allow_schema_behind_migrate"
-                                  allow-schema-behind-migrate?)
+     (gascity-serialize-maybe-boolean "allow_schema_behind_migrate"
+                                      allow-schema-behind-migrate?)
      (gascity-serialize-string-or-gexp "migrate_command" migrate-command)
      (gascity-serialize-proxied-idle-timeout record "proxied_idle_timeout"
       proxied-idle-timeout)
@@ -2541,13 +2496,9 @@ name ~s; a name may only contain letters, digits, '-', '_' and '.'")
   gascity-session-configuration?
   (provider              gascity-session-configuration-provider
                          (default 'unset))
-  ;; A <gascity-k8s-configuration>: settings of the native Kubernetes session
-  ;; provider; unset uses gc's defaults.
   (k8s
    gascity-session-configuration-k8s
    (default 'unset))
-  ;; A <gascity-acp-session-configuration>: settings of the ACP session
-  ;; provider; unset uses gc's defaults.
   (acp
    gascity-session-configuration-acp
    (default 'unset))
@@ -2578,8 +2529,8 @@ name ~s; a name may only contain letters, digits, '-', '_' and '.'")
                          (default 'unset))
   (remote-match          gascity-session-configuration-remote-match
                          (default 'unset))
-  ;; String: the city switch for OSC 7501 program status, "off", "shadow" or
-  ;; "on"; unset means "off".
+  ;; The city switch for OSC 7501 program status, "off" (the default),
+  ;; "shadow" or "on".
   (program-status
    gascity-session-configuration-program-status
    (default 'unset)))
@@ -2689,16 +2640,13 @@ name ~s; a name may only contain letters, digits, '-', '_' and '.'")
   gascity-model-pricing-configuration
   make-gascity-model-pricing-configuration
   gascity-model-pricing-configuration?
-  ;; String, required and not blank: the provider the price is for.
   (provider      gascity-model-pricing-configuration-provider)
-  ;; String, required and not blank: the model the price is for.
   (model         gascity-model-pricing-configuration-model)
-  ;; A <gascity-pricing-tier-configuration>; unset prices everything at 0.
+  ;; Unset prices everything at 0.
   (tier          gascity-model-pricing-configuration-tier
                  (default 'unset))
-  ;; String, a date as YYYY-MM-DD: when the price was last checked.  The
-  ;; schema lists it as required, but gc reads a missing one as "never" and
-  ;; reports the entry as stale; unset emits nothing.
+  ;; YYYY-MM-DD, when the price was last checked.  Optional although the
+  ;; schema says required: gc then reports the entry as stale.
   (last-verified gascity-model-pricing-configuration-last-verified
                  (default 'unset)))
 
@@ -2738,10 +2686,9 @@ YYYY-MM-DD, got ~s")
                                  gascity-pricing-tier-configuration->toml)
      (gascity-serialize-maybe-string "last_verified" last-verified))))
 
-;; The `[pricing.tier]' table: US dollars per million tokens.  The schema
-;; lists the four rates as required, but gc reads a missing one as 0; unset
-;; emits nothing.  A rate may be any real number that is not negative: an
-;; exact one (15, 3/10) is written as a TOML float.
+;; The `[pricing.tier]' table, in US dollars per million tokens.  A rate is a
+;; non-negative real (an exact one is written as a float); a missing one is
+;; 0, although the schema says the rates are required.
 (define-record-type* <gascity-pricing-tier-configuration>
   gascity-pricing-tier-configuration
   make-gascity-pricing-tier-configuration
@@ -2787,20 +2734,18 @@ negative, got ~s")
 ;;; Context advisory and pool override records (agent tables).
 ;;;
 
-;; One `[[….context_advisory.tiers]]' entry: a threshold and the message an
-;; agent is shown once its context window is that full.
+;; A `context_advisory.tiers' entry: the message an agent is shown once its
+;; context window is THRESHOLD percent full.
 (define-record-type* <gascity-context-advisory-tier-configuration>
   gascity-context-advisory-tier-configuration
   make-gascity-context-advisory-tier-configuration
   gascity-context-advisory-tier-configuration?
-  ;; Integer from 0 to 100: the percentage of the context window at which the
-  ;; tier applies.  Required: the schema does not say so, but gc rejects a
-  ;; tier without a threshold.
+  ;; Integer from 0 to 100.  The schema does not mark `threshold' and
+  ;; `message' required, but gc rejects a tier without them.
   (threshold gascity-context-advisory-tier-configuration-threshold)
-  ;; String: the advisory text, a Go template.  Required and not blank, for
-  ;; the same reason.
+  ;; A Go template.
   (message   gascity-context-advisory-tier-configuration-message)
-  ;; Tri-state: #f switches the tier off; unset means enabled.
+  ;; #f switches the tier off.
   (enabled?  gascity-context-advisory-tier-configuration-enabled?
              (default 'unset)))
 
@@ -2816,26 +2761,22 @@ threshold is not an integer from 0 to 100 or the message is blank."
      (gascity-serialize-bounded-integer record "threshold" threshold
       0 100)
      (gascity-serialize-string "message" message)
-     (gascity-serialize-tri-state "enabled" enabled?))))
+     (gascity-serialize-maybe-boolean "enabled" enabled?))))
 
-;; The `[agent_defaults.context_advisory]' table and the `context_advisory'
-;; table of an agent, an agent override or an agent patch.  Every field
-;; inherits separately from the wider scope.
+;; A `context_advisory' table of the agent defaults, an agent, an override or
+;; a patch.  Each unset field inherits from the wider scope.
 (define-record-type* <gascity-context-advisory-configuration>
   gascity-context-advisory-configuration
   make-gascity-context-advisory-configuration
   gascity-context-advisory-configuration?
-  ;; Tri-state: whether agents get context-pressure guidance; unset inherits
-  ;; the wider scope (gc's default policy at the top).
+  ;; Whether agents get context-pressure guidance.
   (enabled?      gascity-context-advisory-configuration-enabled?
                  (default 'unset))
-  ;; Non-negative integer: the size of the context window in tokens the
-  ;; percentages are taken of; unset inherits.
+  ;; The context window size in tokens that the tier thresholds refer to.
   (window-tokens gascity-context-advisory-configuration-window-tokens
                  (default 'unset))
-  ;; List of <gascity-context-advisory-tier-configuration> with ascending
-  ;; thresholds, replacing the inherited tiers as a whole; the empty list
-  ;; emits `tiers = []', which clears them; unset inherits.
+  ;; Tiers with ascending thresholds, replacing the inherited ones as a
+  ;; whole; the empty list clears them.
   (tiers         gascity-context-advisory-configuration-tiers
                  (default 'unset)))
 
@@ -2858,7 +2799,7 @@ negative or the thresholds of the tiers do not strictly ascend."
 thresholds of field 'tiers' must ascend, got ~s")
                   thresholds)))))
     (append
-     (gascity-serialize-tri-state "enabled" enabled?)
+     (gascity-serialize-maybe-boolean "enabled" enabled?)
      (gascity-serialize-bounded-integer record "window_tokens" window-tokens
       0 #f)
      (if (null? tiers)
@@ -2866,31 +2807,25 @@ thresholds of field 'tiers' must ascend, got ~s")
          (gascity-serialize-subtables
           "tiers" tiers gascity-context-advisory-tier-configuration->toml)))))
 
-;; The `pool' table of an agent override or an agent patch: the legacy
-;; `[pool]' spelling of the session scaling fields.  An unset field overrides
-;; nothing.
+;; The `pool' table of an agent override or patch: the legacy spelling of the
+;; session scaling fields.
 (define-record-type* <gascity-pool-override-configuration>
   gascity-pool-override-configuration
   make-gascity-pool-override-configuration
   gascity-pool-override-configuration?
-  ;; Non-negative integer: the minimum number of sessions
-  ;; (`min_active_sessions').
+  ;; As `min_active_sessions'.
   (min           gascity-pool-override-configuration-min
                  (default 'unset))
-  ;; Integer: the maximum number of sessions (`max_active_sessions'); 0 means
-  ;; no session can claim routed work, -1 means unlimited.
+  ;; As `max_active_sessions': -1 means unlimited.
   (max           gascity-pool-override-configuration-max
                  (default 'unset))
-  ;; String or gexp: the scale check command template (`scale_check').
+  ;; As `scale_check'.
   (check         gascity-pool-override-configuration-check
                  (default 'unset))
-  ;; Duration string such as "5m": the drain timeout.
   (drain-timeout gascity-pool-override-configuration-drain-timeout
                  (default 'unset))
-  ;; String or gexp: the `on_death' command template.
   (on-death      gascity-pool-override-configuration-on-death
                  (default 'unset))
-  ;; String or gexp: the `on_boot' command template.
   (on-boot       gascity-pool-override-configuration-on-boot
                  (default 'unset)))
 
@@ -2919,20 +2854,17 @@ or `max' is below -1."
   gascity-option-choice-configuration
   make-gascity-option-choice-configuration
   gascity-option-choice-configuration?
-  ;; String: the identifier of the choice, matched against the default of the
-  ;; option and the selection of the user.  Required.
+  ;; The identifier matched against the option's default and the user's
+  ;; selection.
   (value        gascity-option-choice-configuration-value)
-  ;; String: the name shown in tooling.  The schema lists it and `flag_args'
-  ;; as required because the Go fields lack `omitempty'; gc reads a missing
-  ;; one as empty, so unset emits nothing here.
+  ;; `label' and `flag_args' are optional although the schema says required
+  ;; (the Go fields lack `omitempty'); gc reads a missing one as empty.
   (label        gascity-option-choice-configuration-label
                 (default 'unset))
-  ;; List of strings: the CLI arguments injected when the choice is selected;
-  ;; unset injects none.
+  ;; CLI arguments injected when the choice is selected.
   (flag-args    gascity-option-choice-configuration-flag-args
                 (default 'unset))
-  ;; List of lists of strings: equivalent argument sequences stripped from
-  ;; legacy provider args; unset declares none.
+  ;; List of equivalent argument lists stripped from legacy provider args.
   (flag-aliases gascity-option-choice-configuration-flag-aliases
                 (default 'unset)))
 
@@ -2953,32 +2885,28 @@ or `max' is below -1."
   gascity-provider-option-configuration
   make-gascity-provider-option-configuration
   gascity-provider-option-configuration?
-  ;; String: the identifier of the option, such as "model"; also the merge key
-  ;; for `options_schema_merge = "by_key"'.  Required.
+  ;; The option identifier, such as "model"; the merge key for
+  ;; `options_schema_merge = "by_key"'.
   (key           gascity-provider-option-configuration-key)
-  ;; String: the name shown in tooling.  The schema lists this and the next
-  ;; three keys as required because the Go fields lack `omitempty'; gc reads a
-  ;; missing one as empty, and an entry that only removes an inherited option
-  ;; (`omit?') carries nothing but its key, so unset emits nothing here.
+  ;; `label', `type', `default' and `choices' are optional although the
+  ;; schema says required (the Go fields lack `omitempty'): an `omit?' entry
+  ;; carries nothing but its key.
   (label         gascity-provider-option-configuration-label
                  (default 'unset))
-  ;; String: the kind of option; gc knows "select" only.
+  ;; gc only knows "select".
   (type          gascity-provider-option-configuration-type
                  (default 'unset))
-  ;; String: the value of the choice selected when the user makes none; unset
-  ;; selects none.
+  ;; The value selected when the user makes no choice.
   (default       gascity-provider-option-configuration-default
                  (default 'unset))
-  ;; List of <gascity-option-choice-configuration>: the allowed values.
   (choices       gascity-provider-option-configuration-choices
                  (default 'unset))
-  ;; List of strings: the arguments a value outside `choices' renders to, the
-  ;; value replacing gc's option value placeholder; unset closes the option to
-  ;; undeclared values.
+  ;; The arguments a value outside `choices' renders to; unset allows only
+  ;; the declared choices.
   (flag-template gascity-provider-option-configuration-flag-template
                  (default 'unset))
-  ;; Boolean: #t removes the option of the same key inherited from a parent
-  ;; layer under `options_schema_merge = "by_key"'; unset means #f.
+  ;; #t removes the inherited option with the same key (with
+  ;; `options_schema_merge = "by_key"').
   (omit?         gascity-provider-option-configuration-omit?
                  (default 'unset)))
 
@@ -2997,20 +2925,17 @@ or `max' is below -1."
      (gascity-serialize-list-of-strings "flag_template" flag-template)
      (gascity-serialize-maybe-boolean "omit" omit?))))
 
-;; The `[providers.NAME.upstream_env]' table.  Every field is the NAME of an
-;; environment variable the harness reads, never a value.
+;; The `[providers.NAME.upstream_env]' table.  Each field names an environment
+;; variable the harness reads, never its value; unset inherits.
 (define-record-type* <gascity-upstream-env-binding-configuration>
   gascity-upstream-env-binding-configuration
   make-gascity-upstream-env-binding-configuration
   gascity-upstream-env-binding-configuration?
-  ;; String: the variable read for the serving base URL, such as
-  ;; "ANTHROPIC_BASE_URL"; unset inherits.
+  ;; Such as "ANTHROPIC_BASE_URL".
   (base-url   gascity-upstream-env-binding-configuration-base-url
               (default 'unset))
-  ;; String: the variable read for the API key; unset inherits.
   (api-key    gascity-upstream-env-binding-configuration-api-key
               (default 'unset))
-  ;; String: the variable read for a bearer auth token; unset inherits.
   (auth-token gascity-upstream-env-binding-configuration-auth-token
               (default 'unset)))
 
@@ -3024,39 +2949,33 @@ or `max' is below -1."
      (gascity-serialize-maybe-string "api_key" api-key)
      (gascity-serialize-maybe-string "auth_token" auth-token))))
 
-;; The `[providers.NAME.program_status]' table: whether the program of the
-;; harness reports its own state over the OSC 7501 Program Status Protocol.
-;; Inert unless `[session] program_status' is "shadow" or "on".
+;; The `[providers.NAME.program_status]' table: whether the harness reports its
+;; state over the OSC 7501 Program Status Protocol.  Inert unless
+;; `[session] program_status' is "shadow" or "on".  Unset fields inherit.
 (define-record-type* <gascity-program-status-binding-configuration>
   gascity-program-status-binding-configuration
   make-gascity-program-status-binding-configuration
   gascity-program-status-binding-configuration?
-  ;; String: "osc7501" declares the protocol, "none" undeclares an inherited
-  ;; declaration; unset inherits.
+  ;; "osc7501" declares the protocol, "none" undeclares an inherited one.
   (protocol       gascity-program-status-binding-configuration-protocol
                   (default 'unset))
-  ;; String: the program name reports are accepted from; unset accepts any.
+  ;; The program name reports are accepted from; unset accepts any.
   (app            gascity-program-status-binding-configuration-app
                   (default 'unset))
-  ;; Tri-state: wrap the agent in the relay that answers the support probe of
-  ;; the program; unset inherits.
+  ;; Wrap the agent in the relay that answers the program's support probe.
   (relay?         gascity-program-status-binding-configuration-relay?
                   (default 'unset))
-  ;; Tri-state: the program aborts its running turn when input is typed
-  ;; mid-turn; unset inherits.
+  ;; Whether the program aborts its running turn when input is typed.
   (hold-mid-turn? gascity-program-status-binding-configuration-hold-mid-turn?
                   (default 'unset))
-  ;; Tri-state: let the record of the program decide the startup ladder;
-  ;; unset inherits.
+  ;; Let the program's reports decide the startup ladder.
   (decide-startup? gascity-program-status-binding-configuration-decide-startup?
                   (default 'unset))
-  ;; Tri-state: let the record of the program decide the interrupt settle;
-  ;; unset inherits.
+  ;; Let the program's reports decide the interrupt settle.
   (decide-settle? gascity-program-status-binding-configuration-decide-settle?
                   (default 'unset))
-  ;; Alist of variable name to value forced into the session environment when
-  ;; capture is armed; unset adds none.  gc sets GC_*, BEADS_*, BD_* and
-  ;; GT_ROOT itself and rejects them here.
+  ;; Variables forced into the session environment when capture is armed;
+  ;; gc rejects GC_*, BEADS_*, BD_* and GT_ROOT, which it sets itself.
   (env            gascity-program-status-binding-configuration-env
                   (default 'unset)))
 
@@ -3085,7 +3004,6 @@ field 'env' has the key ~s, which is not an environment variable name or is \
 one gc sets itself (GC_*, BEADS_*, BD_*, GT_ROOT)")
                    (car entry)))))
        env))
-    ;; The app name of the status protocol: [A-Za-z0-9_.+-]{1,32}.
     (unless (or (gascity-blank? app)
                 (and (string? app)
                      (<= (string-length app) 32)
@@ -3102,10 +3020,10 @@ digits, '.', '_', '+' or '-', got ~s")
      (gascity-serialize-enum record "protocol" protocol
                              '("osc7501" "none"))
      (gascity-serialize-maybe-string "app" app)
-     (gascity-serialize-tri-state "relay" relay?)
-     (gascity-serialize-tri-state "hold_mid_turn" hold-mid-turn?)
-     (gascity-serialize-tri-state "decide_startup" decide-startup?)
-     (gascity-serialize-tri-state "decide_settle" decide-settle?)
+     (gascity-serialize-maybe-boolean "relay" relay?)
+     (gascity-serialize-maybe-boolean "hold_mid_turn" hold-mid-turn?)
+     (gascity-serialize-maybe-boolean "decide_startup" decide-startup?)
+     (gascity-serialize-maybe-boolean "decide_settle" decide-settle?)
      (gascity-serialize-string-map "env" env))))
 
 ;;;
@@ -3114,24 +3032,20 @@ digits, '.', '_', '+' or '-', got ~s")
 ;;;
 
 ;; One `[[patches.named_session]]' entry.  `dir', `name' and `template' pick
-;; the named session to patch; gc requires `name' or `template'.
+;; the named session to patch; one of `name' and `template' is required.
 (define-record-type* <gascity-named-session-patch-configuration>
   gascity-named-session-patch-configuration
   make-gascity-named-session-patch-configuration
   gascity-named-session-patch-configuration?
-  ;; String: the rig directory of the target; unset targets a city-scoped
-  ;; named session.
+  ;; The target's rig directory; unset targets a city-scoped session.
   (dir      gascity-named-session-patch-configuration-dir
             (default 'unset))
-  ;; String: the identity of the target named session; unset targets by
-  ;; `template'.
   (name     gascity-named-session-patch-configuration-name
             (default 'unset))
-  ;; String: the template of the target, used when `name' is unset.
+  ;; Used when `name' is unset.
   (template gascity-named-session-patch-configuration-template
             (default 'unset))
-  ;; String: the controller mode to set, "on_demand" or "always"; unset
-  ;; leaves the mode alone.
+  ;; "on_demand" or "always".
   (mode     gascity-named-session-patch-configuration-mode
             (default 'unset)))
 
@@ -3160,25 +3074,22 @@ of the fields 'name' and 'template' must be set"))))
   gascity-storage-binding-configuration
   make-gascity-storage-binding-configuration
   gascity-storage-binding-configuration?
-  ;; String: the exact identifier of a provider compiled into the gc binary.
-  ;; Required.
+  ;; The identifier of a provider compiled into gc.
   (provider   gascity-storage-binding-configuration-provider)
-  ;; String: the root of an SQLite binding, relative to the city unless
-  ;; absolute; unset means ".gc/store".  Excludes `config-ref'.
+  ;; The root of an SQLite binding, relative to the city unless absolute;
+  ;; unset means ".gc/store".  Excludes `config-ref'.
   (path       gascity-storage-binding-configuration-path
               (default 'unset))
-  ;; String: an opaque reference the provider resolves within the city, for
-  ;; every provider but SQLite; unset gives none.  Excludes `path'.
+  ;; An opaque reference the provider resolves, required by every provider
+  ;; but SQLite.  Excludes `path'.
   (config-ref gascity-storage-binding-configuration-config-ref
               (default 'unset))
-  ;; String: the http or https endpoint a remote beads workspace is served
-  ;; from, without credentials, query or fragment; unset means the workspace
-  ;; of `config-ref' is local.
+  ;; The http(s) endpoint of a remote beads workspace, without credentials;
+  ;; unset means the workspace is local.
   (url        gascity-storage-binding-configuration-url
               (default 'unset))
-  ;; String: a reference to the credential for `url', never the credential:
-  ;; "gasworks" (minted by the credential-provider command) or "env:NAME" (read
-  ;; from the environment variable NAME); unset sends none.
+  ;; A reference to the credential for `url', never the credential itself:
+  ;; "gasworks" or "env:NAME".
   (auth       gascity-storage-binding-configuration-auth
               (default 'unset)))
 
@@ -3274,13 +3185,11 @@ provider \"beads-workspace\", got the provider ~s")
   gascity-bead-policy-configuration
   make-gascity-bead-policy-configuration
   gascity-bead-policy-configuration?
-  ;; String: the persistence tier, "history", "no_history" or "ephemeral";
-  ;; unset leaves the tier to gc.
+  ;; The persistence tier, "history", "no_history" or "ephemeral".
   (storage            gascity-bead-policy-configuration-storage
                       (default 'unset))
-  ;; Duration string, with whole-day "d" units allowed ("7d", "1d12h"): delete
-  ;; matching gc-owned beads this long after they closed; unset uses gc's
-  ;; default for the policy, if it has one.
+  ;; Delete gc-owned beads this long after they closed; a duration that may
+  ;; use whole days ("7d", "1d12h").
   (delete-after-close gascity-bead-policy-configuration-delete-after-close
                       (default 'unset)))
 
@@ -3297,35 +3206,32 @@ tier."
      (gascity-serialize-duration record "delete_after_close"
       delete-after-close #:days? #t #:sign 'positive))))
 
-;; The `[session.k8s]' table: settings of the native Kubernetes session
-;; provider.
+;; The `[session.k8s]' table: the native Kubernetes session provider.
 (define-record-type* <gascity-k8s-configuration>
   gascity-k8s-configuration
   make-gascity-k8s-configuration
   gascity-k8s-configuration?
-  ;; String: the namespace of the agent pods; unset means "gc".
+  ;; Unset means "gc".
   (namespace   gascity-k8s-configuration-namespace
                (default 'unset))
-  ;; String: the container image of the agents; unset gives none.
   (image       gascity-k8s-configuration-image
                (default 'unset))
-  ;; String: the kubeconfig context; unset means the current one.
+  ;; The kubeconfig context; unset means the current one.
   (context     gascity-k8s-configuration-context
                (default 'unset))
-  ;; String: the pod CPU request; unset means "500m".
+  ;; Unset means "500m".
   (cpu-request gascity-k8s-configuration-cpu-request
                (default 'unset))
-  ;; String: the pod memory request; unset means "1Gi".
+  ;; Unset means "1Gi".
   (mem-request gascity-k8s-configuration-mem-request
                (default 'unset))
-  ;; String: the pod CPU limit; unset means "2".
+  ;; Unset means "2".
   (cpu-limit   gascity-k8s-configuration-cpu-limit
                (default 'unset))
-  ;; String: the pod memory limit; unset means "4Gi".
+  ;; Unset means "4Gi".
   (mem-limit   gascity-k8s-configuration-mem-limit
                (default 'unset))
-  ;; Boolean: #t skips init container staging, for images built by
-  ;; `gc build-image' with the city baked in; unset means #f.
+  ;; #t skips init container staging, for images built by `gc build-image'.
   (prebaked?   gascity-k8s-configuration-prebaked?
                (default 'unset)))
 
@@ -3345,29 +3251,27 @@ tier."
      (gascity-serialize-maybe-string "mem_limit" mem-limit)
      (gascity-serialize-maybe-boolean "prebaked" prebaked?))))
 
-;; The `[session.acp]' table: settings of the ACP (Agent Client Protocol)
-;; session provider.
+;; The `[session.acp]' table: the ACP (Agent Client Protocol) session
+;; provider.
 (define-record-type* <gascity-acp-session-configuration>
   gascity-acp-session-configuration
   make-gascity-acp-session-configuration
   gascity-acp-session-configuration?
-  ;; Duration string: how long to wait for the ACP handshake; unset means
-  ;; "30s".
+  ;; Unset means "30s".
   (handshake-timeout   gascity-acp-session-configuration-handshake-timeout
                        (default 'unset))
-  ;; Duration string: how long to wait for an agent to become idle before
-  ;; sending a new prompt; unset means "60s".
+  ;; How long to wait for an agent to become idle before sending a new
+  ;; prompt; unset means "60s".
   (nudge-busy-timeout  gascity-acp-session-configuration-nudge-busy-timeout
                        (default 'unset))
-  ;; Integer: the number of output lines kept for peeking; unset means 1000.
+  ;; Output lines kept for peeking; unset means 1000.
   (output-buffer-lines gascity-acp-session-configuration-output-buffer-lines
                        (default 'unset))
-  ;; Duration string: how long a stop waits after SIGTERM before SIGKILL;
-  ;; unset means "5s".
+  ;; Delay between SIGTERM and SIGKILL; unset means "5s".
   (stop-grace          gascity-acp-session-configuration-stop-grace
                        (default 'unset))
-  ;; Duration string: how long an interrupt waits for the agent to end its
-  ;; turn before falling back to SIGINT; unset means "10s".
+  ;; How long an interrupt waits for the turn to end before sending SIGINT;
+  ;; unset means "10s".
   (cancel-timeout      gascity-acp-session-configuration-cancel-timeout
                        (default 'unset)))
 
@@ -3409,12 +3313,10 @@ tier."
   (match-record config <gascity-pack-requirement-configuration> (scope agent)
     (append
      (gascity-serialize-enum record "scope" scope '("city" "rig")
-                             ;; gc: scope must be "city" or "rig".
                              #:allow-empty? #f)
      (gascity-serialize-required-string "agent" agent))))
 
-;; The pack `[patches]' table holds only `[[patches.agent]]' entries; the
-;; city `<gascity-patches-configuration>' is the richer container.
+;; The `[patches]' table of `pack.toml', which only holds agent patches.
 (define-record-type* <gascity-pack-patches-configuration>
   gascity-pack-patches-configuration
   make-gascity-pack-patches-configuration

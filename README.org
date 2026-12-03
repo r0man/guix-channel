@@ -23,27 +23,20 @@ Add this channel to =~/.config/guix/channels.scm=
 
 * Development
 
-The development environment is the one this file's =guix.scm= describes.
-Build and test from a pure shell (the leading =./= matters, see the header
-of =guix.scm=):
+Build and test in the development environment of =guix.scm= (keep the
+leading =./=):
 
 #+begin_src sh
   guix shell -D -f ./guix.scm -- make check
 #+end_src
 
-=make check= builds every module and runs the SRFI-64 unit tests, including
-the Gas City records, activation, provision and home-service tests, and the
-check that the hand-written Gas City records cover the committed JSON schemas
-(=docs/reference/schema/=).  The root-activation tests run the activation
-program inside an unprivileged user namespace (=unshare=) and are skipped when
-it is unavailable.  The end-to-end test that loads a maximal city in the
-real =gc= runs only with the =gc= version the records model (=GASCITY_GC=, or
-=gc= on =PATH=); with another version, or none, it is skipped and says so.
+=make check= builds every module and runs the unit tests.  Tests that need
+unprivileged user namespaces, or the =gc= version the Gas City records model
+(=GASCITY_GC=, or =gc= on =PATH=), are skipped when those are unavailable.
 
-The schemas are copies of the ones in the source of the =gc= package the Gas
-City service uses by default.  After updating that package, compare and
-refresh them (both targets need the Guix daemon, so they are not part of =make
-check=):
+The JSON schemas in =docs/reference/schema/= are copies of the ones in the
+source of the Gas City service's default =gc= package.  After updating that
+package (these targets need the Guix daemon):
 
 #+begin_src sh
   make check-gascity-schemas   # fail when the committed schemas have drifted
@@ -51,14 +44,9 @@ check=):
   make check-gascity-gc        # load a maximal city in the packaged gc
 #+end_src
 
-=make check-gascity-gc= runs the records test with the packaged =gc= and fails
-if the end-to-end test cannot run.
-
-The three targets call =guix build= unless they are given what they need:
-=GASCITY_GC= (the =gc= binary) for =check-gascity-gc=, =GASCITY_SOURCE= (the
-source directory of the package) for the schema targets.  The =guix= inside
-the development shell may be another revision than yours and would then build
-both from scratch, so resolve them outside:
+The targets build what they need unless =GASCITY_GC= (the =gc= binary) and
+=GASCITY_SOURCE= (the package source) are set.  The =guix= of the development
+shell may be another revision than yours, so resolve them outside it:
 
 #+begin_src sh
   GASCITY_GC="$(guix build -L modules gascity-next)/bin/gc" \
@@ -67,8 +55,8 @@ both from scratch, so resolve them outside:
       sh -c 'make check-gascity-schemas && make check-gascity-gc'
 #+end_src
 
-=.github/workflows/check.yml= runs the same command on a runner that has GNU
-Guix; it is manual-only (the repository's other runners have no Guix).
+=.github/workflows/check.yml= runs this on a runner with GNU Guix (manual
+trigger only).
 
 * Services
 

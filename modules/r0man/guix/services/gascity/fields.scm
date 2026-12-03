@@ -19,49 +19,30 @@
 
 ;;; Commentary:
 ;;;
-;;; What a Gas City configuration record needs to turn itself into TOML: the
-;;; field value predicates, the per-field serializer helpers, the
-;;; `extra-config' precedence merge and the literal-secret guard.  The record
-;;; modules, `(r0man guix services gascity records)' and
-;;; `(r0man guix services gascity)', build on it; it does not import the
-;;; package graph, so loading it is cheap.
-;;;
-;;; Records are plain `define-record-type*' records, and each has an explicit
-;;; `->toml' procedure that returns an ordered list of TOML IR nodes for its
-;;; body, built by appending the lists the helpers here return.  Declaration
-;;; order is emission order.
+;;; Field value conventions, serializer helpers and validators shared by the
+;;; Gas City configuration records, plus the `extra-config' merge and the
+;;; literal-secret guard.  Each record has a `->toml' procedure that returns
+;;; the ordered TOML IR nodes of its body (see `(r0man guix toml)'), built by
+;;; appending what the helpers here return.
 ;;;
 ;;; Conventions:
 ;;;
-;;;   - a Scheme field name is the TOML key with `_' replaced by `-'; where
-;;;     Gas City spells an array table in the singular (`[[agent]]',
-;;;     `[[named_session]]') the record field is plural (`agents',
-;;;     `named-sessions'), the TOML key is not;
-;;;   - field order is the declaration order of the Go struct;
-;;;   - the absent marker is the symbol `unset': an optional field defaults to
-;;;     it and then emits nothing, so gc applies its own default; a field
-;;;     without a default is one gc requires;
-;;;   - a boolean field ends in `?', whether gc reads it as a plain boolean or
-;;;     as a tri-state one.  Three fields that predate the rule keep their
-;;;     names: `formula-v2' of the daemon record, and
-;;;     `emits-permission-warning' and `inject-assigned-skills' of the
-;;;     provider and agent records;
-;;;   - strings that may embed a store path are `maybe-string-or-gexp', i.e. a
-;;;     string, a gexp, or `unset' (the IR treats a gexp as a first-class TOML
-;;;     value kind and splices it between the surrounding quotes);
-;;;   - tri-state booleans use `unset'/`#t'/`#f'; the serializer emits nothing,
-;;;     `true' or `false';
-;;;   - string maps are alists `(("K" . "v") ...)' serialized as TOML inline
-;;;     tables; ordered lists of strings serialize to TOML arrays.
-;;;   - a nested table is a field holding another record, serialized with
-;;;     `gascity-serialize-subtable'; a list of records is an array of tables
-;;;     (`gascity-serialize-subtables'); an alist of `(NAME . record)' pairs
-;;;     is a table of named subtables (`gascity-serialize-alist-subtables').
-;;;   - a `->toml' procedure checks what gc itself rejects or misreads and
-;;;     what is cheap and certain to check here (closed value sets, ranges,
-;;;     durations, required values), with the validators below, so that a typo
-;;;     fails when the system or home is built rather than when the city
-;;;     starts.  It does not invent rules gc does not have.
+;;;   - a field name is the TOML key with `_' replaced by `-'; an array of
+;;;     tables spelled in the singular (`[[agent]]') is a plural field
+;;;     (`agents');
+;;;   - fields are declared, and emitted, in the order of gc's Go structs;
+;;;   - an optional field defaults to `unset' and then emits nothing, so gc
+;;;     applies its own default; a field without a default is required;
+;;;   - a boolean field ends in `?', except `formula-v2',
+;;;     `emits-permission-warning' and `inject-assigned-skills';
+;;;   - a string that may embed a store path may also be a gexp;
+;;;   - a string map is an alist `(("K" . "v") ...)', emitted as an inline
+;;;     table;
+;;;   - a nested table is a record, a list of records is an array of tables,
+;;;     and an alist of `(NAME . record)' pairs is a table of named subtables;
+;;;   - `->toml' rejects what gc would reject (closed value sets, ranges,
+;;;     durations, required values) so that mistakes fail when the system or
+;;;     home is built rather than when the city starts.
 ;;;
 ;;; Code:
 
@@ -73,11 +54,7 @@
   #:use-module (r0man guix toml)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-34)
-  #:export (gascity-tri-state?
-            gascity-maybe-string?
-            gascity-maybe-string-or-gexp?
-
-            gascity-call-with-context
+  #:export (gascity-call-with-context
             gascity-key-description
 
             gascity-serialize-string
@@ -87,7 +64,6 @@
             gascity-serialize-string-or-gexp
             gascity-serialize-boolean
             gascity-serialize-maybe-boolean
-            gascity-serialize-tri-state
             gascity-serialize-integer
             gascity-serialize-maybe-integer
             gascity-serialize-real
@@ -126,31 +102,11 @@
 
 
 ;;;
-;;; Field value conventions.
-;;;
-
-(define (gascity-tri-state? value)
-  "Return #t if VALUE is a tri-state boolean: `unset', #t or #f."
-  (memq value '(unset #t #f)))
-
-(define (gascity-maybe-string? value)
-  "Return #t if VALUE is a string or `unset'."
-  (or (eq? value 'unset) (string? value)))
-
-(define (gascity-maybe-string-or-gexp? value)
-  "Return #t if VALUE is a string, a gexp or `unset'."
-  (or (eq? value 'unset) (string? value) (gexp? value)))
-
-
-;;;
 ;;; Serializer helpers.
 ;;;
 
-;; Each helper returns an ordered list of TOML IR nodes for one field, or the
-;; empty list when the field is absent.  The document builder appends the
-;; lists, so declaration order stays emission order.  The gexp-valued string
-;; field is the one place a gexp enters the IR: the emitter splices it between
-;; the surrounding quotes (see `(r0man guix toml)').
+;; Each helper returns the list of TOML nodes for one field, empty when the
+;; field is `unset'.
 
 (define (gascity-serialize-string key value)
   "Return a field node for KEY with the string VALUE.  Raise unless VALUE is a
@@ -210,10 +166,6 @@ got ~s")
   "Return a boolean field node for KEY, or nothing when VALUE is `unset'."
   (if (eq? value 'unset) '() (gascity-serialize-boolean key value)))
 
-(define (gascity-serialize-tri-state key value)
-  "Return a boolean field node for KEY, or nothing when VALUE is `unset'."
-  (if (eq? value 'unset) '() (gascity-serialize-boolean key value)))
-
 (define (gascity-serialize-integer key value)
   "Return an integer field node for KEY."
   (list (toml-field key value)))
@@ -263,15 +215,9 @@ to strings or gexps."
 such as ((\"KEY\" . \"value\")), got ~s")
             key value)))))
 
-;; An error names the TOML key.  Where the record field the user typed is
-;; spelled differently in more than `-' for `_' and a trailing `?' (the plural
-;; fields of the singular array tables, mostly), it names that field too.
-
 (define %gascity-field-names
-  ;; TOML key to record field, for the keys whose field is not the key with
-  ;; `_' turned into `-'.  `webhooks', the policy table of a city, is not
-  ;; here: `[[webhook]]' is the field `webhooks', and saying so for the key
-  ;; `webhooks' would mislead.
+  ;; TOML keys whose record field is not simply the key with `-' for `_', so
+  ;; that an error message can name the field the user actually wrote.
   '(("agent" . "agents")
     ("named_session" . "named-sessions")
     ("service" . "services")
@@ -292,10 +238,6 @@ field that sets it when that is not simply KEY with `-' for `_'."
     (if field
         (format #f "'~a' (record field '~a')" key field)
         (format #f "'~a'" key))))
-
-;; The three table serializers below are what nests one record in another, so
-;; they are also where an error gets its context and where a value that is
-;; not the expected record is caught.
 
 (define (gascity-call-with-context label thunk)
   "Call THUNK and return its values.  When THUNK raises one of this service's
@@ -318,8 +260,7 @@ prefix.  Nested calls build a path, outermost first, as in
     (thunk)))
 
 (define %gascity-identity-fields
-  ;; The fields that name an element of an array of tables, most telling
-  ;; first.
+  ;; Fields that name an element of an array of tables in error messages.
   '(name agent key value template event provider))
 
 (define (gascity-element-label key index element)
@@ -515,11 +456,9 @@ does: 1 to 63 of `a-z', `0-9' and `-', not starting or ending with `-'."
 ;;; Go durations.
 ;;;
 
-;; gc reads its durations with Go's `time.ParseDuration': an optional sign and
-;; one or more decimal numbers, each with a unit, as in "30s", "1h30m" or
-;; "1.5h"; the bare "0" is the one number without a unit.  There is no day
-;; unit, so "2d" does not parse, except in the fields gc reads with its own
-;; `parseConfigDurationWithDays' (see `gascity-parse-duration-with-days').
+;; gc parses durations with Go's `time.ParseDuration' ("30s", "1h30m",
+;; "1.5h", or a bare "0"), which has no day unit; a few fields also accept
+;; whole days (see `gascity-parse-duration-with-days').
 
 (define %gascity-duration-units
   ;; Unit name to nanoseconds.  Go accepts both U+00B5 and U+03BC for micro.
@@ -551,7 +490,6 @@ does: 1 to 63 of `a-z', `0-9' and `-', not starting or ending with `-'."
           (loop (+ index 1))
           index)))
   (define (terms start total)
-    ;; Parse `NUMBER UNIT' terms from START on.
     (if (= start end)
         total
         (let* ((whole-end (digits-end start))
@@ -580,8 +518,7 @@ does: 1 to 63 of `a-z', `0-9' and `-', not starting or ending with `-'."
                                                   fraction-end))
                                       (expt 10 (- fraction-end fraction-start)))
                                    0)))
-                 ;; Go keeps whole nanoseconds: what is left of the
-                 ;; fraction is dropped, so "0.0000000001ns" is 0.
+                 ;; Like Go, truncate to whole nanoseconds.
                  (terms unit-end
                         (+ total
                            (* unit whole)
@@ -637,13 +574,10 @@ whole number of days (\"7d\"), optionally followed by a Go duration
 ;;; Validators.
 ;;;
 
-;; Each validator raises a `formatted-message' unless VALUE is acceptable, and
-;; returns VALUE otherwise.  RECORD is the name of the record constructor, a
-;; string or a symbol, and KEY the TOML key of the field, so the error names
-;; what the user wrote: the record, the key, what is allowed and, unless it
-;; could be a secret, the offending value.  `unset' is acceptable to every
-;; validator but `gascity-validate-required-string'; the empty string, which
-;; gc reads as unset, is acceptable wherever a string is.
+;; Each validator returns VALUE or raises a `formatted-message' naming
+;; RECORD (the record type name) and KEY (the TOML key).  `unset' is accepted
+;; by all but `gascity-validate-required-string', and the empty string, which
+;; gc reads as unset, wherever a string is.
 
 (define (gascity-validate-required-string record key value)
   "Raise unless VALUE is a string that is not blank.  Return VALUE."
@@ -719,10 +653,7 @@ got ~s")
 
 (define (gascity-validate-environment-variable-name record key value)
   "Raise unless VALUE is `unset', the empty string or the name of an
-environment variable (see `gascity-identifier?').  Return VALUE.  The message
-shows VALUE: a field of this kind names a variable and never holds its value,
-and a literal credential is refused by `gascity-sanitize-and-validate'
-anyway."
+environment variable (see `gascity-identifier?').  Return VALUE."
   (unless (or (eq? value 'unset)
               (equal? value "")
               (gascity-identifier? value))
@@ -791,10 +722,6 @@ got ~s")
 ;;; Validating serializers.
 ;;;
 
-;; Like the serializer helpers above, each returns the ordered list of TOML
-;; nodes of one field; like the validators, each takes the RECORD name first
-;; and raises on a value gc does not accept.
-
 (define (gascity-serialize-enum record key value allowed . options)
   "Return a field node for KEY with the string VALUE, or nothing when VALUE is
 `unset'.  Raise unless VALUE is one of ALLOWED; OPTIONS are the keyword
@@ -819,12 +746,8 @@ the keyword arguments of `gascity-validate-duration'."
 
 
 ;;;
-;;; The escape-hatch precedence merge.
+;;; The `extra-config' merge.
 ;;;
-
-;; The merge is an explicit, pure pre-emission pass over the generated node
-;; tree.  It produces a clean tree; the emitter never learns about escape
-;; hatches and always rejects duplicate keys.
 
 (define (gascity-node-key node)
   "Return the TOML key of NODE, a field, table or array-of-tables node."
@@ -891,26 +814,15 @@ list of TOML nodes, layered over it (see `gascity-merge-level')."
 ;;; The literal-secret guard.
 ;;;
 
-;; No field may hold a literal secret: a secret is named by an environment
-;; variable or written as a `$VAR' reference that the supervisor resolves from
-;; its secrets file.  The guard is the safety net behind that rule.  It
-;; refuses, anywhere in a document:
-;;
-;;   - a token of a known credential family (Anthropic, GitHub, Slack, GitLab,
-;;     Google API keys, AWS access key IDs), recognized as a token: at the
-;;     start of a word and followed by what such a token consists of;
-;;   - a URL with a password in its userinfo (`https://user:secret@host');
-;;   - a PEM private key block;
-;;
-;; and, only where a credential is what the value is for (the keys of
-;; `%gascity-credential-keys', and environment variables whose name says so),
-;; a long opaque token.  Elsewhere a long string is just a long string: a
-;; branch name, a model identifier, a digest, a path.
+;; A secret must not appear literally in the configuration; it is written as
+;; a `$VAR' reference the supervisor resolves from its secrets file.  The guard
+;; refuses known credential tokens, URL passwords and private keys anywhere,
+;; and long opaque tokens where the key or variable name says it holds a
+;; credential.
 
 (define %gascity-secret-token-rx
-  ;; A known credential, at a word boundary.  The lengths are lower bounds of
-  ;; what the issuers hand out, so that `task-ant-colony' or `weighs_in' is
-  ;; not one.
+  ;; A known credential at a word boundary.  The minimum lengths keep words
+  ;; such as `task-ant-colony' from matching.
   (make-regexp
    (string-append
     "(^|[]=:,;/@\"'(){}<>[:space:][])"
@@ -987,15 +899,13 @@ value of: a known credential token, a URL password or a private key."
         (let ((match (regexp-exec %gascity-url-userinfo-rx value start)))
           (and match
                (or (not (gascity-reference? (match:substring match 1)))
-                   (loop (match:end match))))))
-      #f))
+                   (loop (match:end match))))))))
 
 (define (gascity-assignment value)
   "Return the name and the value of VALUE as a pair when VALUE, a string, is a
 `NAME=value' or `export NAME=value' assignment or a `key = \"value\"' line of
 TOML, or #f."
   (define (padding? character)
-    ;; In a line of TOML the value is quoted.
     (or (char-whitespace? character)
         (char=? character #\")
         (char=? character #\')))
@@ -1065,12 +975,10 @@ secrets-file instead")
                   (walk (cdr pair)
                         (and (string? (car pair))
                              (gascity-credential-name? (car pair)))))
-                ;; An inline table is its tag consed onto its pairs.
                 (cdr thing)))
      ((and (pair? thing)
            (string? (car thing))
            (string? (cdr thing)))
-      ;; An alist entry: (NAME . VALUE).
       (walk (car thing) #f)
       (walk (cdr thing) (gascity-credential-name? (car thing))))
      ((pair? thing)
@@ -1082,8 +990,7 @@ secrets-file instead")
 (define (gascity-sanitize-and-validate thing)
   "Raise when THING, a TOML node list or any value tree (for example a list of
 `KEY=value' environment-variable strings), contains an obviously literal
-secret.  Return #t otherwise.  The document builders call this before
-emission."
+secret.  Return #t otherwise."
   (gascity-walk-secrets thing)
   #t)
 

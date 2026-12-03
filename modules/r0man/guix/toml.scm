@@ -18,53 +18,32 @@
 
 ;;; Commentary:
 ;;;
-;;; This module provides a small, self-contained TOML intermediate
-;;; representation (IR) and an emitter that compiles an ordered document into
-;;; a Guix gexp.
+;;; A small TOML intermediate representation (IR) and an emitter that
+;;; compiles a document into a gexp.  The emitter owns TOML's ordering rules
+;;; (a table header is written once, keys precede sub-tables, and `[a.sub]'
+;;; after `[[a]]' attaches to the last element of `a'), so that record
+;;; serializers can stay simple.
 ;;;
-;;; TOML is order-sensitive in a way that plain string concatenation cannot
-;;; express: a table header may only be written once, keys must precede the
-;;; sub-tables of their table, and a `[a.sub]' header written after `[[a]]'
-;;; attaches to the *last* element of the `a' array.  The emitter here owns
-;;; that ordering so that record serializers can stay simple.
-;;;
-;;; The value grammar is:
+;;; Values:
 ;;;
 ;;;   string | boolean | exact integer | inexact real | gexp
 ;;;     | (toml-array VALUE ...)
 ;;;     | (toml-inline-table (KEY . VALUE) ...)
 ;;;
-;;; A gexp is a first-class value kind: it is spliced verbatim between the
-;;; quotes of the surrounding basic string, so operators can embed store paths
-;;; and file-like values.  Only literal fragments are escaped, and they are
-;;; escaped at build time; a spliced gexp is inserted as-is and the operator is
-;;; responsible for content that needs no further escaping.
+;;; A gexp is spliced verbatim between the quotes of a basic string, so it can
+;;; embed store paths; only literal strings are escaped.
 ;;;
-;;; A node (in order) is one of:
+;;; Nodes:
 ;;;
-;;;   (toml-field KEY VALUE)              -> KEY = VALUE
-;;;   (toml-table KEY NODE ...)           -> [KEY] then NODE ...
-;;;   (toml-array-of-tables KEY ELEMENT ...) -> [[KEY]] per ELEMENT
-;;;          where ELEMENT is a list of nodes
+;;;   (toml-field KEY VALUE)                  -> KEY = VALUE
+;;;   (toml-table KEY NODE ...)               -> [KEY] then NODE ...
+;;;   (toml-array-of-tables KEY ELEMENT ...)  -> [[KEY]] per ELEMENT, a list
+;;;                                              of nodes
 ;;;
-;;; A document is an ordered list of nodes.  `toml-document->string' returns a
-;;; gexp that lowers to the TOML text; there is no plain-string-only sibling.
-;;;
-;;; The canonical formatting is pinned by the golden tests in
-;;; tests/r0man/guix/services/gascity-toml.scm:
-;;;
-;;;   - every emitted line ends with a single newline, including the last;
-;;;   - within a table the fields are written first, one per line, with no
-;;;     blank lines between them;
-;;;   - a table header (`[P.key]' or `[[P.key]]') is preceded by a blank line
-;;;     unless it is the first line of the document, which separates sibling
-;;;     top-level nodes;
-;;;   - a header is immediately followed (on the next line) by its own fields;
-;;;   - a header is emitted for every declared table and for every array
-;;;     element, even when the table has no direct fields;
-;;;   - sibling nodes are grouped by kind, each group in first-appearance
-;;;     order: the fields first, then the normal child tables, then the arrays
-;;;     of tables.
+;;; Within a table the fields come first, then the child tables, then the
+;;; arrays of tables, each group in the order given.  Every header is
+;;; preceded by a blank line (except at the start of the document) and every
+;;; line ends with a newline.
 ;;;
 ;;; Code:
 
@@ -84,13 +63,10 @@
             toml-array-of-tables
             toml-array-of-tables?
             toml-array-of-tables-key
-            toml-array-of-tables-elements
             toml-inline-table
             toml-inline-table?
             toml-array
-            toml-array?
             toml-document
-            toml-document?
             toml-document->string))
 
 
@@ -98,14 +74,9 @@
 ;;; Records.
 ;;;
 
-;; Each node and value is a tagged list so that this module stays
-;; dependency-free and only imports the modules listed above.  The tag is the
-;; first element, which is why TOML lists are never bare Scheme lists: they are
-;; always built with `toml-array' or `toml-inline-table'.
+;; Nodes and values are tagged lists, which is why a TOML array is built
+;; with `toml-array' rather than written as a bare Scheme list.
 
-;; A key is either a string or a symbol; it is normalized to a string at the
-;; constructor boundary so that both spellings work everywhere a key is
-;; accepted and the emitter and key-printing helpers only ever see strings.
 (define (toml-key key)
   "Return KEY normalized to a string: a symbol becomes its name, a string
 passes through unchanged."
@@ -223,9 +194,7 @@ backslash or double quote."
 (define (escape-string string)
   "Return STRING with the backslashes, double quotes and control characters
 escaped for a TOML basic string."
-  (if (= (string-length string) 0)
-      ""
-      (apply string-append (map escape-character (string->list string)))))
+  (apply string-append (map escape-character (string->list string))))
 
 (define (bare-key-character? character)
   "Return #t if CHARACTER may appear in an unquoted TOML key."
@@ -251,19 +220,10 @@ string of `[A-Za-z0-9_-]' characters."
       key
       (string-append "\"" (escape-string key) "\"")))
 
-(define (string-has-character? string character)
-  "Return #t if STRING contains CHARACTER."
-  (let loop ((index 0))
-    (and (< index (string-length string))
-         (or (eq? (string-ref string index) character)
-             (loop (+ index 1))))))
-
 (define (join-fragments fragments)
-  "Concatenate FRAGMENTS, each either a plain string or a gexp, into a single
-fragment.  The result is always a gexp: the fragments are spliced one at a
-time rather than as one list, because `gexp->approximate-sexp' (used by the
-tests) only recurses into a reference that is itself a gexp, not into a list
-of gexps spliced all at once."
+  "Concatenate FRAGMENTS, each a string or a gexp, into a gexp.  They are
+spliced one at a time because `gexp->approximate-sexp', which the tests use,
+does not recurse into a spliced list of gexps."
   (fold (lambda (fragment result)
           #~(string-append #$result #$fragment))
         #~""
@@ -281,8 +241,6 @@ of gexps spliced all at once."
   "Return VALUE serialized as a TOML value fragment (a string or a gexp)."
   (cond
    ((gexp? value)
-    ;; The escaped boundary of the emitter: the spliced gexp is inserted
-    ;; verbatim between the surrounding quotes, with no further escaping.
     #~(string-append "\"" #$value "\""))
    ((string? value)
     (string-append "\"" (escape-string value) "\""))
@@ -293,9 +251,7 @@ of gexps spliced all at once."
    ((and (real? value) (inexact? value))
     (let ((string (number->string value)))
       ;; A TOML float must contain a decimal point or an exponent.
-      (if (or (string-has-character? string #\.)
-              (string-has-character? string #\e)
-              (string-has-character? string #\E))
+      (if (string-index string (char-set #\. #\e #\E))
           string
           (string-append string ".0"))))
    ((toml-array? value)
@@ -336,14 +292,7 @@ of gexps spliced all at once."
 
 (define (path->string path)
   "Return PATH, a list of keys from the root, quoted and joined with dots."
-  (if (null? path)
-      ""
-      (fold (lambda (key result)
-              (if (= (string-length result) 0)
-                  (quote-key key)
-                  (string-append result "." (quote-key key))))
-            ""
-            path)))
+  (string-join (map quote-key path) "."))
 
 (define (duplicate-location path)
   "Return a human-readable description of the table at PATH."
@@ -352,9 +301,7 @@ of gexps spliced all at once."
       (string-append "table [" (path->string path) "]")))
 
 (define (check-field-keys path fields)
-  "Raise an error if FIELDS contains two fields with the same key.  This
-catches duplicate scalar keys, a programmer error.  The `extra-config'
-precedence merge is a separate pre-emission pass and never happens here."
+  "Raise an error if FIELDS contains two fields with the same key."
   (let loop ((seen '()) (fields fields))
     (match fields
       (() #t)
@@ -374,21 +321,16 @@ precedence merge is a separate pre-emission pass and never happens here."
 
 (define (emit-header header lines)
   "Cons HEADER onto the reversed LINES, preceded by a blank line unless LINES
-is empty.  Writing the blank line before every header is what separates the
-sibling top-level nodes (and the tables of an array) from one another."
+is empty."
   (if (null? lines)
       (cons header lines)
       (cons header (cons 'blank lines))))
 
 (define (emit-table path nodes lines)
   "Emit the body of the table at PATH containing NODES onto the reversed
-LINES and return the updated reversed list.  The table's own header is the
-caller's responsibility.
-
-The body is grouped by kind, each group in first-appearance order: the fields
-first, then the normal child tables (as `[P.key]'), then the arrays of tables
-(as `[[P.key]]').  Each array element emits its own header, then its fields,
-then its child tables (which correctly attach to the last element)."
+LINES and return the updated reversed list; the caller emits the table's own
+header.  Fields come first, then child tables, then arrays of tables, so that
+an element's sub-tables attach to that element."
   (let ((fields (filter toml-field? nodes))
         (tables (filter toml-table? nodes))
         (arrays (filter toml-array-of-tables? nodes)))
@@ -430,11 +372,7 @@ then its child tables (which correctly attach to the last element)."
       lines)))
 
 (define (toml-document->string document)
-  "Return a gexp that lowers to the TOML text of DOCUMENT, a <toml-document>.
-
-The document is emitted by a single depth-first walk.  Every line ends with a
-newline and the last line is no exception; sibling top-level nodes are
-separated by a blank line.  An empty document lowers to the empty string."
+  "Return a gexp that lowers to the TOML text of DOCUMENT."
   (unless (toml-document? document)
     (error (format #f "toml: not a TOML document: ~s" document)))
   (let* ((lines (emit-table '() (toml-document-nodes document) '()))

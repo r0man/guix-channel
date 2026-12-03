@@ -19,43 +19,26 @@
 
 ;;; Commentary:
 ;;;
-;;; The Gas City service: the root records
-;;; (`<gascity-supervisor-configuration>', `<gascity-city-configuration>',
-;;; `<gascity-pack-configuration>'), the `city.toml'/`pack.toml' document
-;;; builders, and the system service type with its activation and provision
-;;; programs.
+;;; The Gas City system service: the supervisor, city and pack records, the
+;;; `city.toml' and `pack.toml' document builders, and the service type with
+;;; its activation and provision programs.  This module re-exports the
+;;; records of `(r0man guix services gascity records)' and its submodules and
+;;; the helpers of `(r0man guix services gascity fields)', so importing it
+;;; alone gives a record field for every key of `city.toml' and `pack.toml'.
 ;;;
-;;; The records for the tables below the document roots live in
-;;; `(r0man guix services gascity records)' and its two submodules,
-;;; `(r0man guix services gascity records operations)' and
-;;; `(r0man guix services gascity records services)', and the field
-;;; conventions, serializer helpers and validators in
-;;; `(r0man guix services gascity fields)'.  This module re-exports the public
-;;; bindings of all of them, so importing it alone provides the whole surface:
-;;; every key of `city.toml' and `pack.toml' has a record field.
+;;; Escape hatches for what the records do not cover:
 ;;;
-;;; The escape hatches are:
+;;;   - `extra-config', TOML IR nodes merged over the generated document: a
+;;;     field at the same key replaces the generated one, tables merge;
+;;;   - `extra-toml', a string or file-like appended verbatim, which can only
+;;;     add whole new tables;
+;;;   - `files' and `rig-files', `(destination . file-like)' pairs copied into
+;;;     the city and rig directories at activation.
 ;;;
-;;;   - `extra-config', a list of TOML IR nodes layered over the generated
-;;;     document by `gascity-merge-extra-config' before emission: a field at
-;;;     the same full TOML key replaces the generated field, a table merges
-;;;     recursively, and a key declared twice in `extra-config' is an error.
-;;;     The emitter itself always rejects duplicate keys and knows nothing
-;;;     about escape hatches;
-;;;   - `extra-toml', a raw string or a file-like appended verbatim after the
-;;;     generated document.  A verbatim append can only add whole new tables;
-;;;     it cannot add a root scalar after a table header or extend a table the
-;;;     generator already emitted (that would be a duplicate-table error);
-;;;   - `files' and `rig-files', `(destination . file-like)' pairs that the
-;;;     activation copies into the city and rig roots.  They are data only
-;;;     here; they are never emitted to TOML.
-;;;
-;;; No literal secret may appear in a record, the generated TOML, `files', or
-;;; the shepherd `environment-variables': the document builders call
-;;; `gascity-sanitize-and-validate', which rejects obviously literal secrets
-;;; (`sk-ant-...', `ghp_...', long high-entropy tokens, ...) and accepts
-;;; `$VAR' references and ordinary paths.  The actual values reach the
-;;; supervisor process from the `secrets-file' at runtime.
+;;; Secrets must not appear literally in a record, the generated TOML,
+;;; `files' or `environment-variables'; the document builders reject values
+;;; that look like tokens.  Refer to them as `$VAR' and provide the values
+;;; through `secrets-file'.
 ;;;
 ;;; Code:
 
@@ -226,7 +209,6 @@
             gascity-pack-configuration-global
             gascity-pack-configuration-pricing
 
-            gascity-supervisor-configuration->toml
             gascity-supervisor-settings-configuration->toml
             gascity-city-configuration->toml
             gascity-pack-configuration->toml
@@ -244,6 +226,7 @@
             gascity-supervisor-configurations
             gascity-supervisor-provision
             gascity-supervisor-shepherd-service-name
+            gascity-supervisor-id-suffix
             gascity-supervisor-user
             gascity-supervisor-group
             gascity-supervisor-state-directory
@@ -254,11 +237,9 @@
             gascity-supervisor-secrets-file
             gascity-supervisor-dolt-user-name
             gascity-supervisor-dolt-user-email
-            gascity-supervisor-dolt-identity-explicit?
             gascity-supervisor-dolt-config-file
             gascity-supervisor-dolt-settings
             gascity-supervisor-dolt-defaults
-            gascity-dolt-config-global-json
             gascity-supervisor-log-file
             gascity-supervisor-static-environment
             gascity-supervisor-environment
@@ -276,9 +257,6 @@
             gascity-runtime-file-name?
             gascity-file-name-append
             gascity-file-name->gexp)
-  ;; The helpers the activation and provision programs import from
-  ;; (r0man guix services gascity script); re-exported so a caller of this
-  ;; module (and its unit tests) sees them where they always were.
   #:re-export (gascity-cities-toml-merge
                gascity-json-string
                gascity-json-object-merge
@@ -287,11 +265,9 @@
                gascity-soft-reload
                gascity-sync-packs))
 
-;; Re-export the public bindings of the field and record modules, so that
-;; importing this module alone provides every Gas City record.  A new module
-;; of records is listed here and imported above.  The names are re-exported
-;; one by one, not by making the interface of this module use theirs, because
-;; `(r0man guix home services gascity)' derives its own re-exports from the
+;; Re-export the field and record modules binding by binding (rather than
+;; through the module interface's uses), because
+;; `(r0man guix home services gascity)' derives its re-exports from the
 ;; bindings of this module's interface.
 (eval-when (expand load eval)
   (for-each (lambda (name)
@@ -308,31 +284,23 @@
 ;;; Supervisor records.
 ;;;
 
-;; Dolt's global configuration file, `config_global.json': a flat JSON object
-;; of string keys and string values that Dolt reads from `$DOLT_ROOT_PATH/.dolt'
-;; (the service pins it to the state directory).  Dolt writes to the file
-;; itself (`sqlserver.global.server_uuid', what `dolt config --global' sets),
-;; so the service never owns it as a whole: it sets the keys declared here and
-;; preserves every other one.  This is service configuration, not a TOML
-;; record; the `[dolt]' table of a city is <gascity-dolt-configuration>.
+;; Keys the service maintains in Dolt's `config_global.json' under the state
+;; directory.  Dolt writes to that file itself, so the service only sets the
+;; keys declared here and preserves every other one.  (A city's `[dolt]' table
+;; is <gascity-dolt-configuration>.)
 (define-record-type* <gascity-supervisor-dolt-configuration>
   gascity-supervisor-dolt-configuration
   make-gascity-supervisor-dolt-configuration
   gascity-supervisor-dolt-configuration?
-  ;; String: the commit author name, `user.name'.  A declared name always
-  ;; wins over the file.  Unset: "Gas City", but only when the file has none,
-  ;; so an identity already there is kept.
+  ;; String, `user.name'.  Unset: "Gas City", unless the file has one.
   (user-name      gascity-supervisor-dolt-configuration-user-name
                   (default 'unset))
-  ;; String: the commit author email, `user.email'; as `user-name'.  Unset:
-  ;; "gascity@localhost" when the file has none.
+  ;; String, `user.email'.  Unset: "gascity@localhost", unless the file has one.
   (user-email     gascity-supervisor-dolt-configuration-user-email
                   (default 'unset))
-  ;; Alist of key to value, both strings: other keys of the file to set, such
-  ;; as (("metrics.disabled" . "true")).  A declared key is set to its value
-  ;; whatever the file holds; a key that is not declared is left alone, and
-  ;; nothing is ever removed.  `user.name' and `user.email' have their own
-  ;; fields and may not be given here.
+  ;; Alist of other string keys and values to set, such as
+  ;; (("metrics.disabled" . "true")); may not contain `user.name' or
+  ;; `user.email'.
   (extra-settings gascity-supervisor-dolt-configuration-extra-settings
                   (default '())))
 
@@ -345,29 +313,22 @@
                        (default 'unset))            ;string or 'unset
   (package             gascity-supervisor-configuration-package
                        (default gascity-next))       ;package or file-like
-  ;; The Home service replaces `user' by `current' after validation: "the
-  ;; user this process already runs as", looked up where the supervisor
-  ;; starts (see `gascity-supervisor-user-name').  A configuration cannot
-  ;; say `current' itself.
+  ;; The Home service sets this to 'current after validation, meaning the
+  ;; user the supervisor runs as; a configuration cannot say 'current itself.
   (user                gascity-supervisor-configuration-user
                        (default 'unset))            ;string or 'unset
   (group               gascity-supervisor-configuration-group
                        (default 'unset))            ;string or 'unset
-  ;; Whether the service declares the instance's system account and the
-  ;; groups only it references.  Set it to #f when the operating system
-  ;; already declares them (a distribution-wide `user-account' record, for
-  ;; example): the service then leaves the user and those groups alone, so
-  ;; it does not duplicate a name or allocate a second uid.
+  ;; Whether the service declares the instance's account and groups.  Set
+  ;; it to #f when the operating system already declares them.
   (create-account?     gascity-supervisor-configuration-create-account?
                        (default #t))                ;boolean
   (gc-home             gascity-supervisor-configuration-gc-home
                        (default 'unset))            ;string or 'unset
   (state-directory     gascity-supervisor-configuration-state-directory
                        (default 'unset))            ;string or 'unset
-  ;; The supervisor's HOME, i.e. the home directory its `gc' and its agents
-  ;; see.  It defaults to the state directory (the account's home, an
-  ;; isolated identity); the Home service defaults it to the real $HOME, so
-  ;; a user-level supervisor sees that user's own tools and credentials.
+  ;; HOME for the supervisor and its agents.  Defaults to the state
+  ;; directory; the Home service defaults it to the user's $HOME.
   (home-directory      gascity-supervisor-configuration-home-directory
                        (default 'unset))            ;string or 'unset
   (log-directory       gascity-supervisor-configuration-log-directory
@@ -380,11 +341,8 @@
                        (default 'unset))            ;settings record or 'unset
   (packages            gascity-supervisor-configuration-packages
                        (default '()))               ;list of file-likes
-  ;; Directories appended to PATH after the bin directories of the packages
-  ;; above, for tools that are not a package of this configuration: the
-  ;; system profile (`/run/current-system/profile/bin'), the privileged
-  ;; programs (`/run/privileged/bin'), a Home profile.  They come last, so a
-  ;; package always wins over them.
+  ;; Directories appended to PATH after the packages' bin directories, such
+  ;; as `/run/current-system/profile/bin' or `/run/privileged/bin'.
   (path-directories    gascity-supervisor-configuration-path-directories
                        (default '()))               ;list of absolute file names
   (environment-variables
@@ -392,28 +350,20 @@
    (default '()))                                   ;list of "KEY=value" strings
   (secrets-file        gascity-supervisor-configuration-secrets-file
                        (default 'unset))            ;string, gexp or 'unset
-  ;; A <gascity-supervisor-dolt-configuration>: what the service keeps in Dolt's
-  ;; global configuration file, `<state-directory>/.dolt/config_global.json'.
-  ;; Not to be confused with the `dolt' field of a city, which is the `[dolt]'
-  ;; table of its `city.toml'.
+  ;; A <gascity-supervisor-dolt-configuration> (not a city's `[dolt]' table).
   (dolt         gascity-supervisor-configuration-dolt
                        (default (gascity-supervisor-dolt-configuration)))
   (cities              gascity-supervisor-configuration-cities
                        (default '()))               ;list of city records
-  ;; Extra Shepherd services the provision one-shot and the supervisor
-  ;; require, for example the sops-guix service that decrypts the secrets
-  ;; file or a GitHub token minter.
+  ;; Extra Shepherd services the provisioning and the supervisor require,
+  ;; such as the one that decrypts the secrets file.
   (shepherd-requirement
    gascity-supervisor-configuration-shepherd-requirement
    (default '()))                                   ;list of symbols
-  ;; A read-only git configuration, exported as GIT_CONFIG_GLOBAL, so the
-  ;; agents cannot replace the identity and credential helper they commit
-  ;; and push with.  When unset, git reads `~/.config/git/config'.
+  ;; A read-only git configuration exported as GIT_CONFIG_GLOBAL, so agents
+  ;; cannot change the identity and credential helper they push with.
   (git-config          gascity-supervisor-configuration-git-config
                        (default 'unset)))           ;file-like or 'unset
-
-;; The `[supervisor]' fields and the settings record as a whole are service
-;; configuration: only the settings record owns a TOML document.
 
 (define-record-type* <gascity-supervisor-settings-configuration>
   gascity-supervisor-settings-configuration
@@ -552,34 +502,20 @@
                                          events-export-batch-max-events)
         (gascity-serialize-maybe-string "batch_interval"
                                         events-export-batch-interval)
-        (gascity-serialize-tri-state "export_ref" events-export-export-ref))
+        (gascity-serialize-maybe-boolean "export_ref" events-export-export-ref))
        identity)
       identity))))
 
-;; The supervisor record has no TOML document of its own; its `environment-
-;; variables' are checked for literal secrets by the service.  This
-;; `->toml' exists so every record has the same shape and returns the settings
-;; body when a settings record is set.
-(define (gascity-supervisor-configuration->toml config)
-  "Return the TOML nodes for the settings of CONFIG, a
-<gascity-supervisor-configuration>, or nothing when it has no settings."
-  (let ((settings (gascity-supervisor-configuration-settings config)))
-    (if (eq? settings 'unset)
-        '()
-        (gascity-supervisor-settings-configuration->toml settings))))
 
 
 ;;;
 ;;; City record.
 ;;;
 
-;; The identity fields (`name', `directory', `enabled?', `genesis?',
-;; `install-packs?', `register?', `soft-reload?', `files', `rig-files') are
-;; service configuration and are not emitted to `city.toml'; the rest are the
-;; City schema fields, in schema order.  There is deliberately no per-city
-;; `package' or `user': one instance runs its `gc' and its agents as one
-;; account (see `gascity-supervisor-configuration'), so a field that looked
-;; like it could change them would be a lie.
+;; The fields from `name' to `soft-reload?' and `files', `rig-files',
+;; `extra-config' and `extra-toml' configure the service; the others are the
+;; `city.toml' schema, in schema order.  There is no per-city `package' or
+;; `user': all cities of an instance run as its one account.
 
 (define-record-type* <gascity-city-configuration>
   gascity-city-configuration
@@ -610,9 +546,8 @@
                      (default 'unset))
   (imports           gascity-city-configuration-imports
                      (default 'unset))
-  ;; PackV1 only: `[[agent]]' tables in `city.toml'.  gc does not load a
-  ;; schema-2 city that has them and `gascity-validate-city' refuses them;
-  ;; declare agents in the `agents' of the city's `pack' record.
+  ;; PackV1 only: gc refuses `[[agent]]' in a schema-2 city; declare agents
+  ;; in the city's `pack' instead.
   (agents            gascity-city-configuration-agents
                      (default 'unset))
   (named-sessions    gascity-city-configuration-named-sessions
@@ -629,72 +564,40 @@
                      (default 'unset))
   (beads             gascity-city-configuration-beads
                      (default 'unset))
-  ;; A <gascity-ops-configuration>, the `[ops]' table; unset uses gc's
-  ;; operation-journal defaults.
   (ops               gascity-city-configuration-ops
                      (default 'unset))
   (session           gascity-city-configuration-session
                      (default 'unset))
-  ;; A <gascity-mail-configuration>, the `[mail]' table; unset stores mail
-  ;; as beads.
   (mail              gascity-city-configuration-mail
                      (default 'unset))
-  ;; A <gascity-events-configuration>, the `[events]' table; unset uses the
-  ;; file-backed event log.
   (events            gascity-city-configuration-events
                      (default 'unset))
-  ;; A <gascity-usage-configuration>, the `[usage]' table; unset writes usage
-  ;; facts to .gc/usage.jsonl.
   (usage             gascity-city-configuration-usage
                      (default 'unset))
-  ;; A <gascity-formulas-configuration>, the legacy `[formulas]' table, which
-  ;; has no supported key and emits nothing.
   (formulas          gascity-city-configuration-formulas
                      (default 'unset))
-  ;; A <gascity-orders-configuration>, the `[orders]' table; unset changes
-  ;; no scanned order.
   (orders            gascity-city-configuration-orders
                      (default 'unset))
-  ;; A <gascity-api-configuration>, the `[api]' table; unset serves the API
-  ;; on 127.0.0.1:9443.
   (api               gascity-city-configuration-api
                      (default 'unset))
-  ;; A <gascity-chat-sessions-configuration>, the `[chat_sessions]' table;
-  ;; unset never suspends an idle chat session.
   (chat-sessions     gascity-city-configuration-chat-sessions
                      (default 'unset))
   (session-sleep     gascity-city-configuration-session-sleep
                      (default 'unset))
-  ;; A <gascity-convergence-configuration>, the `[convergence]' table; unset
-  ;; uses gc's limits.
   (convergence       gascity-city-configuration-convergence
                      (default 'unset))
-  ;; A <gascity-doctor-configuration>, the `[doctor]' table; unset uses gc's
-  ;; thresholds and no city-local check.
   (doctor            gascity-city-configuration-doctor
                      (default 'unset))
-  ;; A <gascity-maintenance-configuration>, the `[maintenance]' table; unset
-  ;; runs no maintenance loop.
   (maintenance       gascity-city-configuration-maintenance
                      (default 'unset))
-  ;; List of <gascity-service-configuration>, the `[[service]]' tables, with
-  ;; distinct names and state roots; unset declares no workspace service.
   (services          gascity-city-configuration-services
                      (default 'unset))
-  ;; List of <gascity-webhook-configuration>, the `[[webhook]]' tables, with
-  ;; distinct names; unset declares no inbound webhook.
   (webhooks          gascity-city-configuration-webhooks
                      (default 'unset))
-  ;; A <gascity-webhook-policy-configuration>, the `[webhooks]' table (the
-  ;; operator's webhook governance); unset grants nothing.
   (webhook-policy    gascity-city-configuration-webhook-policy
                      (default 'unset))
-  ;; A <gascity-github-configuration>, the `[github]' table; unset monitors
-  ;; no repository.
   (github            gascity-city-configuration-github
                      (default 'unset))
-  ;; A <gascity-extmsg-configuration>, the `[extmsg]' table; unset routes no
-  ;; external conversation by default.
   (extmsg            gascity-city-configuration-extmsg
                      (default 'unset))
   (defaults          gascity-city-configuration-defaults
@@ -715,14 +618,12 @@
 (define (gascity-validate-distinct record key values value-name)
   "Raise unless the strings VALUES, taken from the elements of the list under
 KEY of RECORD, are distinct.  VALUE-NAME says what they are, for the message."
-  (let loop ((values values))
-    (unless (null? values)
-      (when (member (car values) (cdr values))
-        (raise (formatted-message
-                (G_ "gascity: ~a: field ~a has the ~a ~s more than once")
-                record (gascity-key-description key) value-name
-                (car values))))
-      (loop (cdr values)))))
+  (let ((duplicates (gascity-find-duplicates values)))
+    (unless (null? duplicates)
+      (raise (formatted-message
+              (G_ "gascity: ~a: field ~a has the ~a ~s more than once")
+              record (gascity-key-description key) value-name
+              (car duplicates))))))
 
 (define (gascity-validate-agents record agents)
   "Raise unless AGENTS, the `[[agent]]' list of RECORD (or `unset'), has at
@@ -877,9 +778,8 @@ services of one pack share one)."
 ;;; Pack record.
 ;;;
 
-;; The Gas City root `pack.toml'.  The PackMeta fields (`name', `schema',
-;; `version', `requires_gc', `description', `includes', `requires') form the
-;; `[pack]' table; the rest are root-level tables and arrays, in schema order.
+;; The fields from `name' to `requires' form the `[pack]' table of
+;; `pack.toml'; the rest are root-level tables, in schema order.
 
 (define-record-type* <gascity-pack-configuration>
   gascity-pack-configuration
@@ -907,12 +807,8 @@ services of one pack share one)."
                    (default 'unset))
   (named-sessions  gascity-pack-configuration-named-sessions
                    (default 'unset))
-  ;; List of <gascity-service-configuration>, the `[[service]]' tables, with
-  ;; distinct names; unset declares no workspace service.
   (services        gascity-pack-configuration-services
                    (default 'unset))
-  ;; List of <gascity-webhook-configuration>, the `[[webhook]]' tables, with
-  ;; distinct names; unset declares no inbound webhook.
   (webhooks        gascity-pack-configuration-webhooks
                    (default 'unset))
   (providers       gascity-pack-configuration-providers
@@ -1010,8 +906,7 @@ file-like."
 
 (define (gascity-document->string document extra-toml)
   "Return a gexp lowering to DOCUMENT, a <toml-document>, followed verbatim
-by EXTRA-TOML.  A verbatim append can only add whole new tables (see the
-escape hatch notes above)."
+by EXTRA-TOML."
   #~(string-append #$(toml-document->string document)
                    #$(gascity-extra-toml-gexp extra-toml)))
 
@@ -1028,23 +923,15 @@ escape hatch notes above)."
                             #f))
 
 (define %gascity-site-workspace-fields
-  ;; The `[workspace]' keys that are the machine-local identity of a city.
-  ;; Since schema 2 they live in `.gc/site.toml' (`workspace_name',
-  ;; `workspace_prefix'), where `gascity-city-site->toml-string' writes them
-  ;; and where they win over `city.toml' for every schema.
+  ;; The `[workspace]' keys that identify a city on this machine; they go to
+  ;; `.gc/site.toml', which takes precedence over `city.toml'.
   '("name" "prefix"))
 
 (define (gascity-strip-workspace-identity nodes)
   "Return NODES, the generated nodes of a `city.toml', without the workspace
 identity: the `name' and `prefix' fields of its `[workspace]' table, and the
-table itself when nothing else is left in it.
-
-`gc' warns on every configuration load of a schema-2 city whose `city.toml'
-still carries them (\"workspace identity fields are deprecated in v2; move
-them to .gc/site.toml\"), reads `.gc/site.toml' first in any case, and ignores
-`[workspace].name' in the file `gc init --file' is given (it names the city
-after its directory).  This is what `gc doctor --fix' does to a `city.toml',
-and what `gascity-rig-configuration->city-toml' does to a rig `path'."
+table itself when nothing else is left in it.  gc warns about these fields
+in a schema-2 `city.toml' and reads them from `.gc/site.toml' instead."
   (filter-map
    (lambda (node)
      (if (and (toml-table? node)
@@ -1066,9 +953,6 @@ generated nodes.  The workspace `name' and `prefix' are not part of it: they
 go to `.gc/site.toml' (see `gascity-strip-workspace-identity').  An
 `extra-config' `[workspace]' field is the operator's own text and is kept."
   (let* ((nodes (gascity-strip-workspace-identity
-                 ;; An error raised below names the city first, then the
-                 ;; path the table serializers add (see
-                 ;; `gascity-call-with-context').
                  (gascity-call-with-context
                   (format #f "city '~a'"
                           (gascity-city-configuration-name config))
@@ -1094,9 +978,7 @@ go to `.gc/site.toml' (see `gascity-strip-workspace-identity').  An
                       (format #f "pack '~a'" name)
                       "pack"))
                 (lambda ()
-                  ;; gc does not load a `pack.toml' whose `[pack]' table
-                  ;; lacks a name or a schema, or has a schema it does not
-                  ;; know (`validatePackMeta').
+                  ;; gc refuses a `[pack]' without a name or a known schema.
                   (gascity-validate-required-string
                    "gascity-pack-configuration" "name"
                    (gascity-pack-configuration-name config))
@@ -1118,23 +1000,16 @@ and must be 1 or 2, got ~s")
 ;;;
 ;;; System service type and lifecycle.
 ;;;
-;;; The value of `gascity-service-type' is a LIST of
-;;; <gascity-supervisor-configuration> records, one per machine-wide
-;;; supervisor process.  Gas City isolates supervisors by `GC_HOME' (the
-;;; registry, settings, control socket and instance lock all live under it),
-;;; so the service rejects two instances that would share a `gc-home', and
-;;; two that would bind the same `(bind, port)'.
+;;; The value of `gascity-service-type' is a list of
+;;; <gascity-supervisor-configuration> records, one per supervisor process.
+;;; Gas City isolates supervisors by `GC_HOME', so instances must not share a
+;;; `gc-home' or a bind address and port.
 ;;;
-;;; Each instance contributes a long-running Shepherd service (the
-;;; secrets-loading wrapper that execs `gc supervisor run') and a paired
-;;; provision one-shot it requires.  The provision one-shot runs genesis,
-;;; pack fetching and the registry merge as the service user, because Guix
-;;; activation scripts run as root and cannot switch user (§16.1).  Because
-;;; Shepherd re-runs a one-shot on every start of a dependent service and
-;;; `gc init' refuses an already-initialized city (exit 2), the provision
-;;; program is explicitly re-runnable: a stamp under `GC_HOME' records the
-;;; generated inputs of its last successful run and short-circuits a rerun
-;;; whose inputs are unchanged (see `gascity-supervisor-provision-program').
+;;; Each instance is a Shepherd service running `gc supervisor run' plus a
+;;; one-shot provision service that runs genesis, fetches packs and updates
+;;; the registry as the service user (activation runs as root).  Shepherd
+;;; re-runs that one-shot whenever the supervisor starts, so the provision
+;;; program skips its work when a stamp shows its inputs are unchanged.
 
 (define %gascity-user
   ;; The account every instance runs as, unless it overrides `user'.
@@ -1156,10 +1031,7 @@ and must be 1 or 2, got ~s")
   8372)
 
 (define %gascity-default-dolt-user-name
-  ;; Dolt requires a commit author identity, and `gc init' of a managed bd
-  ;; store fails at genesis without one.  This is the identity a pristine
-  ;; service falls back to when the `dolt' record sets neither
-  ;; `user-name' nor `user-email' and the file holds no identity yet.
+  ;; `gc init' fails without a Dolt commit identity; this is the fallback.
   "Gas City")
 
 (define %gascity-default-dolt-user-email
@@ -1169,24 +1041,12 @@ and must be 1 or 2, got ~s")
 ;;;
 ;;; File names resolved where the service runs.
 ;;;
-;;; A Home environment can be built by another account than the one it runs
-;;; for (root running `guix system reconfigure' with `guix-home-service-type',
-;;; `guix deploy', a build machine), so the Home service must not read $HOME
-;;; or $XDG_STATE_HOME when it is built.  Its path defaults are runtime file
-;;; names instead: a base (the home directory of the account the process runs
-;;; as, or its XDG state directory) and a suffix.  The service computes with
-;;; them like with strings (`gascity-file-name-append') and lowers them to a
-;;; gexp that resolves the base in the process that uses the path
-;;; (`gascity-file-name->gexp').
-;;;
-;;; The home directory comes from the account's passwd entry rather than
-;;; $HOME, because the programs the service generates set HOME themselves (to
-;;; `home-directory') before they are done with the paths.  The state
-;;; directory is $XDG_STATE_HOME when it is an absolute file name, as the XDG
-;;; Base Directory specification requires, and `~/.local/state' otherwise;
-;;; the Home service reserves XDG_STATE_HOME in `environment-variables' when
-;;; a path depends on it, so no generated program changes it under its own
-;;; feet.
+;;; A Home environment may be built by another account than the one it runs
+;;; for (root, `guix deploy'), so the Home service's default paths are
+;;; resolved at runtime: a base (the account's home directory from its passwd
+;;; entry, or its XDG state directory) plus a suffix.  The passwd entry is
+;;; used rather than $HOME because the generated programs set HOME
+;;; themselves.
 
 (define-record-type <gascity-runtime-file-name>
   (make-gascity-runtime-file-name base suffix)
@@ -1288,10 +1148,8 @@ directory."
 (define (gascity-supervisor-user-name config)
   "Return the name of the user the supervisor instance CONFIG runs as, for
 the programs and the environment the service generates: a string, or, for a
-`user' of `current', a gexp that looks the name of the running process's uid
-up where it runs.  The Home service uses `current': its supervisor runs as
-whoever owns the Home environment, which is not known when it is built (a
-home built by root or on another machine for that user)."
+`user' of `current' (the Home service), a gexp that looks up the name of the
+running process's uid."
   (let ((user (gascity-supervisor-user config)))
     (if (eq? user 'current)
         #~(passwd:name (getpwuid (getuid)))
@@ -1345,8 +1203,8 @@ and instance lock all live under it."
 (define (gascity-supervisor-secrets-file config)
   "Return the dotenv file the supervisor instance CONFIG loads into its
 environment, `<gc-home>/secrets.env' by default.  The file holds the values
-of the `$VAR' references of the generated TOML; it is never part of the
-service gexp (§16.17)."
+of the `$VAR' references of the generated TOML and is read only at runtime,
+so it never enters the store."
   (let ((file (gascity-supervisor-configuration-secrets-file config)))
     (if (eq? file 'unset)
         (gascity-file-name-append (gascity-supervisor-gc-home config)
@@ -1369,26 +1227,6 @@ unset."
                 (gascity-supervisor-configuration-dolt config))))
     (if (eq? email 'unset) %gascity-default-dolt-user-email email)))
 
-(define (gascity-supervisor-dolt-identity-explicit? config)
-  "Return #t when the operator set the `user-name' or the `user-email' of the
-`dolt' record of the supervisor instance CONFIG, i.e. declared a Dolt
-author identity explicitly."
-  (let ((dolt (gascity-supervisor-configuration-dolt config)))
-    (or (not (eq? (gascity-supervisor-dolt-configuration-user-name dolt)
-                  'unset))
-        (not (eq? (gascity-supervisor-dolt-configuration-user-email dolt)
-                  'unset)))))
-
-(define (gascity-dolt-config-global-json name email)
-  "Return the text of a Dolt global configuration file (`config_global.json')
-that declares the commit author identity NAME and EMAIL.  Dolt reads it from
-`$DOLT_ROOT_PATH/.dolt' (or `$HOME/.dolt'), which the service pins to the
-supervisor's state directory."
-  (string-append "{\n"
-                 "  \"user.name\": " (gascity-json-string name) ",\n"
-                 "  \"user.email\": " (gascity-json-string email) "\n"
-                 "}\n"))
-
 (define (gascity-supervisor-dolt-config-file config)
   "Return the path of the Dolt global configuration file of the supervisor
 instance CONFIG: `<state-directory>/.dolt/config_global.json'.  Dolt reads it
@@ -1399,9 +1237,7 @@ through `$DOLT_ROOT_PATH'/`$HOME', both pinned to the state directory."
 (define (gascity-supervisor-dolt-settings config)
   "Return what the activation merges into the Dolt global configuration file
 of the supervisor instance CONFIG, as an alist of `config_global.json' keys
-and values: `user.name' and `user.email' (the default identity standing in
-for a field that is unset), then the `extra-settings' of the `dolt'
-record of CONFIG."
+and values: the identity, then the `extra-settings' of its `dolt' record."
   `(("user.name" . ,(gascity-supervisor-dolt-user-name config))
     ("user.email" . ,(gascity-supervisor-dolt-user-email config))
     ,@(gascity-supervisor-dolt-configuration-extra-settings
@@ -1409,11 +1245,9 @@ record of CONFIG."
 
 (define (gascity-supervisor-dolt-defaults config)
   "Return the keys of `gascity-supervisor-dolt-settings' that are only
-defaults for the supervisor instance CONFIG, i.e. the identity fields the
-operator left unset: the activation sets such a key when `config_global.json'
-has no value for it (genesis needs an identity) and leaves an existing value
-alone.  A key that is not listed was declared, and is set whatever the file
-says; that includes every key of `extra-settings'."
+defaults for the supervisor instance CONFIG, i.e. the identity fields left
+unset: the activation sets them only when `config_global.json' has no value
+yet, while every other key is always set."
   (let ((dolt (gascity-supervisor-configuration-dolt config)))
     (append
      (if (eq? (gascity-supervisor-dolt-configuration-user-name dolt)
@@ -1425,15 +1259,21 @@ says; that includes every key of `extra-settings'."
          '("user.email")
          '()))))
 
+(define (gascity-supervisor-id-suffix config)
+  "Return the suffix that tells the names of the supervisor instance CONFIG
+apart from those of other instances: `-ID' when it has a non-empty id, the
+empty string otherwise."
+  (let ((id (gascity-supervisor-configuration-id config)))
+    (if (and (string? id) (not (string-null? id)))
+        (string-append "-" id)
+        "")))
+
 (define (gascity-supervisor-log-file config)
   "Return the log file of the supervisor instance CONFIG, named after its id."
-  (let ((id (gascity-supervisor-configuration-id config)))
-    (gascity-file-name-append (gascity-supervisor-log-directory config)
-                              "/supervisor"
-                              (if (and (string? id) (not (string-null? id)))
-                                  (string-append "-" id)
-                                  "")
-                              ".log")))
+  (gascity-file-name-append (gascity-supervisor-log-directory config)
+                            "/supervisor"
+                            (gascity-supervisor-id-suffix config)
+                            ".log"))
 
 (define (gascity-city-directory config city)
   "Return the directory of CITY under the supervisor instance CONFIG: its
@@ -1447,18 +1287,14 @@ says; that includes every key of `extra-settings'."
 (define (gascity-supervisor-provision config)
   "Return the Shepherd service name of the provision one-shot of the
 supervisor instance CONFIG: `gascity-provision', suffixed with its id."
-  (let ((id (gascity-supervisor-configuration-id config)))
-    (if (and (string? id) (not (string-null? id)))
-        (string->symbol (string-append "gascity-provision-" id))
-        'gascity-provision)))
+  (string->symbol (string-append "gascity-provision"
+                                 (gascity-supervisor-id-suffix config))))
 
 (define (gascity-supervisor-shepherd-service-name config)
   "Return the Shepherd service name of the supervisor instance CONFIG:
 `gascity-supervisor', suffixed with its id."
-  (let ((id (gascity-supervisor-configuration-id config)))
-    (if (and (string? id) (not (string-null? id)))
-        (string->symbol (string-append "gascity-supervisor-" id))
-        'gascity-supervisor)))
+  (string->symbol (string-append "gascity-supervisor"
+                                 (gascity-supervisor-id-suffix config))))
 
 (define (gascity-supervisor-cities config)
   "Return the enabled cities of the supervisor instance CONFIG."
@@ -1470,11 +1306,9 @@ supervisor instance CONFIG: `gascity-provision', suffixed with its id."
 ;;; `files' and `rig-files' entries.
 ;;;
 ;;; Each entry is `(DESTINATION . SOURCE)'.  SOURCE is a file-like object or
-;;; an absolute file name, naming a file or a directory (whose files are
-;;; installed below DESTINATION), or a `gascity-symlink' (DESTINATION becomes
-;;; a symbolic link to its target).  The activation records what it installed
-;;; in a manifest per root and removes what a later generation no longer
-;;; declares.
+;;; an absolute file name (a file, or a directory installed below
+;;; DESTINATION), or a `gascity-symlink'.  The activation records what it
+;;; installed in a manifest and removes what a later generation drops.
 
 (define-record-type <gascity-symlink>
   (gascity-symlink target)
@@ -1483,8 +1317,7 @@ supervisor instance CONFIG: `gascity-provision', suffixed with its id."
   (target gascity-symlink-target))
 
 (define %gascity-files-manifest
-  ;; Where, relative to a city or rig root, the activation records the
-  ;; `files'/`rig-files' paths it manages.
+  ;; Relative to a city or rig root.
   ".gc/gascity-files.manifest")
 
 (define %gascity-reserved-destinations
@@ -1619,9 +1452,7 @@ only when RUNTIME-FILE-NAMES? is true, which is what the Home service passes.
 Raise a `formatted-message' when VALUE is not a list of records, when an id
 is invalid or two instances would provide the same Shepherd service, when a
 multi-instance service leaves a `port' implicit, or when two instances share
-a `gc-home' or a `(bind, port)' (each would fight over the same socket, lock
-or listening address).  A lone instance defaults to port 8372; with two or
-more instances, every instance must set `port' explicitly (§4.1, §13.2)."
+a `gc-home' or a `(bind, port)'.  A lone instance defaults to port 8372."
   (unless (and (list? value)
                (every gascity-supervisor-configuration? value))
     (raise (formatted-message
@@ -1727,12 +1558,8 @@ letters, digits and `_'."
                             name)))))
 
 (define %gascity-reserved-environment-variables
-  ;; The variables of `gascity-supervisor-static-environment' that a field of
-  ;; the supervisor configuration decides, with the field to set instead.
-  ;; The others (USER, LOGNAME, GIT_TERMINAL_PROMPT,
-  ;; GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL, the CA bundle variables and
-  ;; GUIX_LOCPATH) have no field, so `environment-variables' may replace
-  ;; them.
+  ;; Variables `environment-variables' may not set, with the field that
+  ;; controls each instead.
   '(("HOME" . "'home-directory'")
     ("GC_HOME" . "'gc-home'")
     ("XDG_RUNTIME_DIR" . "'gc-home'")
@@ -1762,7 +1589,7 @@ component of its default directory."
        (not (string-contains name "/"))))
 
 (define (gascity-validate-supervisor-dolt supervisor dolt)
-  "Raise a `formatted-message' unless DOLT-GLOBAL, the
+  "Raise a `formatted-message' unless DOLT, the
 <gascity-supervisor-dolt-configuration> of the supervisor instance named
 SUPERVISOR, is well formed: the identity fields are non-empty strings or
 `unset', and `extra-settings' is an alist of non-empty string keys to string
@@ -1805,27 +1632,19 @@ not set ~s; use the field '~a' of the record instead")
                      'user-name
                      'user-email)))))
      settings)
-    (let loop ((keys (map car settings)))
-      (unless (null? keys)
-        (when (member (car keys) (cdr keys))
-          (raise (formatted-message
-                  (G_ "gascity: ~a: dolt: field 'extra-settings' has \
+    (let ((duplicates (gascity-find-duplicates (map car settings))))
+      (unless (null? duplicates)
+        (raise (formatted-message
+                (G_ "gascity: ~a: dolt: field 'extra-settings' has \
 the key ~s more than once")
-                  supervisor (car keys))))
-        (loop (cdr keys))))))
+                supervisor (car duplicates)))))))
 
 (define* (gascity-validate-supervisor config #:key (runtime-file-names? #f))
   "Raise a `formatted-message' unless the service-level fields of the
 supervisor instance CONFIG have the type and shape the rest of the service
 assumes, and unless the cities of CONFIG are well formed.  The path fields
-may be runtime file names only when RUNTIME-FILE-NAMES? is true.
-
-Only the fields the service itself interprets are checked here: a
-`city.toml'/`pack.toml' field is validated by the TOML emitter, which rejects
-a value it cannot serialize.  Checking the fields the service consumes is
-what turns a typo (a string `port', a relative `state-directory', a literal
-secret in the environment) into an error at configuration time instead of a
-broken supervisor or an unparseable `supervisor.toml' at boot."
+may be runtime file names only when RUNTIME-FILE-NAMES? is true.  The
+`city.toml' and `pack.toml' fields are left to the TOML emitter."
   (define name (gascity-supervisor-shepherd-service-name config))
   (define (check field value valid? expectation)
     (unless (valid? value)
@@ -1895,12 +1714,8 @@ broken supervisor or an unparseable `supervisor.toml' at boot."
   (let ((names (map gascity-environment-variable-name
                     (gascity-supervisor-configuration-environment-variables
                      config))))
-    ;; An entry replaces the service's own variable of the same name, in the
-    ;; supervisor and in the programs that provision it.  That is fine for a
-    ;; variable only the environment carries (USER, a CA bundle), and wrong
-    ;; for one a field also decides: the activation would go on using the
-    ;; field (it writes `supervisor.toml' below `gc-home', say) while the
-    ;; supervisor followed the variable.
+    ;; Overriding a variable a field controls would make the activation and
+    ;; the supervisor disagree on where things are.
     (for-each
      (lambda (variable)
        (let ((owner (assoc-ref %gascity-reserved-environment-variables
@@ -1911,9 +1726,8 @@ broken supervisor or an unparseable `supervisor.toml' at boot."
 ~a, which the service derives from ~a; set that instead")
                    name variable owner)))))
      names)
-    ;; A path resolved from XDG_STATE_HOME where it is used would move if the
-    ;; generated programs, which apply these entries, changed the variable
-    ;; half-way through.
+    ;; Runtime paths below XDG_STATE_HOME would move if the generated
+    ;; programs changed the variable half-way through.
     (when (and (member "XDG_STATE_HOME" names)
                (any gascity-uses-state-home?
                     (cons (gascity-supervisor-configuration-secrets-file config)
@@ -1941,10 +1755,8 @@ explicitly instead")
                 (G_ "gascity: ~a: 'environment-variables' sets ~a more than \
 once")
                 name (car duplicates))))))
-  ;; A literal secret must not reach the Shepherd environment (it would be
-  ;; part of the system generation and the store); the `$VAR' references the
-  ;; environment is meant to hold are not secrets, and the value itself
-  ;; belongs in the `secrets-file'.
+  ;; The environment ends up in the store, so it must not hold a literal
+  ;; secret.
   (gascity-sanitize-and-validate
    (gascity-supervisor-configuration-environment-variables config))
   (check 'secrets-file (gascity-supervisor-configuration-secrets-file config)
@@ -1990,20 +1802,9 @@ give it a group of its own")
 
 (define (gascity-validate-path-packages config)
   "Raise a `formatted-message' when the `packages' of the supervisor instance
-CONFIG list another build of a tool its `package' already puts on PATH.
-
-PATH starts with the `bin' directory of `package' and of everything it
-propagates (see `gascity-supervisor-path-packages'), so those always win: a
-stable `beads' or `dolt' listed next to `(package gascity-next)', which runs
-with a newer `bd' and `dolt', is shadowed and never runs.  That is the right
-outcome and a misleading configuration, so it is refused rather than left to
-be found out.
-
-\"Another build of the same tool\" is a package that is not one of those
-(`eq?') but has the home page of one.  Names would not do (`beads' against
-`beads-for-gascity-next', `dolt' against `dolt-next'), and what a package
-installs in `bin' is not known before it is built; variants of one project
-inherit its home page."
+CONFIG list another build of a tool its `package' already puts on PATH: such
+a package would be shadowed and never run.  Packages are compared by home
+page, since variants of a project share it but not their names."
   (let* ((name (gascity-supervisor-shepherd-service-name config))
          (package (gascity-supervisor-configuration-package config))
          (own (if (package? package)
@@ -2036,18 +1837,10 @@ choose the 'package' that propagates the version you want")
 
 (define (gascity-validate-city-providers city)
   "Raise a `formatted-message' when CITY, a <gascity-city-configuration>,
-names a provider that nothing can declare.
-
-`gc' refuses a city whose `workspace.provider' (or the `provider' of an agent
-without a `start-command') is missing from the composed provider catalog
-(\"provider catalog is missing referenced providers\"): `gc init' then exits
-1, and the supervisor never starts.  A builtin name is no exception; it needs
-`[providers.NAME] base = \"builtin:NAME\"' too.  The catalog is composed from
-`city.toml', the city pack, its imports and the included fragments, so the
-check is certain only when CITY has none of those other sources: no `pack'
-(the one genesis then writes imports `core' and `bd', which declare no
-provider), no `imports', no `include' and no `extra-toml'.  Any other city is
-left to `gc'."
+names a provider that nothing declares, which makes `gc init' fail.  Even a
+builtin provider needs a `[providers.NAME]' table.  The check only applies to
+a city without `pack', `imports', `include' or `extra-toml', since those can
+declare providers too."
   (define name (gascity-city-configuration-name city))
 
   (define (unset-or-empty? value)
@@ -2085,9 +1878,7 @@ provider gc ships, or a record with its 'command'")
              (unset-or-empty? (gascity-city-configuration-imports city))
              (unset-or-empty? (gascity-city-configuration-include city))
              (not (gascity-city-configuration-extra-toml city)))
-    ;; Only the workspace can name a provider in such a city: its agents
-    ;; live in a pack (`gascity-validate-city' refuses `agents' in a city
-    ;; without a schema-1 pack).
+    ;; Such a city has no agents of its own (see `gascity-validate-city').
     (let ((workspace (gascity-city-configuration-workspace city)))
       (when (gascity-workspace-configuration? workspace)
         (check "'workspace'"
@@ -2096,7 +1887,7 @@ provider gc ships, or a record with its 'command'")
 (define (gascity-builtin-system-pack-include? include)
   "Return #t if INCLUDE, an entry of the workspace `includes', names a builtin
 system pack, `.gc/system/packs/NAME': the one kind of entry gc still loads
-from a schema-2 city (`IsBuiltinSystemPackInclude')."
+from a schema-2 city."
   (and (string? include)
        (let ((components (remove (lambda (component)
                                    (member component '("" ".")))
@@ -2158,8 +1949,6 @@ RUNTIME-FILE-NAMES? is true."
 non-empty string, got ~s")
                      supervisor name rig-name)))
            (let ((path (gascity-rig-configuration-path rig)))
-             ;; gc refuses to start a city with a rig that has no path
-             ;; (`ValidateRigs': "rig NAME: path is required").
              (when (eq? path 'unset)
                (raise (formatted-message
                        (G_ "gascity: ~a: city ~s: rig ~s: 'path' is \
@@ -2171,38 +1960,32 @@ required: gc does not start a city with a rig that has no path")
 an absolute file name, got ~s")
                        supervisor name rig-name path))))))
        rigs)
-      (let loop ((names (map gascity-rig-configuration-name rigs)))
-        (unless (null? names)
-          (when (member (car names) (cdr names))
-            (raise (formatted-message
-                    (G_ "gascity: ~a: city ~s: the rig ~s is declared more \
+      (let ((duplicates (gascity-find-duplicates
+                         (map gascity-rig-configuration-name rigs))))
+        (unless (null? duplicates)
+          (raise (formatted-message
+                  (G_ "gascity: ~a: city ~s: the rig ~s is declared more \
 than once")
-                    supervisor name (car names))))
-          (loop (cdr names))))
-      ;; gc compares the bead prefixes of the rigs without regard to case and
-      ;; refuses a collision.  Only explicit prefixes are compared here: gc
-      ;; derives the prefix of a rig that sets none from its name.
-      (let loop ((prefixes (filter-map
-                            (lambda (rig)
-                              (let ((prefix
-                                     (gascity-rig-configuration-prefix rig)))
-                                (and (string? prefix)
-                                     (not (string-null? prefix))
-                                     (string-downcase prefix))))
-                            rigs)))
-        (unless (null? prefixes)
-          (when (member (car prefixes) (cdr prefixes))
-            (raise (formatted-message
-                    (G_ "gascity: ~a: city ~s: two rigs have the prefix ~s; \
+                  supervisor name (car duplicates)))))
+      ;; gc refuses rig prefixes that collide ignoring case.  Only explicit
+      ;; prefixes are checked; gc derives the others from the rig names.
+      (let ((duplicates
+             (gascity-find-duplicates
+              (filter-map (lambda (rig)
+                            (let ((prefix
+                                   (gascity-rig-configuration-prefix rig)))
+                              (and (string? prefix)
+                                   (not (string-null? prefix))
+                                   (string-downcase prefix))))
+                          rigs))))
+        (unless (null? duplicates)
+          (raise (formatted-message
+                  (G_ "gascity: ~a: city ~s: two rigs have the prefix ~s; \
 gc requires distinct prefixes")
-                    supervisor name (car prefixes))))
-          (loop (cdr prefixes))))))
+                  supervisor name (car duplicates)))))))
 
-  ;; The PackV1 surfaces of `city.toml'.  gc refuses to load a city that uses
-  ;; one of them next to a `pack.toml' of schema 2 or later
-  ;; (`LegacyV1SurfaceError': "PackV1 config surfaces are no longer
-  ;; supported"), and a city has such a `pack.toml' unless it declares a pack
-  ;; of schema 1: `gc init' writes one of schema 2.
+  ;; gc refuses the PackV1 surfaces of `city.toml' unless the city's pack
+  ;; has schema 1; `gc init' writes a schema-2 pack.
   (let* ((pack (gascity-city-configuration-pack city))
          (schema-1? (and (gascity-pack-configuration? pack)
                          (eqv? 1 (gascity-pack-configuration-schema pack))))
@@ -2240,9 +2023,7 @@ field of the city instead")
   (gascity-validate-files city "rig-files"
                           (gascity-city-configuration-rig-files city))
 
-  ;; `extra-toml' is appended verbatim, so it never goes through the document
-  ;; builders' secret guard.  A file-like source cannot be inspected here; a
-  ;; literal string can.
+  ;; A string `extra-toml' bypasses the document builders' secret check.
   (let ((extra-toml (gascity-city-configuration-extra-toml city)))
     (when (string? extra-toml)
       (gascity-sanitize-and-validate extra-toml))))
@@ -2255,24 +2036,8 @@ one-element list."
 
 
 ;;;
-;;; `cities.toml' read-merge-write.
+;;; `.gc/site.toml': the machine-local workspace identity and rig paths.
 ;;;
-;;; The registry holds `[[cities]]', `[[rigs]]' and `[[pending_city_requests]]'
-;;; in one file, and `gc' rewrites it under an flock.  Guix owns exactly the
-;;; `[[cities]]' set (the declared and enabled cities); everything else is
-;;; preserved verbatim, so a reconfigure never clobbers a rig registration or
-;;; an in-flight request (§16.3).
-;;;
-;;; The transform and the `gc import check'/`gc reload' helpers live in
-;;; `(r0man guix services gascity script)' because the activation and
-;;; provision programs run them too and cannot import this module (it pulls
-;;; in the whole Guix package graph); this module imports and re-exports them.
-
-;;;
-;;; `.gc/site.toml'.
-;;;
-;;; Site bindings moved out of `city.toml' in schema 2: the machine-local
-;;; workspace identity and rig paths live in `.gc/site.toml'.
 
 (define (gascity-rig-site->toml rig)
   "Return the TOML nodes of RIG, a <gascity-rig-configuration>, as a
@@ -2348,10 +2113,7 @@ input (transitive inputs are (LABEL PACKAGE OUTPUTS...) lists)."
   "Return the packages whose bin directories head the PATH of the supervisor
 instance CONFIG: its `package' and the closure of the packages it propagates
 (so every tool `gc' looks up by name is present), its `packages' field, plus
-coreutils, git and the helpers the bundled beads/dolt lifecycle script
-(`gc-beads-bd.sh') invokes by name.  The provision program *replaces* PATH
-with this list, so without those helpers the system's own `sed', `awk', etc.
-would be invisible and genesis would fail (§2.5)."
+coreutils, git and the tools gc's bundled beads/dolt script runs by name."
   (let ((package (gascity-supervisor-configuration-package config)))
     (delete-duplicates
      (append
@@ -2363,21 +2125,14 @@ would be invisible and genesis would fail (§2.5)."
 
 (define (gascity-supervisor-tmp-directory config)
   "Return the private TMPDIR of the supervisor instance CONFIG,
-`<state-directory>/tmp', mode 0700: the activation creates it and prunes
-what is older than a week, and the programs that set the environment up
-create it too should it be missing."
+`<state-directory>/tmp', mode 0700."
   (gascity-file-name-append (gascity-supervisor-state-directory config)
                             "/tmp"))
 
 (define %gascity-resolved-environment
-  ;; A gexp lowering to the ordered alist of (NAME . VALUE) pairs that cannot
-  ;; be known before a process starts and must therefore be resolved there:
-  ;; the CA bundle variables (Shepherd's own value wins, otherwise the system
-  ;; bundle; git, gh, curl and Go each read a different one) and GUIX_LOCPATH
-  ;; (the system locale, when present).  The Shepherd environment list below
-  ;; and the `setenv' calls of the activation and provision programs both
-  ;; consume this one definition, so the supervisor and the programs that
-  ;; provision it cannot drift apart.
+  ;; A gexp lowering to the (NAME . VALUE) pairs resolved when a process
+  ;; starts: the CA bundle variables (git, gh, curl and Go each read a
+  ;; different one) and GUIX_LOCPATH.
   #~(let* ((bundle "/etc/ssl/certs/ca-certificates.crt")
            (file (or (getenv "SSL_CERT_FILE")
                      (and (file-exists? bundle) bundle)))
@@ -2398,11 +2153,8 @@ create it too should it be missing."
            '()))))
 
 (define %gascity-git-config-defaults
-  ;; Settings `gc' writes to the global git configuration when they are
-  ;; unset.  Its bundled bd lifecycle script runs `git config --global
-  ;; beads.role maintainer' at init and fails the init when that write fails,
-  ;; which it does when GIT_CONFIG_GLOBAL is a read-only store file.
-  ;; Declaring the value up front makes the write unnecessary.
+  ;; gc's bd script runs `git config --global beads.role maintainer' unless
+  ;; it is set, which fails when GIT_CONFIG_GLOBAL is read-only.
   "[beads]\n\trole = maintainer\n")
 
 (define (gascity-git-config-text git-config)
@@ -2424,12 +2176,9 @@ plus the settings `gc' would otherwise try to write there."
 (define (gascity-supervisor-static-environment config)
   "Return the ordered alist of the non-secret environment variables of the
 supervisor instance CONFIG whose values are known when the service is built:
-(NAME . VALUE) pairs, VALUE a string, a gexp or a file-like object.
-`gascity-supervisor-environment' (the Shepherd environment) and
-`gascity-supervisor-program-environment' (the `setenv' calls of the activation
-and provision programs) both render this alist and
-`%gascity-resolved-environment', so the supervisor and the programs that
-provision it always agree."
+(NAME . VALUE) pairs, VALUE a string, a gexp or a file-like object.  Both
+the Shepherd environment and the activation and provision programs use it,
+so they always agree."
   (let ((home (gascity-file-name->gexp
                (gascity-supervisor-home-directory config)))
         (user (gascity-supervisor-user-name config))
@@ -2442,24 +2191,16 @@ provision it always agree."
               (gascity-supervisor-tmp-directory config)))
         (git-config (gascity-supervisor-configuration-git-config config)))
     `(("HOME" . ,home)
-      ;; Shepherd starts the supervisor with this environment and nothing
-      ;; else, so the account's name has to be put back: git falls back to it
-      ;; for an identity, and Claude Code and other tools read it.
+      ;; Shepherd passes no other environment; git and agents read these.
       ("USER" . ,user)
       ("LOGNAME" . ,user)
-      ;; Dolt reads its global configuration (the commit author identity the
-      ;; activation materializes) from `$DOLT_ROOT_PATH/.dolt', so the
-      ;; variable stays pinned to the state directory even when the
-      ;; supervisor's HOME is that of the user it runs for.
+      ;; Keeps Dolt's global configuration in the state directory even when
+      ;; HOME is the user's own.
       ("DOLT_ROOT_PATH" . ,state)
       ("GC_HOME" . ,gc-home)
-      ;; Pin XDG_RUNTIME_DIR to `gc-home' so an isolated supervisor never
-      ;; touches the host socket (§16.2).
+      ;; So the supervisor never touches the host's runtime sockets.
       ("XDG_RUNTIME_DIR" . ,gc-home)
       ("GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL" . "1")
-      ;; The package bin directories, then `path-directories': a package
-      ;; always wins over a directory whose contents the service does not
-      ;; know.
       ("PATH" . ,#~(string-join
                     (list #$@(map (lambda (package)
                                     (file-append package "/bin"))
@@ -2485,9 +2226,7 @@ as a gexp lowering to the `NAME=value' string the Shepherd environment wants."
 
 (define (gascity-supervisor-extra-environment-names config)
   "Return the names the operator's `environment-variables' of the supervisor
-instance CONFIG set.  Such an entry replaces the service's own entry of the
-same name: an environment that held both would leave the winner to whichever
-duplicate each program happens to read first."
+instance CONFIG set; they replace the service's own entries of those names."
   (map gascity-environment-variable-name
        (gascity-supervisor-configuration-environment-variables config)))
 
@@ -2500,14 +2239,9 @@ supervisor instance CONFIG that its `environment-variables' do not override."
 
 (define (gascity-supervisor-environment config)
   "Return a gexp lowering to the Shepherd environment-variables list of the
-supervisor instance CONFIG: the entries of
-`gascity-supervisor-static-environment' (HOME, USER, LOGNAME, DOLT_ROOT_PATH,
-GC_HOME, XDG_RUNTIME_DIR, GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL, PATH, a
-private TMPDIR, GIT_TERMINAL_PROMPT=0 and GIT_CONFIG_GLOBAL when `git-config'
-is set), the entries resolved at startup (`%gascity-resolved-environment': the
-CA bundle variables and GUIX_LOCPATH), and the operator's non-secret
-`environment-variables'.  An `environment-variables' entry replaces the
-service's entry of the same name, so every name appears once."
+supervisor instance CONFIG: `gascity-supervisor-static-environment', the
+entries resolved at startup, and the operator's `environment-variables',
+which replace the service's entries of the same name."
   (let ((extra (gascity-supervisor-configuration-environment-variables config))
         (overridden (gascity-supervisor-extra-environment-names config)))
     #~(append
@@ -2534,57 +2268,42 @@ startup (`%gascity-resolved-environment'), the operator's
       (for-each (lambda (entry)
                   (setenv (car entry) (cdr entry)))
                 #$%gascity-resolved-environment)
-      ;; Last, so that they win, as they do in the supervisor's environment.
+      ;; Last, so that they win.
       (for-each (lambda (entry)
                   (let ((equals (string-index entry #\=)))
                     (setenv (substring entry 0 equals)
                             (substring entry (+ equals 1)))))
                 '#$(gascity-supervisor-configuration-environment-variables
                     config))
-      ;; A private TMPDIR, so the agents' temporary files never land in the
-      ;; shared /tmp.  The supervisor's environment points at it.
       (let ((tmp #$(gascity-file-name->gexp
                     (gascity-supervisor-tmp-directory config))))
         (mkdir-p tmp)
         (chmod tmp #o700))))
+
+
 ;;;
 ;;; Programs.
 ;;;
 
 (define* (gascity-supervisor-activation-program config #:key (chown? #t))
   "Return a Guile program, as a file-like object, that materializes the
-files of the supervisor instance CONFIG: it creates the state, log and
-gc-home directories and materializes each enabled city's `.gc/site.toml'
-(first, so a reload the new `city.toml' triggers sees the rig paths), its
-generated `city.toml' and `pack.toml', and its `files'/`rig-files' (removing
-what a previous generation installed and this one no longer declares), and
-each instance's `supervisor.toml'.  Unchanged files are left alone, so a
-reconfigure that changes nothing does not perturb a running controller.  For a
-running city whose files it did change, it re-syncs the imports
-(`install-packs?') and asks the controller for a soft reload
-(`soft-reload?'), neither of which can fail the activation.  It never runs `gc
-init' (that is the provision one-shot's job).
+files of the supervisor instance CONFIG: its directories, `supervisor.toml',
+and for each enabled city `.gc/site.toml', `city.toml', `pack.toml' and
+`files'/`rig-files'.  Unchanged files are left alone so a no-op reconfigure
+does not disturb a running controller; a running city whose files changed is
+re-synced and soft-reloaded.  It never runs `gc init'; provisioning does.
 
-When CHOWN? is true (the default) the program runs as root, which is what
-system activation does (§16.1).  Everything below the state directory is
-owned by the service user, and the agents that run as that user can plant
-symbolic links there, so root never writes below it: root only creates the
-state and log directories (refusing a symbolic link and a parent that is not
-root's), pre-creates the provision log, and then forks and drops privileges
-to the service user before it writes anything else.  The log directory stays
-root's, because Shepherd opens the supervisor's `#:log-file' as root and
-follows symbolic links.
-
-The Home activation passes CHOWN? #f: it runs as the user that owns the Home
-environment, so it writes everything in-process."
+When CHOWN? is true (system activation, as root), root only creates the
+state and log directories and the provision log, then drops privileges to
+the service user before writing anything below the state directory, where
+the agents could plant symbolic links.  The Home activation passes CHOWN? #f
+and writes everything as the user."
   (let ((user (gascity-supervisor-user-name config))
         (group (gascity-supervisor-group config))
         (state-directory (gascity-file-name->gexp
                           (gascity-supervisor-state-directory config)))
         (log-directory (gascity-file-name->gexp
                         (gascity-supervisor-log-directory config)))
-        (log-file (gascity-file-name->gexp
-                   (gascity-supervisor-log-file config)))
         (provision-log-file (gascity-file-name->gexp
                              (gascity-supervisor-provision-log-file config)))
         (gc-home (gascity-file-name->gexp (gascity-supervisor-gc-home config)))
@@ -2614,7 +2333,6 @@ environment, so it writes everything in-process."
            (define user #$user)
            (define group #$group)
 
-           ;; The `gc' executable, bound once.
            (define gc #$(file-append (gascity-supervisor-configuration-package
                                       config)
                                      "/bin/gc"))
@@ -2634,22 +2352,19 @@ environment, so it writes everything in-process."
              (chmod directory #o700))
 
            (define changed?
-             ;; Whether this activation changed a file of the city it is
-             ;; materializing; reset per city.
+             ;; Whether a file of the current city changed; reset per city.
              #f)
 
            (define (install-file file content mode)
-             ;; Write CONTENT to FILE unless it already holds it, and record
-             ;; whether it did.
              (let ((same? (and (file-exists? file)
                                (let ((old (call-with-input-file file
                                             get-string-all)))
                                  (string=? old content)))))
-               (unless same?
-                 (call-with-output-file file
-                   (lambda (port) (display content port)))
-                 (set! changed? #t))
-               (chmod file mode)))
+               (if same?
+                   (chmod file mode)
+                   (begin
+                     (gascity-write-file-atomically file content mode)
+                     (set! changed? #t)))))
 
            ;;
            ;; `files' and `rig-files': converge each root to its entries.
@@ -2665,8 +2380,7 @@ environment, so it writes everything in-process."
                (and st (stat:type st))))
 
            (define (directory? file)
-             ;; Whether FILE is a directory, following symbolic links (a
-             ;; store directory source is reached through one).
+             ;; Follows symbolic links, unlike `file-type'.
              (let ((st (stat file #f)))
                (and st (eq? 'directory (stat:type st)))))
 
@@ -2674,10 +2388,8 @@ environment, so it writes everything in-process."
              (call-with-input-file file get-bytevector-all #:binary #t))
 
            (define (converge-file file source)
-             ;; Make FILE a copy of SOURCE, mode 0755 when SOURCE is
-             ;; executable and 0644 otherwise.  A store file is read-only, so
-             ;; the copy is written to a temporary file and renamed into
-             ;; place; a file that already matches is left alone.
+             ;; Make FILE a copy of SOURCE, mode 0755 or 0644 after whether
+             ;; SOURCE is executable, unless it already matches.
              (let ((mode (if (zero? (logand (stat:perms (stat source)) #o111))
                              #o644
                              #o755)))
@@ -2722,9 +2434,8 @@ environment, so it writes everything in-process."
                 (symlink target file))))
 
            (define (expand-entries entries)
-             ;; Return ENTRIES with every directory source replaced by one
-             ;; entry per file below it, as (DESTINATION KIND SOURCE) lists,
-             ;; KIND being `file' or `symlink'.
+             ;; Replace every directory source in ENTRIES by one entry per
+             ;; file below it.
              (append-map
               (match-lambda
                 ((destination 'symlink target)
@@ -2770,16 +2481,12 @@ environment, so it writes everything in-process."
                  '()))
 
            (define (prune-directories directory root)
-             ;; Remove DIRECTORY and its parents up to, not including, ROOT
-             ;; while they are empty.
              (let loop ((directory directory))
                (when (and (string-prefix? (string-append root "/") directory)
                           (false-if-exception (rmdir directory)))
                  (loop (dirname directory)))))
 
            (define (converge-root root entries)
-             ;; Install ENTRIES below ROOT, then remove what the previous
-             ;; generation installed there and ENTRIES no longer declares.
              ;; Return the absolute file names of the removed entries.
              (let* ((expanded (remove reserved? (expand-entries entries)))
                     (manifest (string-append root "/" #$%gascity-files-manifest))
@@ -2819,9 +2526,8 @@ environment, so it writes everything in-process."
                  removed)))
 
            (define (remove-dangling-formula-links roots removed)
-             ;; `gc' stages `.beads/formulas/' as links to the winning file
-             ;; of each formula; a link to a file this activation removed
-             ;; would dangle until gc rebuilds the directory.
+             ;; gc links `.beads/formulas/' entries to formula files; drop
+             ;; the links to files this activation removed.
              (for-each
               (lambda (root)
                 (let ((directory (string-append root "/.beads/formulas")))
@@ -2841,12 +2547,9 @@ environment, so it writes everything in-process."
            (define environment-ready? #f)
 
            (define (update-running-city directory install-packs? soft-reload?)
-             ;; Bring the city in DIRECTORY up to date with the files this
-             ;; activation changed: re-sync its imports, then ask its
-             ;; controller for a soft reload, which accepts the config drift
-             ;; of open sessions instead of draining them (the session that
-             ;; drives this reconfigure may be one of them).  A city that was
-             ;; never provisioned is left to the provision one-shot.
+             ;; A soft reload keeps open sessions instead of draining them
+             ;; (the session driving this reconfigure may be one of them).
+             ;; A city that was never provisioned is left to provisioning.
              (when (and changed?
                         (file-exists? (string-append directory "/.gc/runtime"))
                         (or install-packs? soft-reload?))
@@ -2859,10 +2562,7 @@ environment, so it writes everything in-process."
                  (gascity-soft-reload gc directory warn))))
 
            (define (prune-tmp-directory directory)
-             ;; Remove what the agents left in the private TMPDIR more than
-             ;; a week ago, so it does not grow without bound on a machine
-             ;; that never reboots /tmp.  A younger file is never touched,
-             ;; and a failure to remove one is not fatal.
+             ;; Remove entries older than a week, ignoring failures.
              (define cutoff (- (current-time) (* 7 24 60 60)))
              (when (directory? directory)
                (for-each
@@ -2880,30 +2580,15 @@ environment, so it writes everything in-process."
 
            (define (materialize)
              (ensure-directory #$gc-home)
-             ;; The private TMPDIR and its aging, as the service user (the
-             ;; provision one-shot creates it too, but the activation owns
-             ;; the state directory and must not depend on genesis).
              (ensure-directory #$tmp-directory)
              (prune-tmp-directory #$tmp-directory)
 
              (install-file (string-append #$gc-home "/supervisor.toml")
                            #$supervisor-toml #o600)
 
-             ;; Dolt requires a commit author identity, and `gc init' of a
-             ;; managed bd store fails at genesis without one.  It reads
-             ;; `$DOLT_ROOT_PATH/.dolt/config_global.json' (pinned to the
-             ;; state directory).  Dolt keeps other settings in that file,
-             ;; its SQL server identity (`sqlserver.global.server_uuid')
-             ;; among them, so what the `dolt' record declares is
-             ;; merged into the file and never replaces it: a declared field
-             ;; or extra setting always wins, and an identity field left
-             ;; unset is only a default for a file that has no value for it.
-             ;; A file that already holds what it should (an operator- or
-             ;; sops-provided identity, when nothing is declared) is not
-             ;; touched, and one that is a symbolic link is never written.
+             ;; Merge the declared keys into Dolt's global configuration,
+             ;; which Dolt also writes to itself.
              (let ((dolt-config-file #$dolt-config-file))
-               ;; The service user owns the `.dolt' directory: Dolt writes
-               ;; its event/telemetry data to `<state>/.dolt/eventsData'.
                (ensure-directory (dirname dolt-config-file))
                (gascity-install-json-object
                 dolt-config-file '#$dolt-settings warn
@@ -2930,10 +2615,9 @@ environment, so it writes everything in-process."
                        #~(begin
                            (set! changed? #f)
                            (ensure-directory #$directory)
-                           ;; The site binding first: a controller reload that
-                           ;; the new city.toml triggers must already see the
-                           ;; paths of the rigs it declares, or it skips them
-                           ;; (and gc does not reload for a site.toml change).
+                           ;; site.toml first: the reload a new city.toml
+                           ;; triggers must already see the rig paths, and gc
+                           ;; does not reload for a site.toml change.
                            (ensure-directory (string-append #$directory "/.gc"))
                            (install-file (string-append #$directory
                                                         "/.gc/site.toml")
@@ -2973,13 +2657,8 @@ environment, so it writes everything in-process."
 
            #$(if chown?
                  #~(begin
-                     ;;
-                     ;; Root's part: only root-owned paths.
-                     ;;
-
+                     ;; Root only touches root-owned paths here.
                      (define account
-                       ;; The account exists by the time activation runs.
-                       ;; Without it, refuse rather than write as root.
                        (or (getpwnam user)
                            (fatal "no such user; not activating")))
 
@@ -2992,11 +2671,9 @@ environment, so it writes everything in-process."
                              (fatal "no such group ~a; not activating" group))))
 
                      (define (ensure-root-parents file)
-                       ;; Make sure only root may replace any entry on the
-                       ;; way to FILE: every existing ancestor is a real
-                       ;; (non-symlink) root-owned directory that is neither
-                       ;; group- nor world-writable, and root creates the
-                       ;; missing ones.
+                       ;; Ensure every ancestor of FILE is a real root-owned
+                       ;; directory nobody else can write, creating missing
+                       ;; ones.
                        (let loop ((components
                                    (string-tokenize (dirname file)
                                                     (char-set-complement
@@ -3017,9 +2694,8 @@ directory; refusing to manage ~a as root" directory file))))
                              (loop (cdr components) directory)))))
 
                      (define (secure-directory directory owner group mode)
-                       ;; Create DIRECTORY and give it to OWNER:GROUP with MODE
-                       ;; without ever following a symbolic link: the chown and
-                       ;; chmod go through a descriptor opened O_NOFOLLOW.
+                       ;; Create DIRECTORY and set its owner and mode without
+                       ;; following a symbolic link.
                        (ensure-root-parents directory)
                        (match (false-if-exception (lstat directory))
                          (#f (mkdir directory mode))
@@ -3033,21 +2709,9 @@ to touch it" directory (stat:type st))))
                          (chmod fd mode)
                          (close-fdes fd)))
 
-                     (define (remove-unsafe-file file)
-                       ;; FILE lives in the root-owned log directory, so only
-                       ;; root can create it now; drop anything a previous
-                       ;; generation (whose log directory the service user
-                       ;; owned) may have left there in its place.
-                       (match (false-if-exception (lstat file))
-                         (#f #t)
-                         (st (unless (and (eq? 'regular (stat:type st))
-                                          (= 1 (stat:nlink st)))
-                               (delete-file file)))))
-
                      (define (as-service-user thunk)
-                       ;; Run THUNK in a child process that has dropped every
-                       ;; privilege: no supplementary groups, then the
-                       ;; service user's group and user.
+                       ;; Run THUNK in a child process as the service user,
+                       ;; without supplementary groups.
                        (match (primitive-fork)
                          (0
                           (catch #t
@@ -3077,13 +2741,10 @@ failed (status ~a)" status)))))))
 
                      (secure-directory #$state-directory uid gid #o700)
                      ;; Shepherd opens the supervisor log as root, following
-                     ;; symbolic links, so the service user must not own the
-                     ;; directory it lives in.
+                     ;; symbolic links, so the service user must not own this.
                      (secure-directory #$log-directory 0 gid #o750)
-                     (remove-unsafe-file #$log-file)
-                     (remove-unsafe-file #$provision-log-file)
-                     ;; The provision one-shot runs as the service user and
-                     ;; appends to its own log, which root creates for it.
+                     ;; Provisioning runs as the service user and appends
+                     ;; to this log.
                      (let ((fd (open-fdes #$provision-log-file
                                           (logior O_WRONLY O_CREAT O_APPEND
                                                   O_NOFOLLOW O_CLOEXEC)
@@ -3100,24 +2761,15 @@ failed (status ~a)" status)))))))
 (define (gascity-supervisor-provision-program config)
   "Return a Guile program, as a file-like object, that provisions the
 supervisor instance CONFIG as the service user: for each enabled city it
-writes `.gc/site.toml', runs `gc init --file ... --preserve-existing
---no-start --skip-provider-readiness', and then flock-guarded
-read-merge-writes `<gc-home>/cities.toml', reloading a running supervisor when
-the registry changed.  On every run it then re-syncs the imports of each
-`install-packs?' city (`gascity-sync-packs'), without failing for it.  It
-performs no network access unless a city opts into `install-packs?'.
+writes `.gc/site.toml' and runs `gc init', then merges the cities into
+`<gc-home>/cities.toml' under its lock, reloading a running supervisor when
+the registry changed, and re-syncs the imports of `install-packs?' cities.
+It needs network access only for `install-packs?'.
 
-The run is idempotent.  `gc init' is *not* idempotent: a second run refuses
-with `gc init: already initialized' (exit code 2).  Because Shepherd forgets
-that a one-shot service already ran once it exits, every supervisor restart
-re-runs this program; the program therefore keeps a stamp of the exact
-generated inputs of the last successful run (`city.toml', `pack.toml', the
-`.gc/site.toml' it writes, the genesis / install-packs? / register?
-settings, and the `gc' package) under `<gc-home>/.gascity-provision-stamp'.
-A rerun whose inputs still match short-circuits; a reconfigure that changes
-any of them recomputes a different stamp and provisions again.  Exit code 2
-from `gc init' is also treated as success, so a system provisioned by an
-earlier generation (with no stamp yet) upgrades without a spurious failure."
+Every supervisor start re-runs this program, so it is idempotent: a stamp
+under `<gc-home>' records the inputs of the last successful run and a rerun
+with the same inputs does nothing.  The \"already initialized\" exit code 2
+of `gc init' counts as success."
   (let ((user (gascity-supervisor-user-name config))
         (gc-home (gascity-file-name->gexp (gascity-supervisor-gc-home config)))
         (gc (file-append (gascity-supervisor-configuration-package config)
@@ -3132,22 +2784,14 @@ earlier generation (with no stamp yet) upgrades without a spurious failure."
            (use-modules (guix build utils)
                         (guix build syscalls)
                         (ice-9 textual-ports)
-                        ;; The registry merge and the import/reload helpers,
-                        ;; shared with the top level.  This program cannot
-                        ;; import (r0man guix services gascity), which pulls
-                        ;; in the whole Guix package graph.
                         (r0man guix services gascity script)
                         (srfi srfi-1)
                         (srfi srfi-13))
 
-           ;; The `gc' executable, bound once.
            (define gc #$gc)
 
-           ;; The one-shot redirects its own diagnostics to the provision log
-           ;; (the log directory is owned by the service user): shepherd
-           ;; 0.10.x's `spawn-command', which the paired one-shot service uses
-           ;; so the supervisor only starts after genesis, has no `#:log-file'
-           ;; keyword.
+           ;; Shepherd's `spawn-command' has no `#:log-file', so redirect
+           ;; diagnostics to the provision log ourselves.
            (catch #t
              (lambda ()
                (let ((log-file #$(gascity-file-name->gexp
@@ -3176,10 +2820,9 @@ earlier generation (with no stamp yet) upgrades without a spurious failure."
                                (let ((old (call-with-input-file file
                                             get-string-all)))
                                  (string=? old content)))))
-               (unless same?
-                 (call-with-output-file file
-                   (lambda (port) (display content port))))
-               (chmod file mode)))
+               (if same?
+                   (chmod file mode)
+                   (gascity-write-file-atomically file content mode))))
 
            #$(gascity-supervisor-program-environment config)
 
@@ -3202,15 +2845,6 @@ earlier generation (with no stamp yet) upgrades without a spurious failure."
                                 (cons (list-ref entry 0) (list-ref entry 5))))
                          city-entries))
 
-           ;; Idempotency: Shepherd forgets that a one-shot service already
-           ;; ran as soon as it exits, so every `herd start gascity-supervisor'
-           ;; re-runs this program, and `gc init' refuses a second run with
-           ;; exit code 2 ("gc init: already initialized").  Persist a stamp of
-           ;; the exact generated inputs of a successful run; a rerun whose
-           ;; inputs still match short-circuits.  A reconfigure changes the
-           ;; generated city.toml / pack.toml / site.toml or the genesis /
-           ;; install-packs? / register? settings, so its stamp differs and
-           ;; provisioning runs again.
            (define stamp-file
              #$(gascity-file-name->gexp
                 (gascity-supervisor-provision-stamp-file config)))
@@ -3233,11 +2867,8 @@ earlier generation (with no stamp yet) upgrades without a spurious failure."
                 "genesis " (if genesis? "yes" "no") "\n"
                 "install-packs " (if install-packs? "yes" "no") "\n"
                 "register " (if register? "yes" "no") "\n"
-                ;; The generated city.toml/pack.toml are materialized by the
-                ;; activation *before* this program runs, so reading them here
-                ;; keys the stamp on the desired inputs.  The site.toml is
-                ;; written by this program, so use the generated text rather
-                ;; than the previous on-disk copy.
+                ;; The activation has already written city.toml and
+                ;; pack.toml; site.toml is written below, so use its text.
                 "city.toml\n"
                 (read-file (string-append directory "/city.toml")) "\n"
                 "pack.toml\n"
@@ -3250,9 +2881,7 @@ earlier generation (with no stamp yet) upgrades without a spurious failure."
                                    (map city-manifest city-entries))))
 
            (define (city-provisioned? entry)
-             ;; The site binding is written for every city; genesis adds the
-             ;; runtime scaffold.  Check both, so a wiped `.gc' re-provisions
-             ;; even though the stamp still matches.
+             ;; So that a wiped `.gc' is provisioned again despite the stamp.
              (let ((directory (list-ref entry 0)))
                (and (file-exists?
                      (string-append directory "/.gc/site.toml"))
@@ -3264,9 +2893,7 @@ earlier generation (with no stamp yet) upgrades without a spurious failure."
                                              "/.gc/events.jsonl")))))))
 
            (define (registry-provisioned?)
-             ;; The registry must exist and already contain the declared set;
-             ;; otherwise the merge below must run to restore a manually
-             ;; truncated or deleted file.
+             ;; So that a deleted or truncated registry is restored.
              (if (null? registry-entries)
                  #t
                  (and (file-exists? registry)
@@ -3281,21 +2908,13 @@ earlier generation (with no stamp yet) upgrades without a spurious failure."
                   (registry-provisioned?)))
 
            (define (already-initialized? status)
-             ;; `gc init' exits 2 when the runtime scaffold already exists
-             ;; (`initExitAlreadyInitialized'): the idempotent rerun case.
              (let ((code (status:exit-val status)))
                (and (integer? code) (= code 2))))
 
            (define (adopt-store? directory)
-             ;; A split-storage city keeps its sessions, mail and workflows
-             ;; in `.gc/store', and a `gc' that knows such stores refuses to
-             ;; initialize a directory that holds one, lest a new city serve
-             ;; an old one's state.  It only gets that far when the runtime
-             ;; scaffold is gone (otherwise it answers "already
-             ;; initialized"), and then the city declared for this directory
-             ;; is the one the store belongs to, so genesis adopts it.  An
-             ;; older `gc' (the stable package) has neither the refusal nor
-             ;; the flag, and fails on a flag it does not know: ask it.
+             ;; gc refuses to initialize over an existing `.gc/store' unless
+             ;; told to adopt it.  The store belongs to the city declared
+             ;; here, so adopt it when the `gc' supports the flag.
              (and (file-exists? (string-append directory "/.gc/store"))
                   (not (file-exists?
                         (string-append directory "/.gc/runtime")))
@@ -3339,10 +2958,8 @@ but no runtime scaffold; initializing over it with --adopt-store" directory)
                                       (already-initialized? status))
                             (fail "gc init failed for city ~a (exit ~a)"
                                   name (status:exit-val status))))
-                        ;; `gc init' rewrites the workspace identity of the
-                        ;; site binding: it names the city after its
-                        ;; directory, whatever the binding said.  Put the
-                        ;; declared one back.
+                        ;; `gc init' renames the city after its directory in
+                        ;; site.toml; restore the declared identity.
                         (install-file (string-append directory "/.gc/site.toml")
                                       site #o600))))
                   city-entries)
@@ -3365,15 +2982,14 @@ but no runtime scaffold; initializing over it with --adopt-store" directory)
                               (merged (gascity-cities-toml-merge
                                        current registry-entries)))
                          (unless (string=? current merged)
-                           (let ((temporary (string-append registry ".tmp")))
-                             (call-with-output-file temporary
-                               (lambda (port) (display merged port)))
-                             (chmod temporary #o600)
-                             (rename-file temporary registry))))
+                           (gascity-write-file-atomically registry merged
+                                                          #o600)))
                        (flock (fileno lock-port) LOCK_UN)
                        (close-port lock-port))
-                     ;; Best-effort, non-fatal: only a running supervisor
-                     ;; reloads.
+                     ;; Best effort; only a running supervisor reloads.
+                     ;; gc puts its socket under $XDG_RUNTIME_DIR/gc when
+                     ;; GC_HOME is ~/.gc, and directly under GC_HOME when
+                     ;; GC_HOME is anywhere else.
                      (when (any file-exists?
                                 (list (string-append #$gc-home
                                                      "/gc/supervisor.sock")
@@ -3385,10 +3001,8 @@ but no runtime scaffold; initializing over it with --adopt-store" directory)
                  (install-file stamp-file manifest #o600)
                  (log "provisioning complete")))
 
-           ;; Every run, stamp or not: the imports of an `install-packs?' city
-           ;; must match its declaration before the supervisor loads it, and
-           ;; `gc import check' tells without the network.  A failure leaves
-           ;; that city down and the others running, so it is not fatal.
+           ;; On every run, so imports match before the supervisor loads the
+           ;; city.  Not fatal: a failure only leaves that city down.
            (for-each (lambda (entry)
                        (let ((directory (list-ref entry 0)))
                          (when (and (list-ref entry 3)
@@ -3401,13 +3015,9 @@ but no runtime scaffold; initializing over it with --adopt-store" directory)
   "Return a Guile program, as a file-like object, that loads the dotenv
 `secrets-file' of the supervisor instance CONFIG into its environment (mode
 0600, owned by the service user, or a decrypted path such as a sops-guix
-output) and then execs `gc supervisor run'.  No secret is embedded in the
-service gexp: only the file's keys reach the process environment (§16.17).
-
-The program takes the secrets file and the default secrets file as its two
-arguments (see `gascity-supervisor-command'): they may be runtime file
-names, which Shepherd resolves in the environment of the account, while this
-program runs in the reduced environment of the supervisor."
+output) and then execs `gc supervisor run', so no secret enters the store.
+It takes the secrets file and the default secrets file as arguments, since
+they may be runtime file names that Shepherd resolves."
   (let ((package (gascity-supervisor-configuration-package config)))
     (program-file
      "gascity-supervisor"
@@ -3451,9 +3061,8 @@ program runs in the reduced environment of the supervisor."
                  value))
 
            (define (parse-line line)
-             ;; A single-line subset of Gas City's processenv.ParseEnvFile:
-             ;; KEY=VALUE per line, '#' comments, an optional leading "export",
-             ;; and one layer of matching surrounding quotes.
+             ;; The subset of gc's env file format: KEY=VALUE, `#' comments,
+             ;; an optional "export" and one layer of matching quotes.
              (let ((line (string-trim-both line)))
                (cond
                 ((or (string-null? line) (char=? (string-ref line 0) #\#)) #f)
@@ -3484,11 +3093,8 @@ program runs in the reduced environment of the supervisor."
              (log "loading secrets from ~a" secrets-file)
              (load-secrets secrets-file))
             ((string=? secrets-file default-secrets-file)
-             ;; Materialize the default secrets file 0600, owned by the user
-             ;; (this program runs as the service user).  A $VAR reference
-             ;; then resolves to an empty value instead of failing.  An
-             ;; override, such as a decrypted sops file, is left to its
-             ;; provider.
+             ;; An empty default file lets $VAR references resolve to empty
+             ;; values; a non-default file is left to its provider.
              (log "creating empty secrets file ~a" default-secrets-file)
              (mkdir-p (dirname default-secrets-file))
              (call-with-output-file default-secrets-file (lambda (port) #t))
@@ -3496,10 +3102,8 @@ program runs in the reduced environment of the supervisor."
             (else
              (log "secrets file ~a does not exist; continuing" secrets-file)))
 
-           ;; GC_SUPERVISOR_ENV is inherited from the service environment and
-           ;; left untouched: it is the allowlist `gc' consults when it
-           ;; forwards non-GC_ variables to spawned agent sessions, so a
-           ;; secret reaches agents only when named there (§16.17).
+           ;; A secret reaches agent sessions only when GC_SUPERVISOR_ENV,
+           ;; gc's allowlist of forwarded variables, names it.
            (execl #$(file-append package "/bin/gc") "gc" "supervisor" "run"))))))
 
 
@@ -3521,13 +3125,10 @@ them."
 (define (gascity-supervisor-provision-log-file config)
   "Return the log file of the provision one-shot of the supervisor instance
 CONFIG."
-  (let ((id (gascity-supervisor-configuration-id config)))
-    (gascity-file-name-append (gascity-supervisor-log-directory config)
-                              "/supervisor"
-                              (if (and (string? id) (not (string-null? id)))
-                                  (string-append "-" id)
-                                  "")
-                              "-provision.log")))
+  (gascity-file-name-append (gascity-supervisor-log-directory config)
+                            "/supervisor"
+                            (gascity-supervisor-id-suffix config)
+                            "-provision.log"))
 
 (define (gascity-supervisor-provision-stamp-file config)
   "Return the file where the provision one-shot of the supervisor instance
@@ -3537,12 +3138,8 @@ CONFIG records the generated inputs of its last successful run."
 
 (define (gascity-supervisor-provision-shepherd-service config)
   "Return the one-shot Shepherd service of the supervisor instance CONFIG:
-it runs the provision program as the service user and waits for it.
-
-`spawn-command' with `#:user'/`#:group' waits for the process to exit and
-runs it as the service user, unlike `make-forkexec-constructor', which would
-return before genesis finished and let the supervisor start too early
-(following `postgresql-role-shepherd-service')."
+it runs the provision program as the service user and waits for it to exit,
+so the supervisor does not start before genesis has finished."
   (let ((user (gascity-supervisor-user config))
         (group (gascity-supervisor-group config)))
     (shepherd-service
@@ -3604,13 +3201,10 @@ requires it."
   "Return the accounts and groups of the supervisor instances of VALUE: one
 system account per distinct user whose instances create it (see
 `create-account?'), with the state directory of its first instance as home,
-and one system group per distinct group such an account references.  An
-instance whose `create-account?' is #f expects the operator to have declared
-its user and groups; when instances share a user, one instance asking for
-the account is enough.  Instances may share a user: the account's primary
-group is that of its first instance and its supplementary groups are the
-union of the groups of all its instances (so a user serving an instance with
-a distinct `group' still reaches that group).  Root is left to the operator."
+and one system group per distinct group such an account references.  A
+shared account's primary group is that of its first instance and its
+supplementary groups are those of the others.  Root is left to the
+operator."
   (define configs
     (gascity-supervisor-configurations value))
 
@@ -3631,9 +3225,8 @@ a distinct `group' still reaches that group).  Root is left to the operator."
                    (any creates-account? (instances-of user))))
             users))
 
-  ;; Declare only the groups an account the service creates references: a
-  ;; group the operator has already declared (the `users' of a #f instance,
-  ;; say) must not be duplicated either.
+  ;; Only the groups of created accounts, so as not to duplicate a group the
+  ;; operator declares.
   (define created-groups
     (delete "root"
             (delete-duplicates
@@ -3642,9 +3235,7 @@ a distinct `group' still reaches that group).  Root is left to the operator."
                                 (instances-of user)))
                          created-users))))
 
-  ;; Instances that share a user share every credential that user can read
-  ;; (token files, the secrets file, Claude Code's login): give each city
-  ;; that should have its own identity a user of its own.
+  ;; Instances that share a user share every credential it can read.
   (for-each (lambda (user)
               (let ((instances (instances-of user)))
                 (when (> (length instances) 1)
@@ -3657,36 +3248,30 @@ user ~s and share its credentials~%")
    (map (lambda (name)
           (user-group (name name) (system? #t)))
         created-groups)
-   (filter-map
+   (map
     (lambda (user)
-      (and (member user created-users)
-           (let* ((instances (instances-of user))
-                  (first (car instances))
-                  (group (gascity-supervisor-group first)))
-             (user-account
-              (name user)
-              (group group)
-              (supplementary-groups
-               (delete group
-                       (delete-duplicates
-                        (map gascity-supervisor-group instances))))
-              (system? #t)
-              (comment "Gas City supervisor")
-              (home-directory (gascity-supervisor-state-directory first))
-              ;; A real shell, not `nologin': gascity runs every agent in a tmux
-              ;; session, and tmux's `default-shell' falls back to the account's
-              ;; login shell.  With `nologin' each pane command dies with "This
-              ;; account is currently not available." (exit 1), so no agent
-              ;; ever starts.  The account still has no password and cannot be
-              ;; logged into interactively.
-              (shell (file-append bash "/bin/bash"))))))
-    users)))
+      (let* ((instances (instances-of user))
+             (first (car instances))
+             (group (gascity-supervisor-group first)))
+        (user-account
+         (name user)
+         (group group)
+         (supplementary-groups
+          (delete group
+                  (delete-duplicates
+                   (map gascity-supervisor-group instances))))
+         (system? #t)
+         (comment "Gas City supervisor")
+         (home-directory (gascity-supervisor-state-directory first))
+         ;; Not `nologin': agents run in tmux, which uses the login shell.
+         ;; The account still has no password.
+         (shell (file-append bash "/bin/bash")))))
+    created-users)))
 
 (define (gascity-supervisor-activation value)
   "Return the activation gexp of VALUE: run each instance's activation
-program as root (the activation service runs as root).  An instance whose
-activation fails or refuses an unsafe path is reported and skipped, so it
-cannot abort the activation of the rest of the system at boot."
+program as root.  A failing instance is reported and skipped, so it cannot
+abort the activation of the rest of the system."
   (define configs
     (gascity-supervisor-configurations value))
   #~(begin

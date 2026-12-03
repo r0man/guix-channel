@@ -1,17 +1,6 @@
-# Build every module and run the unit tests (including the schema drift check
-# that `make check' performs) in the channel's own development environment.
-#
-# The job needs a runner with GNU Guix installed: the test suite imports
-# (guix ...) and (nonguix ...) modules and the environment comes from
-# ./guix.scm.  The runners behind the other workflows in this repository are
-# VM runners without Guix, so this workflow is manual-only until a
-# Guix-enabled runner (or a Guix container image) is registered.  Trigger it
-# with:
-#
-#   gh workflow run check.yml
-#
-# Once a Guix runner exists, add `push: branches: [main]` and
-# `pull_request: {}` to the `on` section below.
+# Build and test the channel in its development environment (./guix.scm).
+# Needs a runner with GNU Guix; manual-only (`gh workflow run check.yml')
+# until one is registered, then add push and pull_request triggers.
 name: check
 'on':
   workflow_dispatch: {}
@@ -31,9 +20,7 @@ jobs:
         run: guix --version
       - name: Build and test (make check, schema drift, gc validation)
         run: |
-          # Build gc and fetch its source with the runner's guix: the guix
-          # of the development shell may be another revision and would
-          # build them from scratch.
+          # Use the runner's guix; the shell's may be another revision.
           GASCITY_GC="$(guix build -L modules gascity-next)/bin/gc"
           GASCITY_SOURCE="$(guix build -L modules -S gascity-next)"
           export GASCITY_GC GASCITY_SOURCE
