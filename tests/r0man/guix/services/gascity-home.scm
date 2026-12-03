@@ -1,8 +1,4 @@
-;;; Unit tests for the Home Gas City service: the home path defaults, the
-;;; validation of the service value, the suffixed Home Shepherd service names
-;;; and their requirements, the activation that creates the state directory,
-;;; and the mapping of a system service value to the Home service type.
-;;; Nothing is built or booted.
+;;; Unit tests for the Home Gas City service.  Nothing is built or booted.
 
 (define-module (test-r0man-guix-services-gascity-home)
   #:use-module (gnu home services)
@@ -13,11 +9,11 @@
   #:use-module (guix gexp)
   #:use-module (r0man guix home services gascity)
   #:use-module (r0man guix services gascity)
+  #:use-module (tests r0man guix services gascity-test-support)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-34)
   #:use-module (srfi srfi-64))
 
-;; The extension procedures are private; reach them directly.
 (define home-shepherd-services
   (@@ (r0man guix home services gascity)
       home-gascity-supervisor-shepherd-services))
@@ -26,39 +22,12 @@
       home-gascity-supervisor-activation))
 
 (define (supervisor . fields)
-  ;; Shorthand for a supervisor configuration.  A single instance does not
-  ;; have to set a port, so default to the one Gas City uses.
   (apply (lambda* (#:key (id #f) (port 8372) (state-directory 'unset)
                    (cities '()))
            (gascity-supervisor-configuration
             (id id) (port port) (state-directory state-directory)
             (cities cities)))
          fields))
-
-(define (error-message thunk)
-  "Call THUNK and return the text of the formatted message it raises, or #f
-if it returns normally."
-  (guard (c ((formatted-message? c)
-             (apply format #f (formatted-message-string c)
-                    (formatted-message-arguments c))))
-    (thunk)
-    #f))
-
-(define (with-environment bindings thunk)
-  "Call THUNK with BINDINGS, a list of (NAME . VALUE), in the environment.
-A #f VALUE unsets NAME.  The previous environment is restored afterwards."
-  (define names (map car bindings))
-  (define saved (map (lambda (name) (cons name (getenv name))) names))
-  (define (apply-bindings bindings)
-    (for-each (lambda (binding)
-                (if (cdr binding)
-                    (setenv (car binding) (cdr binding))
-                    (unsetenv (car binding))))
-              bindings))
-  (dynamic-wind
-    (lambda () (apply-bindings bindings))
-    thunk
-    (lambda () (apply-bindings saved))))
 
 (define (service-named name services)
   (find (lambda (service)
@@ -74,17 +43,14 @@ A #f VALUE unsets NAME.  The previous environment is restored afterwards."
 ;;;
 ;;; Home path defaults.
 ;;;
-;;; The Home paths are runtime file names: they are resolved where the
-;;; service runs, from the account's passwd entry and XDG_STATE_HOME, and
-;;; never from the environment of whoever builds the Home environment.
+;;; Home paths are resolved where the service runs, never in the environment
+;;; of whoever builds the Home environment.
 
 (define %home
-  ;; The home directory of the account the tests run as, which is what a
-  ;; runtime home file name resolves to.
   (passwd:dir (getpwuid (getuid))))
 
 (define %builder-environment
-  ;; The environment of an account that builds a home for another one.
+  ;; An account building a home for another one.
   '(("HOME" . "/home/builder") ("XDG_STATE_HOME" . "/builder-state")))
 
 (define (resolve name)
@@ -101,12 +67,9 @@ environment, as the process that uses it would."
 (define (deep-string thing)
   "Return the approximate source of THING, a gexp, a program file or a
 structure holding them, with every nested gexp and program file expanded."
-  (format #f "~s"
-          (let deep ((thing thing))
-            (cond ((gexp? thing) (deep (gexp->approximate-sexp thing)))
-                  ((program-file? thing) (deep (program-file-gexp thing)))
-                  ((pair? thing) (cons (deep (car thing)) (deep (cdr thing))))
-                  (else thing)))))
+  (format #f "~s" (approximate-deeply thing
+                                     #:placeholder #f
+                                     #:expand-program-files? #t)))
 
 (define (default-config)
   (home-gascity-supervisor-configuration (gascity-supervisor-configuration)))
@@ -244,8 +207,6 @@ structure holding them, with every nested gexp and program file expanded."
          (string=? %home (eval (gexp->approximate-sexp home)
                                (current-module))))))
 
-;; The point of the runtime file names: building the home as another account
-;; leaves no trace of that account's paths in what the home runs.
 (test-assert "the builder's HOME and XDG_STATE_HOME do not leak into the home"
   (with-environment %builder-environment
     (lambda ()
@@ -355,13 +316,9 @@ structure holding them, with every nested gexp and program file expanded."
    (service-named 'home-gascity-provision
                   (home-shepherd-services (list (supervisor))))))
 
-;; The Home supervisor runs as the user that owns the Home environment, so
-;; its USER and LOGNAME name that user, whatever the `user' field says and
-;; whoever builds the home: the name is looked up where the supervisor starts.
 (test-equal "USER and LOGNAME are looked up when the Home supervisor starts"
   (let ((me (passwd:name (getpwuid (getuid)))))
     (list 'current '(passwd:name (getpwuid (getuid))) me me))
-  ;; The builder's environment must not leak in.
   (with-environment '(("USER" . "builder") ("LOGNAME" . "builder"))
     (lambda ()
       (let* ((config (car (home-gascity-supervisor-configurations
@@ -377,17 +334,10 @@ structure holding them, with every nested gexp and program file expanded."
                     (current-module)))))))
 
 (test-assert "the Home Shepherd environment computes USER and LOGNAME itself"
-  (let ((source (format #f "~s"
-                        (let deep ((thing (shepherd-service-start
-                                           (service-named
-                                            'home-gascity-supervisor
-                                            (home-shepherd-services
-                                             (list (supervisor)))))))
-                          (cond ((gexp? thing)
-                                 (deep (gexp->approximate-sexp thing)))
-                                ((pair? thing)
-                                 (cons (deep (car thing)) (deep (cdr thing))))
-                                (else thing))))))
+  (let ((source (deep-string
+                 (shepherd-service-start
+                  (service-named 'home-gascity-supervisor
+                                 (home-shepherd-services (list (supervisor))))))))
     (and (string-contains
           source
           "(string-append \"USER\" \"=\" (passwd:name (getpwuid (getuid))))")
@@ -422,15 +372,7 @@ structure holding them, with every nested gexp and program file expanded."
 ;;;
 ;;; System to Home service mapping.
 ;;;
-;;; Guix does not map the services of a Home environment through
-;;; 'system->home-service-type' (see (gnu home services)); the mapping is
-;;; applied to the extension targets of a system service type, and
-;;; 'system->home-service-type' is the documented mapping API.  The entry
-;;; 'gascity-service-type => home-gascity-service-type' makes a system
-;;; service type that extends the system Gas City service derive to the Home
-;;; service type.
 
-;; A stand-in for such a service type.
 (define gascity-container-service-type
   (service-type
    (name 'gascity-container)

@@ -19,24 +19,14 @@
 
 ;;; Commentary:
 ;;;
-;;; The hand-written records for the HTTP-facing tables of `city.toml' and
-;;; `pack.toml': workspace services (`[[service]]'), the HTTP API (`[api]'),
-;;; chat sessions (`[chat_sessions]'), external messaging (`[extmsg]'), mail
-;;; (`[mail]'), the usage sink (`[usage]'), inbound webhooks (`[[webhook]]')
-;;; and the operator's webhook policy (`[webhooks]').
+;;; Records for the HTTP-facing tables of `city.toml' and `pack.toml':
+;;; `[[service]]', `[api]', `[chat_sessions]', `[extmsg]', `[mail]',
+;;; `[usage]', `[[webhook]]' and `[webhooks]'.  The conventions are described
+;;; in `(r0man guix services gascity fields)'.
 ;;;
-;;; The conventions and the serializer helpers are documented in
-;;; `(r0man guix services gascity fields)'.  On top of them, the `->toml'
-;;; procedures here check what `gc' itself rejects when it loads the
-;;; configuration (`ValidateServices' and `ValidateWebhooks' in gc's
-;;; internal/config), so that a typo fails when the system is built and not
-;;; when the supervisor starts.
-;;;
-;;; No field of this module holds a secret.  A webhook's HMAC key, Discord
-;;; public key or bearer token is named by an environment variable
-;;; (`secret-env', `bearer-env') that the supervisor resolves; the grant
-;;; verification keys of `[api]' and the JWT trust anchors of `[webhooks]' are
-;;; public material.
+;;; No field here holds a secret: webhook keys and bearer tokens are named by
+;;; environment variables (`secret-env', `bearer-env'), and the verification
+;;; keys of `[api]' and the JWT trust anchors of `[webhooks]' are public.
 ;;;
 ;;; Code:
 
@@ -236,9 +226,6 @@
 ;;; Validation helpers.
 ;;;
 
-;; The shared validators live in `(r0man guix services gascity fields)'.
-;; What is left here is specific to the names gc mounts as URL path segments.
-
 (define (gascity-validate-mount-name record value)
   "Raise unless VALUE, the `name' of RECORD, is a valid mount name."
   (gascity-validate-required-string record "name" value)
@@ -265,12 +252,11 @@ got ~s")
   ;; "direct".
   (visibility        gascity-service-publication-configuration-visibility
                      (default 'unset))
-  ;; String: a single DNS label for the published URL.  Unset: derived from
-  ;; the name of the service or webhook.
+  ;; A single DNS label for the published URL.  Unset: derived from the
+  ;; name.
   (hostname          gascity-service-publication-configuration-hostname
                      (default 'unset))
-  ;; Boolean: permit websocket upgrades on the published route.  Unset:
-  ;; false.
+  ;; Permit websocket upgrades on the published route.
   (allow-websockets? gascity-service-publication-configuration-allow-websockets?
                      (default 'unset)))
 
@@ -301,8 +287,8 @@ got ~s")
   gascity-service-workflow-configuration
   make-gascity-service-workflow-configuration
   gascity-service-workflow-configuration?
-  ;; String: the built-in workflow handler.  Required by gc for a service of
-  ;; kind "workflow"; there is no default.
+  ;; The built-in workflow handler; required for a service of kind
+  ;; "workflow".
   (contract gascity-service-workflow-configuration-contract
             (default 'unset)))
 
@@ -319,13 +305,11 @@ got ~s")
   gascity-service-process-configuration
   make-gascity-service-process-configuration
   gascity-service-process-configuration?
-  ;; List of strings or gexps: the argv of the process, not a shell command
-  ;; line; an element may be a gexp such as (file-append package "/bin/x").
-  ;; Required by gc for a service of kind "proxy_process".
+  ;; The argv of the process (not a shell command line), whose elements may
+  ;; be gexps; required for a service of kind "proxy_process".
   (command     gascity-service-process-configuration-command
                (default 'unset))
-  ;; String: a URL path probed on the local listener before the service is
-  ;; marked ready.  Unset: no health probe.
+  ;; A URL path probed before the service is marked ready.
   (health-path gascity-service-process-configuration-health-path
                (default 'unset)))
 
@@ -354,8 +338,7 @@ of strings and gexps."
   gascity-service-configuration
   make-gascity-service-configuration
   gascity-service-configuration?
-  ;; String, required: the unique service name and mount segment,
-  ;; `[a-zA-Z0-9][a-zA-Z0-9_-]*'.
+  ;; The unique service name and mount segment, `[a-zA-Z0-9][a-zA-Z0-9_-]*'.
   (name         gascity-service-configuration-name)
   ;; "workflow" (needs `workflow') or "proxy_process" (needs `process').
   ;; Unset: "workflow".
@@ -365,18 +348,16 @@ of strings and gexps."
   ;; a public service).  Unset: "private".
   (publish-mode gascity-service-configuration-publish-mode
                 (default 'unset))
-  ;; String: the service's state directory, relative to the city and below
-  ;; .gc/services/.  Unset: .gc/services/NAME.
+  ;; The state directory, relative to the city and below .gc/services/.
+  ;; Unset: .gc/services/NAME.
   (state-root   gascity-service-configuration-state-root
                 (default 'unset))
-  ;; A <gascity-service-publication-configuration>.  Unset: not published
-  ;; beyond what `publish-mode' implies.
   (publication  gascity-service-configuration-publication
                 (default 'unset))
-  ;; A <gascity-service-workflow-configuration>, for kind "workflow".
+  ;; For kind "workflow".
   (workflow     gascity-service-configuration-workflow
                 (default 'unset))
-  ;; A <gascity-service-process-configuration>, for kind "proxy_process".
+  ;; For kind "proxy_process".
   (process      gascity-service-configuration-process
                 (default 'unset)))
 
@@ -405,8 +386,7 @@ when FILE-NAME is absolute or climbs above its starting directory."
          (equal? (take components 2) '(".gc" "services")))))
 
 (define %gascity-workflow-contracts
-  ;; The workflow contracts this gc registers
-  ;; (internal/workspacesvc/workflow_*.go); it refuses any other.
+  ;; The workflow contracts gc registers; it refuses any other.
   '("gc.healthz.v1"))
 
 (define (gascity-service-configuration->toml config)
@@ -490,41 +470,35 @@ visibility of 'publication' to be 'unset or \"public\"")
   gascity-api-configuration
   make-gascity-api-configuration
   gascity-api-configuration?
-  ;; Integer: the TCP port.  Unset: 9443; 0 disables the API server.
+  ;; Unset: 9443; 0 disables the API server.
   (port                        gascity-api-configuration-port
                                (default 'unset))
-  ;; String: the address to listen on.  Unset: "127.0.0.1".
+  ;; Unset: "127.0.0.1".
   (bind                        gascity-api-configuration-bind
                                (default 'unset))
-  ;; Boolean: allow mutations although `bind' is not a loopback address,
-  ;; where the API is otherwise read-only.  Unset: false.
+  ;; Allow mutations although `bind' is not a loopback address, where the
+  ;; API is otherwise read-only.
   (allow-mutations?            gascity-api-configuration-allow-mutations?
                                (default 'unset))
-  ;; String: the public keys that verify signed write grants, one or more
-  ;; comma-separated "KID:BASE64-ED25519-PUBLIC-KEY" entries.  These are
-  ;; public keys, not secrets, and are written literally.  When set, every
-  ;; mutation of a registered city needs a grant.  The environment variable
-  ;; GC_CITY_WRITE_PUBKEY overrides it.  Unset: writes are not gated.
+  ;; Public keys that verify signed write grants, as comma-separated
+  ;; "KID:BASE64-ED25519-PUBLIC-KEY" entries.  When set, every mutation of a
+  ;; registered city needs a grant.  GC_CITY_WRITE_PUBKEY overrides it.
   (write-auth-verify-key       gascity-api-configuration-write-auth-verify-key
                                (default 'unset))
-  ;; Boolean: make a missing `write-auth-verify-key' a startup error instead
-  ;; of an open write plane.  Unset: false.
+  ;; Make a missing `write-auth-verify-key' a startup error instead of an
+  ;; open write plane.
   (write-auth-required?        gascity-api-configuration-write-auth-required?
                                (default 'unset))
-  ;; Boolean: acknowledge a non-loopback `bind' with `allow-mutations?' and
-  ;; no write verification key, which gc otherwise refuses to start with.
-  ;; Unset: false.
+  ;; Acknowledge a non-loopback `bind' with `allow-mutations?' and no write
+  ;; verification key, which gc otherwise refuses to start with.
   (write-auth-allow-unverified?
    gascity-api-configuration-write-auth-allow-unverified?
    (default 'unset))
-  ;; String: the public keys that verify signed read grants, in the format
-  ;; of `write-auth-verify-key'; public keys, written literally.  The
-  ;; environment variable GC_CITY_READ_PUBKEY overrides it.  Unset: reads of
-  ;; /v0/city/NAME are not gated.
+  ;; Public keys that verify signed read grants of /v0/city/NAME, in the
+  ;; format of `write-auth-verify-key'.  GC_CITY_READ_PUBKEY overrides it.
   (read-auth-verify-key        gascity-api-configuration-read-auth-verify-key
                                (default 'unset))
-  ;; Boolean: make a missing `read-auth-verify-key' a startup error.  Unset:
-  ;; false.
+  ;; Make a missing `read-auth-verify-key' a startup error.
   (read-auth-required?         gascity-api-configuration-read-auth-required?
                                (default 'unset)))
 
@@ -554,12 +528,12 @@ visibility of 'publication' to be 'unset or \"public\"")
   gascity-chat-sessions-configuration
   make-gascity-chat-sessions-configuration
   gascity-chat-sessions-configuration?
-  ;; Go duration string ("30m", "1h"): how long a detached chat session may
-  ;; idle before it is suspended.  Unset or "0": never.
+  ;; How long a detached chat session may idle before it is suspended.
+  ;; Unset or "0": never.
   (idle-timeout gascity-chat-sessions-configuration-idle-timeout
                 (default 'unset))
-  ;; Go duration string: how long a newly created manual session is protected
-  ;; from idle sleep.  Unset: "10m"; "0" disables the protection.
+  ;; How long a new manual session is protected from idle sleep.  Unset:
+  ;; "10m"; "0" disables the protection.
   (grace-period gascity-chat-sessions-configuration-grace-period
                 (default 'unset)))
 
@@ -584,15 +558,14 @@ visibility of 'publication' to be 'unset or \"public\"")
   gascity-extmsg-default-route-configuration
   make-gascity-extmsg-default-route-configuration
   gascity-extmsg-default-route-configuration?
-  ;; String, required: the provider name its adapter registers, for example
-  ;; "telegram"; matched case-insensitively.
+  ;; The provider name its adapter registers, such as "telegram"; matched
+  ;; case-insensitively.
   (provider   gascity-extmsg-default-route-configuration-provider)
-  ;; String: one adapter account to narrow the route to.  Unset: every
-  ;; account of the provider without a route of its own.
+  ;; Narrow the route to one adapter account.  Unset: every account without
+  ;; a route of its own.
   (account-id gascity-extmsg-default-route-configuration-account-id
               (default 'unset))
-  ;; String, required: the agent to route to; it must resolve to a
-  ;; configured named session.
+  ;; The agent to route to; it must resolve to a configured named session.
   (agent      gascity-extmsg-default-route-configuration-agent))
 
 (define (gascity-extmsg-default-route-configuration->toml config)
@@ -613,9 +586,8 @@ visibility of 'publication' to be 'unset or \"public\"")
   gascity-extmsg-configuration
   make-gascity-extmsg-configuration
   gascity-extmsg-configuration?
-  ;; List of <gascity-extmsg-default-route-configuration>, the
-  ;; `[[extmsg.default_route]]' tables.  Unset: an inbound conversation with
-  ;; no binding and no group route reaches no agent.
+  ;; Emitted as `[[extmsg.default_route]]'.  Unset: a conversation with no
+  ;; binding and no group route reaches no agent.
   (default-routes gascity-extmsg-configuration-default-routes
                   (default 'unset)))
 
@@ -633,17 +605,15 @@ visibility of 'publication' to be 'unset or \"public\"")
   gascity-mail-configuration
   make-gascity-mail-configuration
   gascity-mail-configuration?
-  ;; String or gexp: "fake", "fail" or "exec:SCRIPT"; a gexp lets SCRIPT be a
-  ;; store item.  Unset: beadmail, mail stored as beads.
+  ;; "fake", "fail" or "exec:SCRIPT".  Unset: mail stored as beads.
   (provider             gascity-mail-configuration-provider
                         (default 'unset))
-  ;; Go duration string: how long a read message is kept before it is purged
-  ;; and its bead closed.  Unset: nothing is purged and read mail beads close
-  ;; after 60 minutes; "0": neither happens.
+  ;; How long a read message is kept before it is purged and its bead
+  ;; closed.  Unset: nothing is purged and read mail beads close after 60
+  ;; minutes; "0": neither happens.
   (retention-ttl        gascity-mail-configuration-retention-ttl
                         (default 'unset))
-  ;; Go duration string: how long a never-read mail bead stays open.  Unset
-  ;; or "0": unread mail is never closed.
+  ;; How long a never-read mail bead stays open.  Unset or "0": forever.
   (unread-retention-ttl gascity-mail-configuration-unread-retention-ttl
                         (default 'unset)))
 
@@ -664,9 +634,8 @@ visibility of 'publication' to be 'unset or \"public\"")
   gascity-usage-configuration
   make-gascity-usage-configuration
   gascity-usage-configuration?
-  ;; String or gexp: "local", "discard", "fake" or "exec:SCRIPT" (one JSON
-  ;; fact per line on its standard input); a gexp lets SCRIPT be a store
-  ;; item.  Unset: "local", the file .gc/usage.jsonl.
+  ;; "local", "discard", "fake" or "exec:SCRIPT" (one JSON fact per line on
+  ;; its standard input).  Unset: "local", the file .gc/usage.jsonl.
   (provider gascity-usage-configuration-provider
             (default 'unset)))
 
@@ -688,57 +657,48 @@ visibility of 'publication' to be 'unset or \"public\"")
   make-gascity-webhook-verify-configuration
   gascity-webhook-verify-configuration?
   ;; "github-hmac-sha256", "hmac-sha256", "slack-v0", "discord-ed25519" or
-  ;; "jwt-jwks".  gc requires it on every webhook.
+  ;; "jwt-jwks".  Required.
   (scheme           gascity-webhook-verify-configuration-scheme
                     (default 'unset))
-  ;; String: the NAME of the environment variable holding the HMAC key (or,
-  ;; for discord-ed25519, the application's public key); never the secret
-  ;; itself.  It must start with "GC_WEBHOOK_".  Required for every scheme
-  ;; but jwt-jwks.
+  ;; The name of the environment variable holding the HMAC key (or the
+  ;; discord-ed25519 public key), starting with "GC_WEBHOOK_".  Required for
+  ;; every scheme but jwt-jwks.
   (secret-env       gascity-webhook-verify-configuration-secret-env
                     (default 'unset))
-  ;; String: a stable identifier of the secret's rotation slot; a label, not
-  ;; key material.  Unset: the value of `secret-env'.
+  ;; A label for the secret's rotation slot.  Unset: `secret-env'.
   (secret-key       gascity-webhook-verify-configuration-secret-key
                     (default 'unset))
-  ;; String: the request header carrying the signature, for example
-  ;; "X-Plane-Signature".  Required for the generic hmac-sha256 scheme.
-  ;; Unset: the scheme's own header.
+  ;; The header carrying the signature; required for the generic
+  ;; hmac-sha256 scheme.  Unset: the scheme's own header.
   (signature-header gascity-webhook-verify-configuration-signature-header
                     (default 'unset))
-  ;; String: the request header carrying the provider's event type.  Unset:
-  ;; the scheme's own header.
+  ;; The header carrying the event type.  Unset: the scheme's own header.
   (event-header     gascity-webhook-verify-configuration-event-header
                     (default 'unset))
-  ;; String: the request header reported as the delivery id on
-  ;; webhook.received events.  It does not key deduplication.  Unset: none.
+  ;; The header reported as the delivery id on webhook.received events (it
+  ;; does not key deduplication).
   (dedup-header     gascity-webhook-verify-configuration-dedup-header
                     (default 'unset))
-  ;; String: a request header carrying a signed timestamp, for replay
-  ;; defense.  Unset: none.
+  ;; A header carrying a signed timestamp, for replay defense.
   (timestamp-header gascity-webhook-verify-configuration-timestamp-header
                     (default 'unset))
-  ;; Go duration string: the accepted skew of the signed timestamp; gc caps
-  ;; it at 15 minutes.  Unset: the scheme's default.
+  ;; The accepted timestamp skew, at most 15 minutes.  Unset: the scheme's
+  ;; default.
   (replay-window    gascity-webhook-verify-configuration-replay-window
                     (default 'unset))
-  ;; Strings: the jwt-jwks trust anchor.  gc does not read them: the trust
-  ;; anchor of a jwt-jwks webhook comes from `jwt-policies' of
+  ;; Ignored by gc: a jwt-jwks trust anchor comes from `jwt-policies' of
   ;; <gascity-webhook-policy-configuration>, which a pack cannot write.
-  ;; Unset: nothing emitted.
   (issuer           gascity-webhook-verify-configuration-issuer
                     (default 'unset))
   (jwks-url         gascity-webhook-verify-configuration-jwks-url
                     (default 'unset))
   (audience         gascity-webhook-verify-configuration-audience
                     (default 'unset))
-  ;; String: the NAME of an environment variable holding a bearer token
-  ;; checked in addition to the signature; never the token itself.  It must
-  ;; start with "GC_WEBHOOK_".  Unset: no bearer check.
+  ;; The name of an environment variable, starting with "GC_WEBHOOK_", that
+  ;; holds a bearer token checked in addition to the signature.
   (bearer-env       gascity-webhook-verify-configuration-bearer-env
                     (default 'unset))
-  ;; List of strings: the source addresses deliveries are accepted from, in
-  ;; CIDR notation or as bare addresses.  Unset: any address.
+  ;; Source addresses or CIDRs deliveries are accepted from.  Unset: any.
   (allowed-cidrs    gascity-webhook-verify-configuration-allowed-cidrs
                     (default 'unset)))
 
@@ -746,9 +706,8 @@ visibility of 'publication' to be 'unset or \"public\"")
   '("github-hmac-sha256" "hmac-sha256" "slack-v0" "discord-ed25519"
     "jwt-jwks"))
 
-;; The namespace of the environment variables a webhook may read its secret
-;; material from (gc's `OperatorWebhookSecretEnvPrefix').  A pack writes
-;; `[webhook.verify]', so gc keeps it from naming an arbitrary variable.
+;; gc confines webhook secrets to this namespace because packs can write
+;; `[webhook.verify]' and must not name arbitrary variables.
 (define %gascity-webhook-secret-env-prefix "GC_WEBHOOK_")
 
 (define (gascity-validate-webhook-env field value)
@@ -815,31 +774,28 @@ the environment variable holding the secret")
   gascity-webhook-rule-configuration
   make-gascity-webhook-rule-configuration
   gascity-webhook-rule-configuration?
-  ;; String, required: the provider event type, for example "pull_request".
+  ;; The provider event type, such as "pull_request".
   (event  gascity-webhook-rule-configuration-event)
-  ;; Alist of strings: dotted payload paths and the exact values they must
-  ;; have.  Unset: every delivery of the event matches.
+  ;; Alist of dotted payload paths to the exact values they must have.
   (match  gascity-webhook-rule-configuration-match
           (default 'unset))
-  ;; String: the order to dispatch.  Required unless `target' is
-  ;; "conversation".
+  ;; The order to dispatch; required unless `target' is "conversation".
   (order  gascity-webhook-rule-configuration-order
           (default 'unset))
-  ;; String: the rig the dispatched order runs in.  Unset: the webhook's
-  ;; scope.
+  ;; The rig the order runs in.  Unset: the webhook's scope.
   (rig    gascity-webhook-rule-configuration-rig
           (default 'unset))
-  ;; "order" or "conversation" (route into external messaging).  Unset:
-  ;; "order".
+  ;; "order" (the default) or "conversation" (route into external
+  ;; messaging).
   (target gascity-webhook-rule-configuration-target
           (default 'unset))
-  ;; Alist of strings: order parameter names (identifiers) and the
-  ;; "{{payload.path}}" projections that fill them.  Unset: no arguments.
+  ;; Alist of order parameter names to the "{{payload.path}}" projections
+  ;; that fill them.
   (args   gascity-webhook-rule-configuration-args
           (default 'unset)))
 
 (define %gascity-reserved-exec-env-keys
-  ;; gc's `IsReservedExecEnvKey' (internal/orders/env.go).
+  ;; Exec environment keys the controller owns (gc's `IsReservedExecEnvKey').
   '("BD_BACKUP_ENABLED" "BD_EXPORT_AUTO" "BEADS_ACTOR" "BEADS_BACKUP_ENABLED"
     "BEADS_CREDENTIALS_FILE" "BEADS_DIR" "BEADS_DOLT_AUTO_START"
     "BEADS_DOLT_PASSWORD" "BEADS_DOLT_SERVER_HOST" "BEADS_DOLT_SERVER_PORT"
@@ -898,35 +854,27 @@ environment key the controller owns and a webhook payload may not set")
   gascity-webhook-configuration
   make-gascity-webhook-configuration
   gascity-webhook-configuration?
-  ;; String, required: the unique webhook name and mount segment,
-  ;; `[a-zA-Z0-9][a-zA-Z0-9_-]*'.
+  ;; The unique webhook name and mount segment, `[a-zA-Z0-9][a-zA-Z0-9_-]*'.
   (name           gascity-webhook-configuration-name)
-  ;; "city" or "rig".  Unset: "city".
+  ;; "city" (the default) or "rig".
   (scope          gascity-webhook-configuration-scope
                   (default 'unset))
-  ;; String: the rig a rig-scoped webhook is bound to.  Required with scope
-  ;; "rig", refused otherwise.
+  ;; Required with scope "rig", refused otherwise.
   (rig            gascity-webhook-configuration-rig
                   (default 'unset))
-  ;; A <gascity-service-publication-configuration>.  Unset: private.  A
-  ;; public webhook that comes from a pack is capped to "tenant" unless the
-  ;; city grants it in `allow-public' of
-  ;; <gascity-webhook-policy-configuration>.
+  ;; Unset: private.  A public webhook from a pack is capped to "tenant"
+  ;; unless the city grants it in `allow-public' of `[webhooks]'.
   (publication    gascity-webhook-configuration-publication
                   (default 'unset))
-  ;; A <gascity-webhook-verify-configuration> with a `scheme'.  The schema
-  ;; lets it be absent, but gc refuses a webhook without one, so it is
-  ;; required when the record is serialized.
+  ;; Required with a `scheme': the schema allows it to be absent, but gc
+  ;; refuses a webhook without one.
   (verify         gascity-webhook-configuration-verify
                   (default 'unset))
-  ;; List of <gascity-webhook-rule-configuration>, the `[[webhook.rule]]'
-  ;; tables.  gc requires at least one.
+  ;; Emitted as `[[webhook.rule]]'; at least one is required.
   (rules          gascity-webhook-configuration-rules
                   (default 'unset))
-  ;; Integer: a per-minute request ceiling the webhook imposes on itself.  It
-  ;; can only lower the limit the operator sets in `rate-limit' of
-  ;; <gascity-webhook-policy-configuration>.  Unset or 0: the operator's
-  ;; limit.
+  ;; A per-minute request ceiling that can only lower the operator's
+  ;; `rate-limit'.  Unset or 0: the operator's limit.
   (max-per-minute gascity-webhook-configuration-max-per-minute
                   (default 'unset)))
 
@@ -989,14 +937,12 @@ an empty list of `rules'."
   gascity-webhook-allow-public-configuration
   make-gascity-webhook-allow-public-configuration
   gascity-webhook-allow-public-configuration?
-  ;; String, required: the name of the webhook.
   (name   gascity-webhook-allow-public-configuration-name)
-  ;; String, required: the pack or fragment directory the webhook comes
-  ;; from; the grant covers no other source.
+  ;; The pack or fragment directory the webhook comes from; the grant covers
+  ;; no other source.
   (source gascity-webhook-allow-public-configuration-source)
-  ;; String: the digest of the webhook's security-relevant content, as gc
-  ;; prints it when it caps the webhook; a hash, not a secret.  Unset: the
-  ;; grant has no effect and the webhook stays capped to "tenant".
+  ;; The digest gc prints when it caps the webhook.  Unset: the grant has no
+  ;; effect.
   (digest gascity-webhook-allow-public-configuration-digest
           (default 'unset)))
 
@@ -1019,13 +965,12 @@ an empty list of `rules'."
   gascity-webhook-jwt-policy-configuration
   make-gascity-webhook-jwt-policy-configuration
   gascity-webhook-jwt-policy-configuration?
-  ;; String, required: the name of the webhook the policy applies to.
   (name     gascity-webhook-jwt-policy-configuration-name)
-  ;; String, required: the exact "iss" claim a token must carry.
+  ;; The exact "iss" claim a token must carry.
   (issuer   gascity-webhook-jwt-policy-configuration-issuer)
-  ;; String, required: the "aud" claim a token must carry.
+  ;; The "aud" claim a token must carry.
   (audience gascity-webhook-jwt-policy-configuration-audience)
-  ;; String, required: the https URL publishing the issuer's signing keys.
+  ;; The https URL publishing the issuer's signing keys.
   (jwks-url gascity-webhook-jwt-policy-configuration-jwks-url))
 
 (define (gascity-webhook-jwt-policy-configuration->toml config)
@@ -1049,14 +994,10 @@ an empty list of `rules'."
   gascity-webhook-rate-limit-override-configuration
   make-gascity-webhook-rate-limit-override-configuration
   gascity-webhook-rate-limit-override-configuration?
-  ;; String, required: the name of the webhook.
   (name       gascity-webhook-rate-limit-override-configuration-name)
-  ;; Integer: the sustained requests per minute for this webhook; it may
-  ;; raise or lower the default.  Unset or 0: the default.
+  ;; Sustained requests per minute; may raise or lower the default.
   (per-minute gascity-webhook-rate-limit-override-configuration-per-minute
               (default 'unset))
-  ;; Integer: the burst allowance for this webhook.  Unset or 0: the
-  ;; default.
   (burst      gascity-webhook-rate-limit-override-configuration-burst
               (default 'unset)))
 
@@ -1077,16 +1018,13 @@ an empty list of `rules'."
   gascity-webhook-rate-limit-configuration
   make-gascity-webhook-rate-limit-configuration
   gascity-webhook-rate-limit-configuration?
-  ;; Integer: the sustained requests per minute of a webhook.  Unset or 0:
-  ;; 300.
+  ;; Sustained requests per minute of a webhook.  Unset or 0: 300.
   (per-minute gascity-webhook-rate-limit-configuration-per-minute
               (default 'unset))
-  ;; Integer: the token-bucket burst allowance.  Unset or 0: 60.
+  ;; Token-bucket burst allowance.  Unset or 0: 60.
   (burst      gascity-webhook-rate-limit-configuration-burst
               (default 'unset))
-  ;; List of <gascity-webhook-rate-limit-override-configuration>, the
-  ;; `[[webhooks.rate_limit.override]]' tables.  Unset: no webhook differs
-  ;; from the default.
+  ;; Emitted as `[[webhooks.rate_limit.override]]'.
   (overrides  gascity-webhook-rate-limit-configuration-overrides
               (default 'unset)))
 
@@ -1110,18 +1048,14 @@ an empty list of `rules'."
   gascity-webhook-policy-configuration
   make-gascity-webhook-policy-configuration
   gascity-webhook-policy-configuration?
-  ;; List of <gascity-webhook-allow-public-configuration>, the
-  ;; `[[webhooks.allow_public]]' tables.  Unset: every public webhook of a
-  ;; pack or fragment is capped to "tenant".
+  ;; Unset: every public webhook of a pack or fragment is capped to
+  ;; "tenant".
   (allow-public gascity-webhook-policy-configuration-allow-public
                 (default 'unset))
-  ;; List of <gascity-webhook-jwt-policy-configuration>, the
-  ;; `[[webhooks.jwt_policy]]' tables.  Unset: no jwt-jwks webhook can
+  ;; Emitted as `[[webhooks.jwt_policy]]'.  Unset: no jwt-jwks webhook can
   ;; verify a delivery.
   (jwt-policies gascity-webhook-policy-configuration-jwt-policies
                 (default 'unset))
-  ;; A <gascity-webhook-rate-limit-configuration>.  Unset: 300 requests per
-  ;; minute with a burst of 60 for every webhook.
   (rate-limit   gascity-webhook-policy-configuration-rate-limit
                 (default 'unset)))
 

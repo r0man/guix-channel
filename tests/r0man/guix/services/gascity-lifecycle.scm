@@ -1,25 +1,16 @@
-;;; Unit tests for how the Gas City service keeps a city in step with `gc':
-;;;
-;;;   - the shared `gascity-sync-packs' and `gascity-soft-reload' procedures;
-;;;   - the activation, which writes `.gc/site.toml' before `city.toml' (so the
-;;;     reload the new `city.toml' triggers already sees the rig paths), and,
-;;;     for a running city whose files it changed, re-syncs its imports and
-;;;     asks its controller for a soft reload;
-;;;   - the provision one-shot, which re-syncs the imports of an
-;;;     `install-packs?' city on every run without ever failing for it.
-;;;
-;;; `gc' is a shell script that records its arguments and fails on demand, and
-;;; the programs run as the current user (the Home variant), so neither a
-;;; store nor a real `gc' is needed.
+;;; Unit tests for how the activation and the provision one-shot keep a
+;;; city in step with `gc': site binding, import syncs, soft reloads, the
+;;; Dolt identity and genesis.  `gc' is a shell script that records its
+;;; arguments and fails on demand; the programs run as the current user.
 
 (define-module (test-r0man-guix-services-gascity-lifecycle)
   #:use-module (guix build utils)
   #:use-module (guix gexp)
   #:use-module (r0man guix services gascity)
+  #:use-module (tests r0man guix services gascity-test-support)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
   #:use-module (srfi srfi-64)
-  #:use-module (ice-9 popen)
   #:use-module (ice-9 textual-ports))
 
 (define %root
@@ -45,12 +36,9 @@
 (define %gc-log (path "gc.log"))
 
 (define %gc
-  ;; A stand-in for `gc': it appends its arguments to `gc.log', fails `import
-  ;; check' / `import install' / `reload' while `check-fails' /
-  ;; `install-fails' / `reload-fails' exist, and makes `init' create the
-  ;; runtime scaffold the provision program checks for, record the
-  ;; environment it runs in (`gc.env') and, like the real one, rewrite the
-  ;; workspace identity of the site binding.
+  ;; Appends its arguments to `gc.log'; a command fails while its
+  ;; `*-fails' file exists.  `init' creates the runtime scaffold, records
+  ;; its environment in `gc.env' and rewrites the site binding like gc.
   (let ((file (path "gc")))
     (call-with-output-file file
       (lambda (port)
@@ -98,44 +86,19 @@ exit 0
       (delete-file %gc-log))
     calls))
 
-(define %guix-modules
-  ;; The directory holding (guix build utils).
-  (let ((utils (search-path %load-path "guix/build/utils.scm")))
-    (dirname (dirname (dirname utils)))))
+(define (use-stand-in-gc expression)
+  "Bind `gc' to the stand-in when EXPRESSION is the program's definition of
+it; return #f for any other expression."
+  (and (pair? expression)
+       (eq? 'define (car expression))
+       (pair? (cdr expression))
+       (eq? 'gc (cadr expression))
+       `(define gc ,%gc)))
 
-(define (approximate thing)
-  "Return the approximate S-expression of THING, a gexp, with nested gexps
-approximated too, `gc' bound to the stand-in, and every other store item
-replaced by a file name that does not exist."
-  (cond ((gexp? thing) (approximate (gexp->approximate-sexp thing)))
-        ((and (pair? thing)
-              (eq? 'define (car thing))
-              (pair? (cdr thing))
-              (eq? 'gc (cadr thing)))
-         `(define gc ,%gc))
-        ((or (equal? thing '(*approximate*))
-             (file-like? thing)
-             (file-append? thing))
-         "/nonexistent")
-        ((pair? thing) (cons (approximate (car thing))
-                             (approximate (cdr thing))))
-        (else thing)))
-
-(define (run-program program)
-  "Run PROGRAM, a program-file, as the current user and return its exit
-status.  Its output goes to the test log when it fails."
-  (let ((file (path "program.scm")))
-    (call-with-output-file file
-      (lambda (port)
-        (write (approximate (program-file-gexp program)) port)))
-    (let* ((pipe (open-pipe* OPEN_READ "sh" "-c"
-                             (string-append "guile --no-auto-compile -L "
-                                            %guix-modules " " file " 2>&1")))
-           (output (get-string-all pipe))
-           (status (status:exit-val (close-pipe pipe))))
-      (unless (zero? status)
-        (display output (current-error-port)))
-      status)))
+(define (run program)
+  "Run PROGRAM, a program file, as the current user with the stand-in `gc'
+and return its exit status."
+  (run-program program (path "program.scm") #:rewrite use-stand-in-gc))
 
 (define* (supervisor #:key (install-packs? #f) (soft-reload? #t)
                      (rig-path (path "rig")) (agents 'unset))
@@ -156,10 +119,10 @@ status.  Its output goes to the test log when it fails."
                                            (prefix "ap"))))))))))))
 
 (define (activate config)
-  (run-program (gascity-supervisor-activation-program config #:chown? #f)))
+  (run (gascity-supervisor-activation-program config #:chown? #f)))
 
 (define (provision config)
-  (run-program (gascity-supervisor-provision-program config)))
+  (run (gascity-supervisor-provision-program config)))
 
 (test-begin "gascity-lifecycle")
 
@@ -216,10 +179,11 @@ status.  Its output goes to the test log when it fails."
     ;; A reload the new city.toml triggers must see the rig paths: gc does
     ;; not reload for a change to .gc/site.toml alone.
     (let ((source (format #f "~s"
-                          (approximate
+                          (approximate-deeply
                            (program-file-gexp
                             (gascity-supervisor-activation-program
-                             (supervisor) #:chown? #f))))))
+                             (supervisor) #:chown? #f))
+                           #:rewrite use-stand-in-gc))))
       (< (string-contains source "/.gc/site.toml\")")
          (string-contains source "/city.toml\")"))))
 
@@ -258,7 +222,6 @@ status.  Its output goes to the test log when it fails."
           (fresh (path "state/tmp/fresh")))
       (call-with-output-file old (lambda (port) (display "old" port)))
       (call-with-output-file fresh (lambda (port) (display "new" port)))
-      ;; Eight days ago, the cutoff the activation uses.
       (utime old 0 (- (current-time) (* 8 24 60 60)))
       (activate (supervisor #:install-packs? #t #:rig-path (path "rig7")))
       (and (not (file-exists? old))
@@ -286,9 +249,7 @@ status.  Its output goes to the test log when it fails."
       (lambda (port) (display content port))))
 
   (define (with-identity . fields)
-    ;; The supervisor of the other groups, with FIELDS, a list of
-    ;; (FIELD . VALUE), declared: `name', `email' and/or `settings' (the
-    ;; `extra-settings' alist).
+    ;; FIELDS is an alist with the keys `name', `email' and `settings'.
     (let ((base (supervisor)))
       (gascity-supervisor-configuration
        (inherit base)
@@ -299,6 +260,12 @@ status.  Its output goes to the test log when it fails."
                                          '())))))))
 
   ;; What `dolt' itself writes: one line, keys sorted, no trailing newline.
+  (define (identity-json name email)
+    (string-append "{\n"
+                   "  \"user.name\": \"" name "\",\n"
+                   "  \"user.email\": \"" email "\"\n"
+                   "}\n"))
+
   (define dolt-file
     (string-append "{\"sqlserver.global.server_uuid\":"
                    "\"e53ad8f5-f085-4395-8769-bef531936cfc\","
@@ -306,7 +273,7 @@ status.  Its output goes to the test log when it fails."
                    "\"user.name\":\"Old Name\"}"))
 
   (test-equal "a fresh state directory gets the default identity, mode 0600"
-    (list (gascity-dolt-config-global-json "Gas City" "gascity@localhost")
+    (list (identity-json "Gas City" "gascity@localhost")
           #o600)
     (list (read-file file) (stat:perms (stat file))))
 
@@ -447,7 +414,7 @@ status.  Its output goes to the test log when it fails."
       (string-contains (read-file file) "\"init.defaultbranch\": \"main\"")))
 
   (test-equal "an empty file is filled in"
-    (gascity-dolt-config-global-json "Alice Liddell" "alice@example.com")
+    (identity-json "Alice Liddell" "alice@example.com")
     (begin
       (write-file "")
       (activate (with-identity '(name . "Alice Liddell")
@@ -456,7 +423,7 @@ status.  Its output goes to the test log when it fails."
 
   (test-equal "an unparseable file is kept aside, not destroyed"
     (list 0
-          (gascity-dolt-config-global-json "Alice Liddell" "alice@example.com")
+          (identity-json "Alice Liddell" "alice@example.com")
           '("{\"sqlserver.global.server_uuid\":\"e53a\","))
     (begin
       (write-file "{\"sqlserver.global.server_uuid\":\"e53a\",")

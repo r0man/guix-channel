@@ -1,28 +1,13 @@
-;;; Unit tests for the TOML intermediate representation and emitter in
-;;; (r0man guix toml): string escaping, bare vs quoted keys, value
-;;; formatting, arrays, inline tables, normal nested tables, arrays of
-;;; tables, a child table under an array element, the sibling ordering rule,
-;;; a complete multi-section golden document, duplicate-scalar-key
-;;; rejection, and gexp splicing.
-;;;
-;;; `toml-document->string' returns a gexp, so the golden tests reduce it to a
-;;; plain string with `eval-gexp' -- the same trick Guix's own
-;;; tests/services/configuration.scm uses -- before comparing.
+;;; Unit tests for the TOML representation and emitter in (r0man guix
+;;; toml).  `toml-document->string' returns a gexp, so the tests evaluate its
+;;; approximate S-expression to get the string.
 
 (define-module (test-r0man-guix-services-gascity-toml)
   #:use-module (guix gexp)
   #:use-module (r0man guix toml)
+  #:use-module (tests r0man guix services gascity-test-support)
   #:use-module (srfi srfi-34)
   #:use-module (srfi srfi-64))
-
-(define (eval-gexp x)
-  "Get the serialized config as a string."
-  (eval (gexp->approximate-sexp x)
-        (current-module)))
-
-(define (render document)
-  "Return the TOML text that DOCUMENT lowers to."
-  (eval-gexp (toml-document->string document)))
 
 (test-begin "gascity-toml")
 
@@ -231,10 +216,8 @@
 
 (test-group "duplicate scalar keys"
   (test-assert "duplicate scalar keys are rejected"
-    (guard (condition (#t #t))
-      (toml-document->string
-       (toml-document (toml-field "a" 1) (toml-field "a" 2)))
-      #f))
+    (raises? (toml-document->string
+              (toml-document (toml-field "a" 1) (toml-field "a" 2)))))
 
   (test-assert "duplicate keys are accepted when spelled differently"
     (guard (condition (#t #f))

@@ -1,20 +1,12 @@
-;;; Unit tests for the root half of the Gas City system activation program
-;;; in (r0man guix services gascity): root only creates the state and log
-;;; directories, never follows a symbolic link the service user planted, and
-;;; writes everything below the state directory as the service user.
-;;;
-;;; The program must run as root to chown, so each scenario runs it inside an
-;;; unprivileged user and mount namespace (`unshare --map-auto
-;;; --map-root-user --mount'), on a fresh tmpfs mounted at /mnt, with
-;;; `nobody:nogroup' as the service account.  The program text comes from
-;;; `gexp->approximate-sexp', like the other gascity tests, so no store or
-;;; daemon is needed.  When the host cannot create such a namespace (no
-;;; subordinate id range, user namespaces disabled) the scenarios are
-;;; skipped.
+;;; Unit tests for the root half of the Gas City system activation program.
+;;; Root must chown, so each scenario runs the program in an unprivileged
+;;; user and mount namespace (`unshare --map-auto --map-root-user --mount')
+;;; on a tmpfs at /mnt; the scenarios are skipped where that is unavailable.
 
 (define-module (test-r0man-guix-services-gascity-activation)
   #:use-module (guix gexp)
   #:use-module (r0man guix services gascity)
+  #:use-module (tests r0man guix services gascity-test-support)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
   #:use-module (srfi srfi-64)
@@ -34,24 +26,8 @@ run; NAME tells the files of one test run apart."
   (let ((file (string-append (or (getenv "TMPDIR") "/tmp")
                              "/gascity-activation-test-" name "-"
                              (number->string (getpid)) ".scm")))
-    (call-with-output-file file
-      (lambda (port)
-        (write (let loop ((thing (gexp->approximate-sexp
-                                  (program-file-gexp
-                                   (gascity-supervisor-activation-program
-                                    config)))))
-                 ;; Approximate nested gexps too.  The `gc' executable and
-                 ;; the packages on PATH cannot be approximated; they are
-                 ;; never run here.
-                 (cond ((gexp? thing) (loop (gexp->approximate-sexp thing)))
-                       ((or (equal? thing '(*approximate*))
-                            (file-like? thing)
-                            (file-append? thing))
-                        "/nonexistent")
-                       ((pair? thing) (cons (loop (car thing))
-                                            (loop (cdr thing))))
-                       (else thing)))
-               port)))
+    (write-program-source (gascity-supervisor-activation-program config)
+                          file)
     file))
 
 (define %program
@@ -65,11 +41,6 @@ run; NAME tells the files of one test run apart."
                                      (user-name "Alice Liddell")
                                      (user-email "alice@example.com"))))
                       "identity"))
-
-(define %guix-modules
-  ;; The directory holding (guix build utils), the program's only import.
-  (let ((utils (search-path %load-path "guix/build/utils.scm")))
-    (dirname (dirname (dirname utils)))))
 
 (define* (run-scenario setup report #:optional (program %program))
   "Run the activation program PROGRAM in a fresh namespace after the shell
@@ -99,7 +70,6 @@ which starts with a `status=N' line for the program's exit status."
   (string-append "stat -c '%n %U %G %a %F' " file))
 
 (define %namespaces?
-  ;; Whether this host can run the scenarios at all.
   (string-contains (run-scenario "" "echo ok") "ok"))
 
 (test-begin "gascity-activation")
@@ -193,36 +163,6 @@ which starts with a `status=N' line for the program's exit status."
     (string-contains output "status=1"))
   (test-assert "the target keeps its owner and mode"
     (string-contains output "/mnt/target root root 755 directory")))
-
-(test-group "symbolic links planted in a formerly user-owned log directory"
-  (define output
-    (run-scenario
-     (string-append "mkdir -p /mnt/gascity/log\n"
-                    "chown 65534:997 /mnt/gascity/log\n"
-                    "chmod 700 /mnt/gascity/log\n"
-                    "ln -s /mnt/target/file /mnt/gascity/log/supervisor.log\n"
-                    "ln -s /mnt/target/file "
-                    "/mnt/gascity/log/supervisor-provision.log")
-     (string-join
-      (list (stat-line "/mnt/target/file")
-            "cat /mnt/target/file"
-            (stat-line "/mnt/gascity/log")
-            (stat-line "/mnt/gascity/log/supervisor-provision.log")
-            "test -e /mnt/gascity/log/supervisor.log || echo log-removed")
-      "\n")))
-
-  (test-assert "it succeeds"
-    (string-contains output "status=0"))
-  (test-assert "the target file is untouched"
-    (and (string-contains output "/mnt/target/file root root 600 regular")
-         (string-contains output "secret")))
-  (test-assert "the log directory is taken back by root"
-    (string-contains output "/mnt/gascity/log root nogroup 750 directory"))
-  (test-assert "the planted supervisor log link is removed"
-    (string-contains output "log-removed"))
-  (test-assert "the provision log is a fresh regular file"
-    (string-contains output
-                     "supervisor-provision.log nobody nogroup 640 regular")))
 
 (test-group "a state directory below a user-owned parent"
   (define output

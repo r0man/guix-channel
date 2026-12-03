@@ -1,9 +1,6 @@
-;;; Unit tests for (r0man guix github-app): the RS256 JSON Web Token (its
-;;; shape, lifetime and a signature that verifies with the public half of a
-;;; freshly generated key), the mandatory narrowing of installation tokens
-;;; and the forbidden permissions, the installation lookup and the mint
-;;; against a stubbed `%http-request', and the atomic token storage with its
-;;; skip/re-mint threshold and file modes.
+;;; Unit tests for (r0man guix github-app): the RS256 JWT, installation
+;;; token narrowing, the REST calls against a stubbed `%http-request', and
+;;; the token storage.
 
 (define-module (test-r0man-guix-github-app)
   #:use-module ((gnutls) #:hide (base64-encode base64-decode))

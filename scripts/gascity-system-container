@@ -1,37 +1,7 @@
 #!/bin/sh
-# Interactive system Gas City demo.
-#
-# Usage: scripts/gascity-system-container
-#        scripts/gascity-system-container --container
-#
-# Build and boot examples/gascity/bright-lights-system.scm, a fresh,
-# ephemeral machine-wide "bright-lights" city, with the Gas City supervisor
-# running as the "gascity" account.  By default it builds and runs a system
-# container (`sudo env PATH="$PATH" guix system container --network'), the
-# counterpart of `scripts/gascity-home-container': a 65536-uid/gid range is mapped into the
-# container's user namespace, which only root may do, so the container is
-# built and started through sudo.  Use `--vm' for a rootless QEMU VM
-# (`guix system vm --no-graphic') instead.
-#
-# The wrapper:
-#
-#   * shares the host's agent state read-write into the service user's home
-#     (/var/lib/gascity), in both modes, so an existing login keeps working:
-#     ~/.claude and ~/.claude.json for Claude Code, ~/.pi for pi
-#     (GASCITY_DEMO_PROVIDER chooses the CLIs; see scripts/gascity-demo-lib.sh,
-#     which scripts/gascity-home-container shares).  The demo's "gascity"
-#     account gets your uid and gid, so it reads and writes those files as
-#     their owner: a system container maps uids one to one, and the VM's 9p
-#     shares report the host's uids;
-#   * prints a banner with how to log in and the commands that matter, then
-#     boots the VM and forwards the console;
-#   * passes QEMU 2 GiB of RAM (the 128 MiB default OOM-kills `gc' during
-#     genesis) and, on aarch64, QEMU's `-M virt -cpu max' (without which the
-#     aarch64 emulator has no default machine).
-#
-# Containers drop the serial `agetty' (no /dev/tty*), so interact with
-# `sudo env PATH="$PATH" guix container exec' (see the banner) instead of a
-# login prompt.
+# Interactive system Gas City demo: boot examples/gascity/bright-lights-system.scm
+# as a system container (through sudo) or, with --vm, a rootless QEMU VM.
+# Run with --help for usage.
 
 set -eu
 
@@ -39,7 +9,6 @@ script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -- "$script_dir/.." && pwd)
 example="$root/examples/gascity/bright-lights-system.scm"
 
-# The provider selection and the shared host paths, common to both demos.
 . "$script_dir/gascity-demo-lib.sh"
 
 usage() {
@@ -54,7 +23,6 @@ Options:
   -h, --help        show this help and exit
   --vm              boot a rootless QEMU VM (`guix system vm --no-graphic')
                     instead of the default system container
-  --container       accepted for compatibility; the container is the default
 
 Environment:
 USAGE
@@ -66,13 +34,10 @@ Examples:
   scripts/gascity-system-container --vm
   GASCITY_DEMO_PROVIDER=claude,pi scripts/gascity-system-container
 
-By default the demo builds and runs a system container with
-`sudo env PATH="$PATH" guix system container --network' (needs root: a system
-container maps a 65536-uid/gid range into its user namespace).  Interact with
-it through `sudo env PATH="$PATH" guix container exec' (see the banner).
-With `--vm' it boots a rootless
-QEMU VM whose console is the serial port; log in at the `login:' prompt
-as `root' (no password on a fresh Guix System).
+By default the demo runs a system container through sudo (mapping its
+uid range needs root); enter it with `guix container exec' as the banner
+shows.  With `--vm' it boots a rootless QEMU VM on the serial console; log
+in as `root' (no password).
 
 The host ~/.claude, ~/.claude.json and ~/.pi (those of the chosen providers
 that exist) are shared read-write into the home of the demo's "gascity"
@@ -83,14 +48,6 @@ USAGE
     printf '%s\n' "$demo_share_warning"
 }
 
-require_guix() {
-    command -v guix >/dev/null 2>&1 || {
-        echo "FAIL: guix is not on PATH" >&2
-        exit 1
-    }
-}
-
-# Container is the default; `--vm' selects the rootless QEMU VM.
 container_mode=yes
 
 while [ $# -gt 0 ]; do
@@ -101,10 +58,6 @@ while [ $# -gt 0 ]; do
             ;;
         --vm)
             container_mode=no
-            shift
-            ;;
-        --container)
-            container_mode=yes
             shift
             ;;
         *)
@@ -124,14 +77,10 @@ require_guix
 
 demo_select_providers
 
-# A VM shares directories only (9p), so a single host file such as
-# ~/.claude.json cannot be mounted as it is in a container.  Hard-link it into
-# a private directory next to it, share that directory, and let the guest
-# bind-mount the file into the service user's home (the example's
-# `gascity-demo-shared-files' service): the agents then write the host's file
-# in place.  Claude Code on the host replaces ~/.claude.json by renaming a new
-# file over it, though, and from that moment the guest holds the old file:
-# `finish_vm_shares' notices and keeps the guest's version aside.
+# A VM shares directories only, so a single file such as ~/.claude.json is
+# hard-linked into a shared directory and bind-mounted into place by the
+# guest.  If the host replaces the file (Claude Code writes by rename) while
+# the VM runs, the guest's copy is kept aside at exit.
 vm_share_dir=
 share_file_into_vm() {
     if [ -z "$vm_share_dir" ]; then
@@ -142,7 +91,6 @@ share_file_into_vm() {
     fi
     if ln "$HOME/$1" "$vm_share_dir/$1" 2>/dev/null; then
         vm_shared_files="${vm_shared_files:+$vm_shared_files }$1"
-        # To tell at exit whether the VM wrote the file.
         vm_shared_sums="$vm_shared_sums$1=$(cksum < "$vm_share_dir/$1" | tr ' ' '-')
 "
     else
@@ -161,11 +109,8 @@ finish_vm_shares() {
 "*) true ;;
                       *) false ;;
                   esac; then
-            # Still the host's file, or a file the VM never wrote.
             rm -f "$vm_share_dir/$file"
         else
-            # The host replaced its file while the VM ran, and the VM wrote
-            # the old one: keep what it wrote.
             mv "$vm_share_dir/$file" "$HOME/$file.from-gascity-demo"
             echo "note: $HOME/$file was replaced on the host while the VM" \
                  "ran; what the VM wrote is in $HOME/$file.from-gascity-demo." >&2
@@ -177,15 +122,11 @@ finish_vm_shares() {
 vm_shared_files=
 vm_shared_sums=
 
-# The demo's "gascity" account gets these ids (the example reads them when it
-# is built), so the shared files are its own.
+# The demo's "gascity" account takes these ids so the shared files are its
+# own.  As root, the agents would run as root, where Claude Code refuses
+# --dangerously-skip-permissions.
 GASCITY_DEMO_UID=$(id -u)
 GASCITY_DEMO_GID=$(id -g)
-# The demo's "gascity" account takes the invoking user's uid, and the shared
-# agent state is that user's.  Started as root (`sudo scripts/...'), the
-# account would be uid 0: the supervisor and every agent would run as root,
-# and Claude Code refuses --dangerously-skip-permissions as root.  The
-# wrapper calls sudo itself where it needs it.
 if [ "$GASCITY_DEMO_UID" = 0 ]; then
     echo "FAIL: run this script as your own user, not as root or with sudo;" >&2
     echo "      it calls sudo itself for the container, and the demo's" >&2
@@ -194,7 +135,7 @@ if [ "$GASCITY_DEMO_UID" = 0 ]; then
 fi
 export GASCITY_DEMO_UID GASCITY_DEMO_GID
 
-# The host's agent state, read-write, in the service user's home.
+# Share the host's agent state read-write into the service user's home.
 service_home=/var/lib/gascity
 host_share_dir=/mnt/gascity-demo-host
 set --
@@ -202,16 +143,12 @@ shared=$(demo_shared_paths)
 while read -r path kind; do
     [ -n "$path" ] || continue
     if [ "$container_mode" = no ] && [ "$kind" = file ]; then
-        # A VM shares directories only (9p); see share_file_into_vm.
         share_file_into_vm "$path"
         continue
     fi
     if [ "$container_mode" = yes ]; then
-        # A container's shares are mounted before the system boots, and the
-        # example mounts a tmpfs at the service home, which would cover a
-        # share placed there: the agents would find no login.  Share at a
-        # side path; the example's `gascity-demo-shared-files' one-shot
-        # bind-mounts each entry into the home once the tmpfs is there.
+        # The example's tmpfs on the service home would cover a share
+        # there; the guest bind-mounts it into place after boot.
         set -- "$@" --share="$HOME/$path=$host_share_dir/$path"
     else
         set -- "$@" --share="$HOME/$path=$service_home/$path"
@@ -260,12 +197,8 @@ echo "building examples/gascity/bright-lights-system.scm..." >&2
 
 if [ "$container_mode" = yes ]; then
     banner "system container"
-    # A system container maps a 65536-uid/gid range into its user namespace,
-    # which the kernel only allows for root (Guix does not use newuidmap), so
-    # build and run it with sudo.  `--network' shares the host network; Guix
-    # then replaces the OS's static networking with a no-op (see
-    # `containerized-operating-system').
-    # sudo resets the environment: hand the variables the example reads over.
+    # Mapping the container's uid range needs root.  sudo resets the
+    # environment, so pass the variables the example reads.
     launcher=$(sudo env PATH="$PATH" \
                     GASCITY_DEMO_PROVIDER="$GASCITY_DEMO_PROVIDER" \
                     GASCITY_DEMO_UID="$GASCITY_DEMO_UID" \
@@ -278,17 +211,6 @@ else
     banner "VM"
     launcher=$(guix system vm -L "$root/modules" --no-graphic \
                     "$@" "$example")
-    # On aarch64 QEMU's emulator has no default machine; the launcher forwards
-    # extra arguments to QEMU.  The default VM memory (QEMU's 128 MiB) is too
-    # small for the running city (Dolt plus the supervisor and its `gc'
-    # helpers), so the guest OOM-kills `gc' during genesis; give it 2 GiB, the
-    # same as the system smoke test.  On x86_64 the machine and CPU defaults
-    # are fine.
-    qemu_args="-m 2048"
-    case "$(uname -m)" in
-        aarch64*) qemu_args="-M virt -cpu max $qemu_args" ;;
-    esac
-    # Deliberate word splitting: qemu_args is a list of QEMU arguments.
-    # shellcheck disable=SC2086
-    "$launcher" $qemu_args
+    # shellcheck disable=SC2046
+    "$launcher" $(vm_qemu_args)
 fi

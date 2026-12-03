@@ -1,25 +1,11 @@
-;;; A minimal, runnable Home Gas City configuration.
+;;; A minimal Home Gas City configuration: one user-level supervisor with a
+;;; single city, "swarm", using the builtin "claude" provider.  State and logs
+;;; live under $XDG_STATE_HOME/gascity and GC_HOME is ~/.gc.
 ;;;
-;;; It runs one user-level Gas City supervisor with a single trivial city
-;;; named "swarm" that uses the builtin "claude" provider.  Everything uses
-;;; the Home service defaults: the state and log directories live under
-;;; $XDG_STATE_HOME/gascity (or $HOME/.local/state/gascity), GC_HOME is
-;;; $HOME/.gc, and the supervisor runs as the user that owns the Home
-;;; environment.  The host's $HOME is never hardcoded here.
-;;;
-;;; Build the environment without installing anything:
+;;; From the repository root, build it or run it in a throwaway container:
 ;;;
 ;;;   guix home build -L modules examples/gascity/home.scm
-;;;
-;;; Run its activation and a command inside a container (the container gets a
-;;; volatile /tmp and a tmpfs over $HOME, so nothing under the host home is
-;;; touched).  Add the channel's modules to the load path from the repository
-;;; root with -L modules:
-;;;
 ;;;   guix home container -L modules examples/gascity/home.scm -- gc --version
-;;;
-;;; scripts/gascity-container-smoke-test home wraps that invocation and
-;;; asserts the materialized city.toml, pack.toml and supervisor.toml.
 
 (use-modules (gnu home)
              (gnu home services)
@@ -56,11 +42,8 @@
                  (pack (gascity-pack-configuration
                         (name "swarm")
                         (schema 2)
-                        ;; The builtin `core' and `bd' packs provide the bead script
-                        ;; `gc init' runs at genesis.  gc resolves this pin from the
-                        ;; copy it ships, so `install-packs? #f' fetches nothing; it
-                        ;; is a pin both the stable gascity and gascity-next accept
-                        ;; (each writes a newer one of its own when it creates a pack).
+                        ;; The builtin packs `gc init' needs; gc ships
+                        ;; these versions, so nothing is fetched.
                         (imports
                          (list
                           (cons "core"

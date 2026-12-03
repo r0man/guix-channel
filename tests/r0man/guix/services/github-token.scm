@@ -1,10 +1,6 @@
-;;; Unit tests for (r0man guix services github-token): the git credential
-;;; helper, the gh wrapper and the generated git configuration.
-;;;
-;;; The credential helper's program text has no store references besides
-;;; its token-file string, so the tests run it for real without the daemon:
-;;; `gexp->approximate-sexp' reduces the program to plain Scheme, which a
-;;; `guile' subprocess executes with the request on its standard input.
+;;; Unit tests for (r0man guix services github-token).  The credential
+;;; helper is run for real: its approximate S-expression is executed by a
+;;; `guile' subprocess with the request on its standard input.
 
 (define-module (test-r0man-guix-services-github-token)
   #:use-module (guix gexp)
@@ -32,7 +28,6 @@
 (define %program
   (string-append %directory "/helper.scm"))
 
-;; The helper's program, reduced to plain Scheme.
 (call-with-output-file %program
   (lambda (port)
     (write (gexp->approximate-sexp

@@ -1,104 +1,47 @@
 #!/bin/sh
-# Container smoke test for the Gas City services.
+# Smoke tests for the Gas City services in containers and VMs.
 #
-# Usage: scripts/gascity-container-smoke-test [home|parity|system|home-system|all]
+# Usage: scripts/gascity-container-smoke-test [MODE]
 #
-#   home    Build and run examples/gascity/home.scm with
-#           `guix home container'.  The container runs the Home activation
-#           (every home-activation-service-type extension, including
-#           home-gascity-activation), the Home shepherd (the provision
-#           one-shot and the supervisor), and then the check program.  This
-#           covers the materialized city.toml, pack.toml and supervisor.toml,
-#           `gc config show --validate', and that home-gascity-supervisor
-#           reaches Started with a live socket and cities.toml registry.
+#   home         examples/gascity/home.scm in `guix home container': the
+#                generated files, `gc config show --validate', and a running
+#                supervisor with its socket and city registry.
+#   parity       tests/r0man/guix/services/gascity-parity-home.scm in
+#                `guix home container': genesis with a read-only git config,
+#                installed files and links, and rig initialization without
+#                `gc rig add'.
+#   system       tests/r0man/guix/services/gascity-container.scm, the
+#                machine-wide service, booted as a system container or, where
+#                the host cannot map a uid range (non-root), as a QEMU VM.
+#   home-system  tests/r0man/guix/services/gascity-home-system-container.scm,
+#                booted like `system': a user's Home service, built by
+#                another account, uses that user's own paths.
+#   all          home, parity, system and home-system (the default).
+#   demo-home    scripts/gascity-home-container, driven through its login
+#                shell.
+#   demo-vm      scripts/gascity-system-container --vm, driven through its
+#                serial console.
+#   demos        demo-home, then demo-vm.
 #
-#           The wrapper adds `--expose=/bin=/bin': the generated bead shim
-#           (`gc-beads-bd.sh') is `#!/bin/sh', but `guix home container'
-#           provides no `/bin' at all, so without it the provision one-shot
-#           cannot start Dolt and the supervisor never comes up.  Exposing
-#           the host `/bin' emulates a real Guix System's `/bin/sh'.
-#
-#   system  Build and run tests/r0man/guix/services/gascity-container.scm,
-#           first as a container (`guix system container'), falling back to a
-#           VM (`guix system vm --no-graphic') when the host cannot create an
-#           unprivileged container (see below).  Either way the image boots
-#           the OS's real shepherd (PID 1) and runs the full machine-wide
-#           lifecycle: activation materializes city.toml/pack.toml, the
-#           provision one-shot runs genesis and registers the city, and
-#           `gc supervisor run' is running as the gascity account.  The test
-#           OS writes its verdict into a host directory shared with
-#           `--share'.
-#
-#           NOTE: `guix system container' maps a 65536-uid/gid range into the
-#           container's user namespace.  The kernel allows that only for root
-#           (or via newuidmap, which Guix does not use), so on an unprivileged
-#           host the container exits at once with EPERM.  The script then
-#           falls back to the QEMU VM, which boots the same OS with the same
-#           assertions and needs no privileges.
-#
-#   parity  Run tests/r0man/guix/services/gascity-parity-home.scm with
-#           `guix home container' and check, with the real `gc', what the
-#           burningswell migration relies on: genesis succeeds with a
-#           read-only `git-config', a directory source and a symbolic link
-#           are installed, and the controller initializes the beads store of
-#           a declared rig without `gc rig add'.
-#
-#   home-system
-#           Build and run tests/r0man/guix/services/gascity-home-system-container.scm
-#           the same way as `system' (a container, else a VM): an OS whose
-#           user `alice' gets a Home environment with the Home Gas City
-#           service through `guix-home-service-type'.  The home is built by
-#           whoever runs this script, never by alice, so this checks that the
-#           Home service resolves its paths where it runs
-#           (guix-channel-qpb.12): alice's supervisor, city and registry all
-#           live below /home/alice, and nothing names the builder's home.
-#
-#   all     home, parity, system, then home-system.
-#
-#   demo-home  Run scripts/gascity-home-container the way a person does, with
-#           no command, and type `gc status' into the login shell it ends in:
-#           the exact `exec' line of the script must start a shell that can
-#           run gc.  (The other modes pass a command and never reach it.)
-#
-#   demo-vm  The same for scripts/gascity-system-container --vm: log in on
-#           the serial console as root and run the banner's commands.
-#
-#   demos   demo-home, then demo-vm.
-#
-#   The demo modes set GASCITY_DEMO_NO_SHARE, so they neither need nor touch
-#   a Claude Code or pi login on the host.  The system demo's container mode
-#   needs sudo and is not covered.
-#
-# The script must run from anywhere: it locates the repository root from $0.
-# It exits non-zero as soon as any check fails and prints PASS or FAIL.
+# The demo modes share none of the host's agent state.  Prints PASS or FAIL
+# and exits non-zero on failure.
 
 set -eu
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -- "$script_dir/.." && pwd)
 
+. "$script_dir/gascity-demo-lib.sh"
+
 usage() {
     echo "usage: $0 [home|parity|system|home-system|all|demo-home|demo-vm|demos]" >&2
 }
 
-require_guix() {
-    command -v guix >/dev/null 2>&1 || {
-        echo "FAIL: guix is not on PATH" >&2
-        exit 1
-    }
-}
-
-# The check program is passed to `guix home container FILE -- CMD' as a single
-# argument.  The container joins the command arguments with spaces and feeds
-# the result to a login shell (bash), so the whole check must be one argument.
-# It uses only shell builtins, coreutils (`cat'), and `gc' from the home
-# profile; `grep' is deliberately avoided (it is not in the container).
+# The check programs run in the container's login shell, which has no grep.
 home_check_body() {
     cat <<'CHECK'
 set -eu
 
-# The Home service resolves its state directory in the container, from the
-# XDG_STATE_HOME the home's setup-environment exports: $HOME/.local/state.
 state="$HOME/.local/state"
 city="$state/gascity/swarm"
 gc_home="$HOME/.gc"
@@ -111,9 +54,6 @@ echo "state directory:      $state/gascity"
 echo "city directory:       $city"
 echo "GC_HOME:              $gc_home"
 
-# The activation creates the state directory and materializes the generated
-# files.  city.toml and pack.toml live under the city directory; supervisor.toml
-# lives under GC_HOME.
 [ -d "$state/gascity" ] || fail "$state/gascity was not created"
 [ -f "$city/city.toml" ] || fail "$city/city.toml is missing"
 [ -f "$city/pack.toml" ] || fail "$city/pack.toml is missing"
@@ -122,13 +62,11 @@ echo "GC_HOME:              $gc_home"
 city_toml=$(cat "$city/city.toml")
 supervisor_toml=$(cat "$gc_home/supervisor.toml")
 
-# Expected keys of the generated city.toml (see examples/gascity/home.scm).
 case "$city_toml" in
     *"[workspace]"*)        ;;
     *) fail "city.toml has no [workspace] table" ;;
 esac
-# The workspace identity is site binding: it is written to .gc/site.toml only
-# (gc warns about a schema-2 city.toml that still carries it).
+# The workspace name belongs in .gc/site.toml, not city.toml.
 case "$city_toml" in
     *'name = "swarm"'*) fail "city.toml carries the workspace name" ;;
 esac
@@ -151,8 +89,6 @@ case "$supervisor_toml" in
     *) fail "supervisor.toml has no [supervisor] table" ;;
 esac
 
-# `gc' is provided by the home profile (home-profile-service-type).  It should
-# be available; skip the validation gracefully if it is not.
 if command -v gc >/dev/null 2>&1; then
     ( cd "$city" && gc config show --validate ) \
         || fail "gc config show --validate failed in $city"
@@ -161,11 +97,6 @@ else
     echo "SKIP: gc is not available in the container"
 fi
 
-# The Home shepherd (home-shepherd-service-type) runs the provision one-shot
-# (genesis: Dolt) and then the supervisor.  The bundled bead shim is
-# `#!/bin/sh', which `guix home container' does not provide, so the wrapper
-# exposes the host `/bin' (see run_home); on a real system `/bin/sh' exists.
-# Poll (bounded) for the supervisor to reach Started instead of assuming it.
 i=0
 running=no
 while [ "$i" -lt 120 ]; do
@@ -184,9 +115,8 @@ if [ "$running" != yes ]; then
     fail "home-gascity-supervisor did not reach Started"
 fi
 
-# Shepherd reports the service running as soon as it forked, before gc listens:
-# wait for the control socket.  gc puts it in $XDG_RUNTIME_DIR/gc (the service
-# pins XDG_RUNTIME_DIR to GC_HOME), or directly in an isolated GC_HOME.
+# Shepherd reports the service running before gc listens; wait for the
+# socket.
 i=0
 socket=
 while [ "$i" -lt 60 ]; do
@@ -226,8 +156,7 @@ fail() {
     exit 1
 }
 
-# files: a directory source at "." lands in the city root, 0644, recorded in
-# the manifest.
+# A directory source installs into the city root, 0644, and the manifest.
 [ -f "$city/formulas/parity-check.toml" ] \
     || fail "the directory source's formula is missing"
 [ -f "$city/prompts/parity.md" ] || fail "the directory source's prompt is missing"
@@ -239,8 +168,7 @@ case "$(cat "$city/.gc/gascity-files.manifest")" in
 esac
 echo "files: directory source installed"
 
-# rig-files: a file and a symbolic link in the rig root, and the site binding
-# that names the rig path (written by the activation, before city.toml).
+# A rig file, a rig symbolic link, and the site binding of the rig path.
 [ -f "$rig/README.md" ] || fail "the rig file is missing"
 [ "$(readlink "$rig/.gc/scripts/parity.md")" = "$city/prompts/parity.md" ] \
     || fail "the rig symbolic link is missing or wrong"
@@ -250,10 +178,7 @@ case "$(cat "$city/.gc/site.toml")" in
 esac
 echo "rig-files: file and symbolic link installed"
 
-# Genesis ran with GIT_CONFIG_GLOBAL a read-only store file: gc's bd script
-# writes `beads.role' only when the global configuration lacks it, and the
-# generated configuration declares it.  The supervisor only starts after a
-# successful provision.
+# The supervisor starts only after a successful genesis.
 i=0
 running=no
 while [ "$i" -lt 180 ]; do
@@ -267,8 +192,6 @@ done
 [ "$running" = yes ] || fail "home-gascity-supervisor did not reach Started"
 echo "genesis with a read-only git-config: OK"
 
-# The supervisor starts the city, and the controller initializes the beads
-# store of every rig the site binding gives a path.
 i=0
 while [ ! -e "$rig/.beads/metadata.json" ] && [ "$i" -lt 180 ]; do
     sleep 1
@@ -278,12 +201,9 @@ done
     || fail "the controller did not initialize the rig's beads store"
 echo "rig beads store: initialized"
 
-# gc's bd lifecycle script (city genesis, rig init) runs `git config --global
-# beads.role maintainer' when the global configuration lacks the key.  On a
-# real system GIT_CONFIG_GLOBAL is a read-only store file and that write fails
-# the init; here the container's /gnu/store is writable, so instead check that
-# the file the supervisor runs with is still exactly what Guix generated: the
-# declared [beads] section first, then the include, and nothing appended.
+# gc writes `beads.role' into the global git config unless it is declared.
+# The container's store is writable, so check that the supervisor's
+# GIT_CONFIG_GLOBAL is still exactly what Guix generated.
 git_config=
 for p in /proc/[0-9]*; do
     case "$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)" in
@@ -306,13 +226,10 @@ done < "$git_config"
     || fail "gc wrote into the read-only git config $git_config: $(cat "$git_config")"
 echo "beads.role: declared, never written"
 
-# The commands the activation and the provision run against a running city,
-# in the supervisor's environment: the import check (the bundled pins are
-# pre-seeded, so it passes offline) and the soft reload.
+# What the activation and provision run against a live city.
 export GC_HOME="$HOME/.gc" XDG_RUNTIME_DIR="$HOME/.gc"
 gc import check --city "$city" || fail "gc import check failed"
 echo "gc import check: OK"
-# The controller socket appears once the city finished starting.
 i=0
 until gc reload --soft --async "$city"; do
     [ "$i" -lt 120 ] \
@@ -331,54 +248,30 @@ run_parity() {
     check=$(parity_check_body)
 
     echo "building and running the parity Home container..."
-    # See run_home for `--expose=/bin=/bin' and for where the state lives.
     guix home container -L "$root/modules" --expose=/bin=/bin \
         "$file" -- "$check"
 }
 
 run_home() {
-    # GASCITY_SMOKE_HOME_FILE runs another home configuration through the
-    # same checks: a copy of the example with `(package gascity)', say, to
-    # test the stable gc.  It must keep the example's city (`swarm').
+    # GASCITY_SMOKE_HOME_FILE runs another home configuration (with the city
+    # `swarm') through the same checks, e.g. one using the stable gc.
     file="${GASCITY_SMOKE_HOME_FILE:-$root/examples/gascity/home.scm}"
     [ -f "$file" ] || {
         echo "FAIL: $file not found" >&2
         exit 1
     }
 
-    # The Home service resolves its paths where it runs, so the state
-    # directory is the one the home's setup-environment gives the container
-    # ($HOME/.local/state), whatever this shell's XDG_STATE_HOME says.
-    # `guix home container' mounts a tmpfs over $HOME, so nothing written
-    # there touches the host.
     check=$(home_check_body)
 
     echo "building and running the Home container ($file)..."
-    # `--expose=/bin=/bin' gives the container the host `/bin', emulating a
-    # real Guix System's `/bin/sh'.  `guix home container' provides no `/bin'
-    # at all, but the generated bead shim (`gc-beads-bd.sh') is `#!/bin/sh';
-    # without it the provision one-shot cannot start Dolt and the supervisor
-    # never comes up.
+    # `guix home container' has no /bin, but gc's bead shim is `#!/bin/sh'.
     guix home container -L "$root/modules" --expose=/bin=/bin \
         "$file" -- "$check"
 }
 
-# Run an image launcher (a `guix system container/vm' script) in the
-# background, wait for the assertion service to write `done' into $shared
-# (bounded to 900s), then stop the image and anything it left running.
-#
-# MODE is "tty" to run the launcher under a pseudo-terminal (via `script'),
-# which the VM needs because `guix system vm --no-graphic' passes `-nographic'
-# and QEMU's stdio serial refuses to come up without a tty; the container path
-# does not need a tty and uses "plain".  LAUNCHER is the log path's sibling
-# launcher, the third argument is the log path, and any further arguments are
-# forwarded to the launcher.  Sets $system_log and $system_result (empty when
-# no result was written).
 image_pid=
 
-# Signal every process in a tree.  The launcher is started with `setsid' and
-# (for the VM) `script' puts QEMU in yet another session, so a plain
-# `kill $pid' would leave QEMU running.
+# Signal a process and all its descendants; QEMU runs in its own session.
 signal_tree() {
     sig=$1
     p=$2
@@ -388,20 +281,19 @@ signal_tree() {
     kill "$sig" "-$p" 2>/dev/null || kill "$sig" "$p" 2>/dev/null || true
 }
 
-# Stop the running image, with a short bounded grace period before KILL.
 stop_image() {
     [ -n "$image_pid" ] || return 0
     signal_tree -TERM "$image_pid"
-    n=0
-    while [ "$n" -lt 5 ]; do
-        sleep 1
-        n=$((n + 1))
-    done
+    sleep 5
     signal_tree -KILL "$image_pid"
     wait "$image_pid" 2>/dev/null || true
     image_pid=
 }
 
+# run_system_image LOG MODE LAUNCHER [ARG...]: run LAUNCHER in the
+# background until the test OS writes $shared/done (at most 900s), then stop
+# it and set $system_result.  MODE "tty" runs it under a pseudo-terminal,
+# which QEMU's -nographic serial console needs.
 run_system_image() {
     system_log=$1
     mode=$2
@@ -410,9 +302,6 @@ run_system_image() {
     system_result=
 
     if [ "$mode" = tty ] && command -v script >/dev/null 2>&1; then
-        # `script -qec' attaches a pty and records the console to $system_log
-        # without echoing the "Script started" banner.  setsid gives the whole
-        # tree its own session so `signal_tree' can reach it.
         cmd=$launcher
         for a in "$@"; do
             cmd="$cmd $a"
@@ -425,11 +314,8 @@ run_system_image() {
 
     deadline=$(( $(date +%s) + 900 ))
     while [ ! -f "$shared/done" ]; do
-        if ! kill -0 "$image_pid" 2>/dev/null; then
-            # The image exited before the assertions finished.
-            break
-        fi
-        if [ "$(date +%s)" -ge "$deadline" ]; then
+        if ! kill -0 "$image_pid" 2>/dev/null \
+                || [ "$(date +%s)" -ge "$deadline" ]; then
             break
         fi
         sleep 1
@@ -442,34 +328,27 @@ run_system_image() {
     fi
 }
 
-# Print the verdict of an image run and, on failure, preserve and show the
-# log.  Never returns on failure.
+# Print the verdict; on failure keep the log, show it and exit.
 report_system_result() {
     case "$system_result" in
         PASS:*)
             echo "$system_result"
+            return
             ;;
         '')
-            trap - EXIT INT TERM
             echo "FAIL: the system image wrote no result (timed out or exited early)" >&2
-            echo "log preserved at $system_log" >&2
-            echo "----- /shared/progress.log -----" >&2
-            cat "$shared/progress.log" >&2 2>/dev/null || true
-            echo "----- system log (tail) -----" >&2
-            tail -n 100 "$system_log" >&2 || true
-            exit 1
             ;;
         *)
-            trap - EXIT INT TERM
             echo "$system_result" >&2
-            echo "log preserved at $system_log" >&2
-            echo "----- /shared/progress.log -----" >&2
-            cat "$shared/progress.log" >&2 2>/dev/null || true
-            echo "----- system log (tail) -----" >&2
-            tail -n 100 "$system_log" >&2 || true
-            exit 1
             ;;
     esac
+    trap - EXIT INT TERM
+    echo "log preserved at $system_log" >&2
+    echo "----- /shared/progress.log -----" >&2
+    cat "$shared/progress.log" >&2 2>/dev/null || true
+    echo "----- system log (tail) -----" >&2
+    tail -n 100 "$system_log" >&2 || true
+    exit 1
 }
 
 run_system() {
@@ -479,67 +358,45 @@ run_system() {
         exit 1
     }
 
-    # The test OS writes its verdict into /shared, a host directory shared
-    # read/write with `--share'.  The image boots the OS's real shepherd and
-    # never shuts down by itself: after `done' appears we kill it.  The log is
-    # preserved on failure.
+    # The test OS writes its verdict into /shared, shared with the host.
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/gascity-system-smoke.XXXXXX")
     trap 'stop_image; rm -rf "$tmp"' EXIT INT TERM
     shared="$tmp/shared"
     mkdir -p "$shared"
 
-    # Primary path: a container, which boots the OS's shepherd as PID 1 and
-    # needs no emulation.  It only runs where an unprivileged user namespace
-    # can be created AND a 65536-uid range can be mapped, which the kernel
-    # allows only for root (Guix does not use newuidmap).  Where that is not
-    # possible the container exits immediately with an EPERM while writing
-    # uid_map; we then fall back to a QEMU VM, which needs no privileges.
-    echo "building the system container ($file)..."
-    if guix system container -L "$root/modules" -r "$tmp/container" \
-            --share="$shared=/shared" "$file"; then
-        echo "booting the container..."
-        run_system_image "$tmp/container.log" plain "$tmp/container"
-        if [ -f "$shared/done" ]; then
-            report_system_result
-            return
+    # A system container maps a 65536-uid range, which only root may do;
+    # otherwise, or if it does not boot, a VM runs the same OS instead.
+    if [ "$(id -u)" -eq 0 ]; then
+        echo "building the system container ($file)..."
+        if guix system container -L "$root/modules" -r "$tmp/container" \
+                --share="$shared=/shared" "$file"; then
+            echo "booting the container..."
+            run_system_image "$tmp/container.log" plain "$tmp/container"
+            if [ -f "$shared/done" ]; then
+                report_system_result
+                return
+            fi
+            echo "the container did not boot; falling back to 'guix system vm'" >&2
+        else
+            echo "the container could not be built; falling back to 'guix system vm'" >&2
         fi
-        echo "the container did not boot; falling back to 'guix system vm'" \
-             "(unprivileged containers need root to map a uid range)" >&2
-    else
-        echo "the container could not be built; falling back to 'guix system vm'" >&2
     fi
 
-    # Fallback: a QEMU VM booting the very same OS with the same --share, but
-    # with no privilege requirement.  Clear any partial result first.
     rm -f "$shared/done" "$shared/result" "$shared/result.tmp" \
           "$shared/progress.log"
     echo "building the system VM (guix system vm --no-graphic)..."
     guix system vm -L "$root/modules" -r "$tmp/vm" \
          --no-graphic --share="$shared=/shared" "$file"
     echo "booting the VM..."
-    # `guix system vm' does not pass a machine or CPU for aarch64, and QEMU's
-    # aarch64 emulator has no default machine; the launcher forwards extra
-    # arguments to QEMU, so supply them (and more memory) there.  On x86_64
-    # the defaults are fine and no extra arguments are needed.
-    qemu_args=
-    case "$(uname -m)" in
-        aarch64*) qemu_args="-M virt -cpu max -m 2048" ;;
-    esac
-    # Deliberate word splitting: qemu_args is a list of QEMU arguments.
-    # shellcheck disable=SC2086
-    run_system_image "$tmp/vm.log" tty "$tmp/vm" $qemu_args
+    # shellcheck disable=SC2046
+    run_system_image "$tmp/vm.log" tty "$tmp/vm" $(vm_qemu_args)
     report_system_result
 }
 
-action=${1:-all}
-# The interactive entry of the Home demo: feed the login shell its commands
-# on standard input, as if typed.
+# Type commands into the Home demo's login shell.
 run_demo_home() {
     echo "running scripts/gascity-home-container with a typed command..."
     marker="DEMO-SHELL-OK-$$"
-    # Typed into the login shell: gc works, the shell is not in POSIX mode,
-    # the declared rig has its bead prefix, and a sling creates a bead in it
-    # (which costs nothing; the container is gone before a session works).
     out=$(cat <<TYPED | GASCITY_DEMO_NO_SHARE=1 "$root/scripts/gascity-home-container" 2>&1 || true
 gc status >/dev/null 2>&1 && echo $marker-STATUS
 shopt -oq posix && echo DEMO-SHELL-IS-POSIX
@@ -562,15 +419,14 @@ TYPED
     echo "PASS: demo-home"
 }
 
-# The interactive entry of the system demo's VM: wait for the serial login
-# prompt, log in as root and run the commands the banner gives.
+# Log in on the system demo VM's serial console and run the banner's
+# commands.
 run_demo_vm() {
     echo "running scripts/gascity-system-container --vm with typed commands..."
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/gascity-demo-vm-smoke.XXXXXX")
     marker="DEMO-SHELL-OK-$$"
     mkfifo "$tmp/in"
-    # QEMU's serial console wants a terminal: `script' (util-linux) gives it
-    # a pseudo-terminal and forwards what is written to the FIFO.
+    # QEMU's serial console needs a terminal; `script' provides one.
     command -v script >/dev/null 2>&1 || {
         echo "FAIL: demo-vm needs script(1) from util-linux" >&2
         exit 1
@@ -582,10 +438,7 @@ run_demo_vm() {
     exec 3> "$tmp/in"
     trap 'kill "$demo_pid" 2>/dev/null || true; rm -rf "$tmp"' EXIT INT TERM
 
-    # Wait for the guest's own login prompt ("HOST login: " at the start of
-    # a line).  The wrapper's banner also says "This is the GNU system", and
-    # it is printed before the image is even built, so that text is no sign
-    # of a booted guest: commands typed then are swallowed by the build.
+    # Wait for the guest's "HOST login:" prompt.
     at_login_prompt() {
         sed -e 's/\x1b\[[?0-9;]*[A-Za-z]//g' -e 's/\r//g' \
             "$tmp/console.log" 2>/dev/null \
@@ -601,9 +454,8 @@ run_demo_vm() {
         sleep 5
         waited=$((waited + 5))
     done
-    # The first character of a burst typed at the idle serial console gets
-    # lost here, so every burst starts with a character to lose: an empty
-    # line, which only repeats the prompt.
+    # The serial console drops the first character typed after it idles, so
+    # every burst starts with an empty line.
     sleep 5
     printf '\nroot\n' >&3
     sleep 8
@@ -621,10 +473,8 @@ su gascity -s /bin/sh -c 'export GC_HOME=/var/lib/gascity/.gc; cd /var/lib/gasci
 echo $marker-END
 halt
 TYPED
-    # The console log carries terminal control sequences (bracketed paste)
-    # and carriage returns in front of each output line, so strip them
-    # before anchoring: an unanchored match would also hit the echo of the
-    # typed command itself.
+    # Strip control sequences and CRs so the match can be anchored and
+    # skip the echo of the typed command.
     console_has() {
         sed -e 's/\x1b\[[?0-9;]*[A-Za-z]//g' -e 's/\r//g' \
             "$tmp/console.log" 2>/dev/null | grep -q "^$1"
@@ -650,6 +500,7 @@ TYPED
     echo "PASS: demo-vm"
 }
 
+action=${1:-all}
 case "$action" in
     demo-home) require_guix; run_demo_home ;;
     demo-vm)   require_guix; run_demo_vm ;;

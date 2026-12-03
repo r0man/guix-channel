@@ -34,11 +34,8 @@ SUFFIXES = .scm .go
 .scm.go:
 	$(AM_V_GEN)$(top_builddir)/pre-inst-env $(GUILE_TOOLS) compile $(GUILE_WARNINGS) -L "$(top_srcdir)/modules" -o "$@" "$<"
 
-# The suffix rule rebuilds a module when its own source changes.  Guile also
-# inlines small procedures and expands macros of the modules a module
-# imports, so a compiled Gas City module is stale when one of those changes
-# (a helper of fields.scm lives on, in its old form, in records.go).  These
-# prerequisites follow the `#:use-module' graph of the Gas City modules.
+# Guile inlines procedures and expands macros across modules, so a compiled
+# Gas City module also depends on the modules it imports.
 gascity_dir = modules/r0man/guix/services/gascity
 
 $(gascity_dir)/fields.go: modules/r0man/guix/toml.scm
@@ -164,6 +161,7 @@ EXTRA_DIST =					\
   tests/r0man/guix/services/gascity-container.scm	\
   tests/r0man/guix/services/gascity-home-system-container.scm	\
   tests/r0man/guix/services/gascity-parity-home.scm	\
+  tests/r0man/guix/services/gascity-test-support.scm	\
   scripts/gascity-demo-lib.sh			\
   scripts/gascity-home-container			\
   scripts/gascity-system-container		\
@@ -196,23 +194,22 @@ check-system:
 	fi
 .PHONY: check-system
 
-# The Gas City JSON schemas under docs/reference/schema/ are copies of the ones
-# in the source of the service's default `gc' package (the `package' default of
-# <gascity-supervisor-configuration>); the records test checks the hand-written
-# records against them.  Both targets build that source with `guix build -S',
-# which needs the Guix daemon, so they are deliberately NOT part of
+# The Gas City targets below (schema maintenance, container and VM smoke
+# tests, demos) need the Guix daemon, and some QEMU, so they are not part of
 # `make check'.
+#
+# docs/reference/schema/ holds copies of the JSON schemas in the source of
+# the service's default gc package.  The targets build that source, or gc
+# itself, unless GASCITY_SOURCE or GASCITY_GC is set; set them with the outer
+# guix when the development shell's guix is another revision:
+#
+#   GASCITY_GC="$(guix build -L modules gascity-next)/bin/gc" \
+#   GASCITY_SOURCE="$(guix build -L modules -S gascity-next)" \
+#     guix shell -D -f ./guix.scm -- make check-gascity-schemas check-gascity-gc
 GASCITY_SCHEMA_PACKAGE = gascity-next
 GASCITY_SCHEMAS = city-schema.json pack-schema.json
 gascity_schema_dir = docs/reference/schema
 
-# A GASCITY_SOURCE from the environment is used as it is, for the reason
-# `check-gascity-gc' takes GASCITY_GC (see below): the `guix' of the
-# development shell may be another revision than the one that knows the
-# channel's packages.  Resolve it with the outer guix:
-#
-#   GASCITY_SOURCE="$(guix build -L modules -S gascity-next)" \
-#     guix shell -D -f ./guix.scm -- make check-gascity-schemas
 gascity_schema_source =							\
   source="$${GASCITY_SOURCE:-}";					\
   if test -z "$$source"; then						\
@@ -238,20 +235,7 @@ check-gascity-schemas:
 	exit $$status
 .PHONY: check-gascity-schemas
 
-# The records test loads a maximal city in the real `gc', but only in the gc
-# the records model; with another gc on PATH, or none, it skips those tests.
-# This target builds that gc and runs the test with it, and fails when the
-# tests cannot run (GASCITY_GC_REQUIRED turns the skip into a failure).  Like
-# the schema targets it needs the Guix daemon, so it is not part of
-# `make check'.
-#
-# The `guix' of the development shell is the one ./guix.scm provides, which
-# may be another revision than the one that built the channel's packages and
-# would then build gc from scratch.  So a GASCITY_GC from the environment is
-# used as it is; build it with the outer guix:
-#
-#   GASCITY_GC="$(guix build -L modules gascity-next)/bin/gc" \
-#     guix shell -D -f ./guix.scm -- make check-gascity-gc
+# Run the records test with the packaged gc and fail if it would be skipped.
 check-gascity-gc:
 	@gc="$${GASCITY_GC:-}";						\
 	if test -z "$$gc"; then						\
@@ -274,57 +258,31 @@ update-gascity-schemas:
 	echo "update-gascity-schemas: copied the schemas of $(GASCITY_SCHEMA_PACKAGE)"
 .PHONY: update-gascity-schemas
 
-# Opt-in container smoke test for the Home Gas City service.  It builds and
-# runs examples/gascity/home.scm with `guix home container', which needs the
-# Guix daemon and unprivileged user namespaces, so it is deliberately NOT part
-# of `make check'.
 check-gascity-home-container:
 	@echo "Running the Home Gas City container smoke test (needs the Guix daemon and user namespaces)..."
 	$(top_srcdir)/scripts/gascity-container-smoke-test home
 .PHONY: check-gascity-home-container
 
-# Opt-in interactive demo: boot the ephemeral bright-lights city in a
-# `guix home container' and drop into a login shell where the supervisor is
-# already up.  Deliberately NOT part of `make check': it needs the Guix
-# daemon, unprivileged user namespaces and the network.
 run-gascity-home-container:
 	@echo "Running the interactive bright-lights Home container demo..."
 	$(top_srcdir)/scripts/gascity-home-container
 .PHONY: run-gascity-home-container
 
-# Opt-in interactive demo: boot the ephemeral bright-lights city in a
-# `sudo guix system container' (or, with `--vm', a rootless `guix system vm')
-# with the host's ~/.claude, ~/.claude.json and ~/.pi shared read-write.
-# Deliberately NOT part of
-# `make check': it builds and boots a full system image and needs the Guix
-# daemon (and QEMU).
 run-gascity-system-container:
 	@echo "Running the interactive bright-lights system demo..."
 	$(top_srcdir)/scripts/gascity-system-container
 .PHONY: run-gascity-system-container
 
-# Opt-in smoke test for the machine-wide Gas City service.  It builds
-# tests/r0man/guix/services/gascity-container.scm and boots it, first as a
-# container and, where the host cannot map a uid range, as a QEMU VM.  Like the
-# Home target it is deliberately NOT part of `make check', as it needs the Guix
-# daemon (and, for the VM fallback, QEMU).
 check-gascity-system-container:
 	@echo "Running the system Gas City container smoke test (needs the Guix daemon; falls back to a VM)..."
 	$(top_srcdir)/scripts/gascity-container-smoke-test system
 .PHONY: check-gascity-system-container
 
-# Opt-in smoke test for the Home Gas City service in a home that another
-# account builds (guix-channel-qpb.12): boots
-# tests/r0man/guix/services/gascity-home-system-container.scm, whose user
-# alice gets the Home service through guix-home-service-type, and checks
-# that her supervisor uses her own paths.  Not part of `make check'.
 check-gascity-home-system-container:
 	@echo "Running the Home-in-system Gas City smoke test (needs the Guix daemon; falls back to a VM)..."
 	$(top_srcdir)/scripts/gascity-container-smoke-test home-system
 .PHONY: check-gascity-home-system-container
 
-# Run both Gas City smoke tests: the Home container, then the system
-# container/VM.
 check-gascity-containers:
 	@echo "Running all Gas City container smoke tests (needs the Guix daemon; falls back to a VM)..."
 	$(top_srcdir)/scripts/gascity-container-smoke-test all

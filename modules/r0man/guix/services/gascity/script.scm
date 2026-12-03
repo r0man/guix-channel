@@ -18,33 +18,22 @@
 
 ;;; Commentary:
 ;;;
-;;; The procedures here run in two places: at configuration time (the service
-;;; and the unit tests call them directly) and inside the activation and
-;;; provision programs the service generates.  Those programs cannot import
-;;; `(r0man guix services gascity)' -- it drags in the whole Guix package
-;;; graph -- so the code they share with it lives in this module, which
-;;; depends on Guile core and SRFI-1 only.  Each program adds it with
-;;; `with-imported-modules' and imports it with `use-modules'.
+;;; Helpers shared by the Gas City service and the activation and provision
+;;; programs it generates.  Those programs cannot import
+;;; `(r0man guix services gascity)', which pulls in the whole package graph,
+;;; so this module depends on Guile core and SRFI-1 only.
 ;;;
-;;; Nothing here knows about a supervisor instance: DIRECTORY is a city root,
-;;; GC the `gc' executable and LOG a `format'-style procedure supplied by the
-;;; caller.
+;;; The `cities.toml' merge replaces only the `[[cities]]' entries and keeps
+;;; every other section verbatim, because `gc' stores `[[rigs]]' and
+;;; `[[pending_city_requests]]' in the same file.  Likewise the JSON merge
+;;; sets only the requested keys of Dolt's `config_global.json' and keeps the
+;;; source text of every other member (such as Dolt's server UUID).  Guile
+;;; has no JSON reader and guile-json is not available to the generated
+;;; programs, hence the small scanner below.
 ;;;
-;;; The `cities.toml' code owns exactly the `[[cities]]' set of the registry
-;;; and preserves the raw text of every other section, because `gc' keeps
-;;; `[[rigs]]' and `[[pending_city_requests]]' in the same file and rewrites
-;;; it under an flock (design doc §16.3).
-;;;
-;;; The JSON code owns exactly the keys it is asked to set in a JSON object
-;;; file (Dolt's `config_global.json') and preserves the source text of every
-;;; other member, because Dolt keeps its SQL server identity
-;;; (`sqlserver.global.server_uuid') next to the commit author identity the
-;;; service declares.  Guile has no JSON reader of its own and guile-json is
-;;; not on the load path of a generated program, hence the small scanner.
-;;;
-;;; The reload/import helpers never fail their caller: the generated files
-;;; are correct on disk either way, and `gc' applies them on its next reload
-;;; or start.
+;;; The reload and import helpers never fail their caller: the generated
+;;; files are correct on disk either way, and `gc' applies them on its next
+;;; reload or start.
 
 (define-module (r0man guix services gascity script)
   #:use-module (srfi srfi-1)
@@ -54,6 +43,7 @@
             gascity-json-string
             gascity-json-object-merge
             gascity-install-json-object
+            gascity-write-file-atomically
             gascity-gc-init-supports?
             gascity-soft-reload
             gascity-sync-packs))
@@ -499,10 +489,9 @@ unparseable FILE aside."
 
 (define (gascity-write-file-atomically file content mode)
   "Write CONTENT, a string, to FILE as UTF-8 with the permission bits MODE.
-The text goes to a new file with an unpredictable name in the same directory
-(created exclusively, so nothing planted there is followed or reused), is
-flushed to disk, and is then renamed over FILE: after a crash FILE holds
-either its old contents or CONTENT, never part of either."
+The text goes to a freshly created temporary file in the same directory,
+which is synced and renamed over FILE, so FILE always holds either its old
+contents or CONTENT."
   (let* ((template (string-append file ".XXXXXX"))
          (port (mkstemp! template)))
     (catch #t
@@ -527,29 +516,22 @@ either its old contents or CONTENT, never part of either."
 (define* (gascity-install-json-object file updates log
                                       #:key (keep-existing '()) (mode #o600))
   "Make the JSON object in FILE hold UPDATES (see
-`gascity-json-object-merge'), preserving every other member.  FILE is written
-only when its contents change, with the permission bits MODE, through a
-temporary file renamed into place (`gascity-write-file-atomically'); a FILE
-that already holds UPDATES is not touched at all.  The directory of FILE must
-exist.
+`gascity-json-object-merge'), preserving every other member.  FILE is
+rewritten atomically with the permission bits MODE, and only when its
+contents change.  The directory of FILE must exist.
 
-Call this as the user who owns that directory, never as a more privileged
-one: it reads FILE through symbolic links and renames files in a directory
-its owner controls.  The activation runs it after dropping to the service
-user.
+Run this as the user who owns that directory, never as a more privileged
+one: it follows symbolic links when reading and renames files in that
+directory.
 
 A missing or blank FILE becomes an object of UPDATES alone.  A FILE that is
-not a JSON object (or not UTF-8) cannot be merged into and is never
-destroyed: it is renamed to `FILE.unparseable-<seconds>', reported through
-LOG (a `format'-style procedure), and replaced by an object of UPDATES alone.
+not a JSON object (or not UTF-8) is renamed to `FILE.unparseable-<seconds>'
+and replaced.  A FILE that is a symbolic link (to a secret, say) is never
+replaced nor written through; a mismatch is only reported.  LOG is a
+`format'-style procedure for these reports.
 
-A FILE that is a symbolic link belongs to whoever made the link (a secrets
-manager, say), so it is never replaced nor written through: when it already
-holds UPDATES nothing happens, and otherwise the difference is reported
-through LOG and FILE is left as it is.
-
-Return `unchanged', `written', `replaced' when FILE was moved aside, or
-`skipped' for a symbolic link that does not hold UPDATES."
+Return `unchanged', `written', `replaced' (the old FILE was moved aside) or
+`skipped' (a symbolic link that does not hold UPDATES)."
   (define (merge existing)
     (gascity-json-object-merge existing updates
                                #:keep-existing keep-existing))
@@ -607,10 +589,8 @@ and wrote a new one" file (car failure) (cadr failure) backup)
 ;;;
 
 (define (gascity-gc-init-supports? gc flag)
-  "Return true when `GC init' knows the command-line option FLAG (a string
-such as \"--adopt-store\"), going by its `--help' text.  The records and the
-provision program follow the newest `gc' the channel packages, and an older
-one exits with `unknown flag' for an option it does not have."
+  "Return true when `GC init --help' mentions the option FLAG (a string such
+as \"--adopt-store\"), so that options newer than GC can be left out."
   (let* ((pipe (open-pipe* OPEN_READ gc "init" "--help"))
          (help (get-string-all pipe)))
     (close-pipe pipe)

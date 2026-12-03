@@ -1,40 +1,9 @@
-;;; A test-only operating system for the machine-wide Gas City container
-;;; smoke test.
-;;;
-;;; This is deliberately NOT an importable module: `scripts/gascity-container-smoke-test
-;;; system' feeds the file straight to `guix system container FILE', so the
-;;; last expression is the `operating-system' value, exactly like
-;;; examples/gascity/system.scm.  Keeping the assertions out of the example
-;;; keeps the shipped example minimal and free of test scaffolding.
-;;;
-;;; The OS mirrors examples/gascity/system.scm (one supervisor, one trivial
-;;; "swarm" city, `install-packs? #f') but makes two container-specific
-;;; changes and adds a one-shot assertion service:
-;;;
-;;;   - the example's `%qemu-static-networking' is dropped.  `guix system
-;;;     container' runs the OS in a network namespace with only a down
-;;;     loopback device and no QEMU user-mode `eth0', so a service that tries
-;;;     to configure `eth0' would fail and leave the `networking' provision
-;;;     unmet.  `%base-services' already brings loopback up
-;;;     (`%loopback-static-networking'); we only add a no-op service that
-;;;     provides the `networking' name the provision one-shot requires, so the
-;;;     boot never blocks on a missing interface and needs no network access;
-;;;
-;;;   - a one-shot `gascity-container-check' Shepherd service runs an
-;;;     assertion program after the provision one-shot and the supervisor.
-;;;     The program waits (bounded) for the supervisor to come up and then
-;;;     checks the full lifecycle: the activation-materialized `city.toml' and
-;;;     `pack.toml', the provision one-shot's genesis (`gc init'), site binding
-;;;     (`.gc/site.toml') and registry (`cities.toml'), the running
-;;;     `gc supervisor run', and that the state is owned by the `gascity'
-;;;     account.  It finally runs `gc config show --validate'.  It writes
-;;;     `PASS' or `FAIL: reason' plus a `done' marker into /shared, a host
-;;;     directory bind-mounted read/write with `--share=SPEC'.  The writes are
-;;;     atomic (temp file then rename) so the host never observes a partial
-;;;     file.
-;;;
-;;; The host side (scripts/gascity-container-smoke-test) polls /shared/done,
-;;; kills the container, and maps the result to its own exit status.
+;;; Operating system for `scripts/gascity-container-smoke-test system', which
+;;; boots it with `guix system container' (or a VM as a fallback).  It mirrors
+;;; examples/gascity/system.scm, replaces QEMU networking with a no-op
+;;; `networking' service, and adds a one-shot `gascity-container-check'
+;;; service that asserts the supervisor lifecycle and writes `PASS' or
+;;; `FAIL: reason' and a `done' marker into the host directory /shared.
 
 (use-modules (gnu)
              (gnu bootloader)
@@ -52,7 +21,6 @@
              (r0man guix toml)
              (srfi srfi-1))
 
-;;; The single trivial city, mirroring examples/gascity/system.scm.
 (define %city
   (gascity-city-configuration
    (name "swarm")
@@ -70,9 +38,8 @@
    (pack (gascity-pack-configuration
           (name "swarm")
           (schema 2)
-          ;; The builtin `core' and `bd' packs provide the bead script
-          ;; `gc init' runs at genesis.  The gc binary pre-seeds these pinned
-          ;; versions offline, so `install-packs? #f' still fetches nothing.
+          ;; `gc init' needs the bead script from `core' and `bd'; gc
+          ;; pre-seeds these pinned versions, so nothing is fetched.
           (imports
            (list
             (cons "core"
@@ -90,8 +57,7 @@
           (toml-table 'api
                       (toml-field 'bind "127.0.0.1"))))))
 
-;;; Normalize the service value once so the derived paths (state directory,
-;;; gc-home, city directory, log files) match exactly what the service uses.
+;;; Normalized, so the derived paths match what the service uses.
 (define %supervisor
   (car
    (gascity-supervisor-configurations
@@ -111,12 +77,8 @@
   (file-append (gascity-supervisor-configuration-package %supervisor) "/bin/gc"))
 (define %herd (file-append shepherd "/bin/herd"))
 
-;;; On aarch64 `guix system vm' boots with no default machine and the plain
-;;; `console=ttyS0' kernel argument, but QEMU's `virt' machine wires its PL011
-;;; serial device to `ttyAMA0'; without this the VM boots but the console
-;;; stays empty.  Mirror tests/r0man/guix/services/gascity-system.scm: select
-;;; the virt machine CPU in the launcher (the script) and point the kernel at
-;;; the PL011 UART here.  On x86_64 Guix's defaults (ttyS0) already work.
+;;; QEMU's aarch64 `virt' machine has its serial console on the PL011 UART
+;;; (ttyAMA0), not ttyS0.
 (define %kernel-arguments
   (delete
    "quiet"
@@ -126,9 +88,8 @@
         '())
     %default-kernel-arguments)))
 
-;;; Satisfy the `networking' name the gascity provision one-shot requires,
-;;; without configuring an interface (loopback is already brought up by
-;;; %base-services).
+;;; The container has no interface to configure; loopback is brought up by
+;;; %base-services.
 (define %networking-service
   (shepherd-service
    (documentation
@@ -138,7 +99,6 @@
    (stop #~(lambda (_) #f))
    (respawn? #f)))
 
-;;; The assertion program.  It runs as root inside the container.
 (define %check-program
   (program-file
    "gascity-container-check"
@@ -169,17 +129,16 @@
          (define done-file (string-append shared "/done"))
          (define started-file (string-append shared "/started"))
          (define progress-file (string-append shared "/progress.log"))
+         ;; gc puts its socket in `<gc-home>/gc/' when GC_HOME is `$HOME/.gc'
+         ;; and directly in `<gc-home>' otherwise; accept either.
          (define supervisor-socket
-           ;; gc puts the control socket at `<gc-home>/gc/supervisor.sock';
-           ;; the provision program still probes the legacy
-           ;; `<gc-home>/supervisor.sock' too, so accept either.
            (string-append gc-home "/gc/supervisor.sock"))
-         (define supervisor-socket-legacy
+         (define supervisor-socket-in-gc-home
            (string-append gc-home "/supervisor.sock"))
          (define (live-supervisor-socket)
            (cond ((file-exists? supervisor-socket) supervisor-socket)
-                 ((file-exists? supervisor-socket-legacy)
-                  supervisor-socket-legacy)
+                 ((file-exists? supervisor-socket-in-gc-home)
+                  supervisor-socket-in-gc-home)
                  (else #f)))
          (define registry (string-append gc-home "/cities.toml"))
          (define city-toml (string-append city-directory "/city.toml"))
@@ -187,8 +146,6 @@
          (define site-toml (string-append city-directory "/.gc/site.toml"))
 
          (define (append-progress text)
-           ;; Append to /shared/progress.log so a failing run is diagnosable
-           ;; from the host even when the VM console produced nothing.
            (catch #t
              (lambda ()
                (let ((port (open-file progress-file "a")))
@@ -205,7 +162,6 @@
              (append-progress (string-append text "\n"))))
 
          (define (log-file file)
-           ;; Append a file's full contents to the progress log, labelled.
            (let ((text (slurp file)))
              (when text
                (log "----- ~a -----" file)
@@ -217,8 +173,6 @@
             (call-with-input-file file get-string-all)))
 
          (define (write-atomically file content)
-           ;; Write a sibling temp file and rename it into place so a reader
-           ;; never observes a partial file.
            (let ((temp (string-append file ".tmp")))
              (call-with-output-file temp
                (lambda (port)
@@ -236,7 +190,6 @@
            (for-each log-file
                      (list provision-log supervisor-log dolt-log))
            (dump-logs (string-append city-directory "/.gc"))
-           ;; COPY the runtime tree to /shared...
            (catch #t
              (lambda ()
                (let ((runtime (string-append city-directory "/.gc/runtime"))
@@ -250,8 +203,6 @@
              (and text (string-contains text "gc init failed"))))
 
          (define (dump-logs root)
-           ;; Dump every `*.log' under ROOT so a failed `gc init' is
-           ;; diagnosable without the VM console or the guest filesystem.
            (catch #t
              (lambda ()
                (for-each (lambda (file)
@@ -261,14 +212,20 @@
              (lambda _ #f)))
 
          (define (service-running? name)
+           ;; `herd status' says "It is running since ..." or "It is
+           ;; transient, running since ..." for a running service ("It is
+           ;; started" before Shepherd 0.10), and "It is stopped ...",
+           ;; "It is starting." or "It is being stopped." otherwise.
            (let* ((port (open-input-pipe
                          (string-append herd " status " name)))
                   (text (get-string-all port)))
              (close-pipe port)
-             (and text
-                  (or (string-contains text "It is running")
-                      (string-contains text "It is started")
-                      (string-contains text "running")))))
+             (and (string? text)
+                  (any (lambda (phrase) (string-contains text phrase))
+                       '("It is running since"
+                         "It is transient, running since"
+                         "It is started"))
+                  #t)))
 
          (catch #t
            (lambda ()
@@ -293,12 +250,8 @@
                  (dump-diagnostics)
                  (finish "FAIL: timed out waiting for supervisor.sock and cities.toml"))
                 (else (sleep 1) (loop (- remaining 1)))))
-             ;; Surface the provision one-shot's output (the `gc init' result)
-             ;; and the supervisor log without needing the VM console.
              (log-file provision-log)
 
-             ;; Collect every failure instead of stopping at the first, so a
-             ;; single run reports the whole picture.
              (define problems '())
              (define (expect condition message)
                (unless condition
@@ -310,12 +263,9 @@
              (expect (service-running? supervisor-service)
                      "the gascity-supervisor service is not running")
 
-             ;; Activation materialized the generated TOML.
              (expect-file city-toml)
              (expect-file pack-toml)
 
-             ;; The provision one-shot ran genesis, wrote the site binding and
-             ;; registered the city.
              (expect-file site-toml)
              (let ((registry-text (slurp registry)))
                (expect (and registry-text
@@ -323,7 +273,6 @@
                             (string-contains registry-text "swarm"))
                        "cities.toml does not list the swarm city"))
 
-             ;; The state is owned by the gascity account.
              (let ((uid (passwd:uid (getpwnam user))))
                (for-each
                 (lambda (path)
@@ -333,7 +282,6 @@
                 (list state-directory city-directory city-toml
                       registry site-toml (live-supervisor-socket))))
 
-             ;; `gc config show --validate' accepts the generated city.
              (setenv "HOME" state-directory)
              (setenv "GC_HOME" gc-home)
              (setenv "XDG_RUNTIME_DIR" gc-home)
@@ -343,11 +291,8 @@
                (expect (and status (zero? status))
                        "gc config show --validate failed"))
 
-             ;; Regression (guix-channel-rso): Shepherd forgets that the
-             ;; provision one-shot already ran once it exits, so stopping and
-             ;; starting the supervisor re-runs it.  That must not fail on
-             ;; `gc init: already initialized' (exit 2); the supervisor must
-             ;; come back within the same boot, and `herd restart' must work.
+             ;; Restarting the supervisor re-runs the provision one-shot,
+             ;; which must tolerate an already initialized city.
              (define (herd-ok? . args)
                (let ((code (status:exit-val (apply system* herd args))))
                  (log "herd ~a exit status: ~a" (string-join args " ") code)
@@ -383,9 +328,7 @@
                    (finish (string-append "FAIL: "
                                           (string-join (reverse problems) "; "))))))
            (lambda (key . args)
-             ;; `finish' calls `exit', which raises a 'quit exception; let it
-             ;; propagate instead of turning a PASS/FAIL verdict into
-             ;; "exception quit".
+             ;; `finish' exits by throwing 'quit.
              (if (eq? key 'quit)
                  (apply throw key args)
                  (begin
@@ -396,10 +339,7 @@
   (shepherd-service
    (documentation "Assert the full Gas City system lifecycle in a container.")
    (provision '(gascity-container-check))
-   ;; Only require `user-processes': the supervisor's own dependency chain
-   ;; (networking, then the provision one-shot) may fail, and this service
-   ;; must still run so it can report that failure instead of leaving the
-   ;; host to time out with no diagnostics.
+   ;; Not the supervisor, so that its failure is still reported.
    (requirement '(user-processes))
    (one-shot? #t)
    (start #~(lambda _
@@ -419,16 +359,9 @@
 
 (operating-system
  (inherit %base-os)
- ;; `guix system vm' shares the host store but boots a tiny root image (under
- ;; 0.5 GiB free here).  Dolt's managed server refuses to start below its
- ;; 0.5 GiB free-space floor (`GC_DOLT_MIN_FREE_BYTES'), which would fail
- ;; genesis for a reason unrelated to the service.  Mount a roomy tmpfs at the
- ;; service state directory from the initrd (`needed-for-boot?') so it exists
- ;; before activation materializes the generated TOML; activation still owns
- ;; it as the service user.  (A later mount would shadow the generated files;
- ;; "/dev/shm" would too, since `activate' runs before /dev/shm is mounted.)
- ;; 1 GiB was too small for the bead store plus session history; use the same
- ;; roomy limit as the interactive demo (tmpfs only charges written pages).
+ ;; The VM root image is too small for Dolt's 0.5 GiB free-space floor.  The
+ ;; tmpfs is mounted from the initrd so activation writes into it rather than
+ ;; under it.
  (file-systems
   (cons (file-system
           (mount-point (gascity-supervisor-state-directory %supervisor))
@@ -438,14 +371,10 @@
           (needed-for-boot? #t)
           (options "size=4096M"))
         (operating-system-file-systems %base-os)))
- ;; Load the virtio NIC driver before shepherd starts; on aarch64 -M virt the
- ;; NIC is virtio-net-pci (mirrors gascity-system.scm).
  (initrd-modules (cons* "virtio_net" %base-initrd-modules))
  (kernel-arguments %kernel-arguments)
- ;; The VM fallback boots the kernel directly with `-kernel', so the
- ;; bootloader is never installed.  u-boot-bootloader carries no package,
- ;; unlike the default grub-bootloader, which cannot even be built on
- ;; aarch64 hosts (grub-pc); this keeps the VM build offline and portable.
+ ;; Never installed (the VM boots with `-kernel'); unlike GRUB it builds on
+ ;; aarch64.
  (bootloader
   (bootloader-configuration
    (bootloader u-boot-bootloader)

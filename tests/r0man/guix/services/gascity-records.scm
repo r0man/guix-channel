@@ -1,15 +1,7 @@
-;;; tests/gascity-records.scm --- the Gas City records against the Gas City
-;;; JSON schemas.
-;;;
-;;; The schemas under docs/reference/schema/ are the reference for the
-;;; hand-written records of `(r0man guix services gascity)'.  For every type
-;;; of the schemas and every key of that type, the coverage test below sets
-;;; the matching record field, and only that field, to a probe value built
-;;; from the key's schema and asserts that the record's `->toml' emits that
-;;; key and no other.  What is not written
-;;; yet is listed in `%pending'; the test fails on a key that is neither
-;;; serialized nor pending, on a pending entry that is in fact implemented,
-;;; and on a record field the schema does not know.
+;;; Tests for the Gas City records against the JSON schemas under
+;;; docs/reference/schema/: every key of every schema type must be emitted by
+;;; its record's `->toml', and only by the matching field.  Also golden TOML,
+;;; validation, and an end-to-end check of a maximal city with the real gc.
 
 (define-module (tests r0man guix services gascity-records)
   #:use-module (guix diagnostics)
@@ -27,18 +19,14 @@
   #:use-module (r0man guix services gascity records operations)
   #:use-module (r0man guix services gascity records services)
   #:use-module (r0man guix toml)
+  #:use-module ((tests r0man guix services gascity-test-support)
+                #:hide (error-message))
+  #:use-module ((tests r0man guix services gascity-test-support)
+                #:select ((error-message . call-with-error-message)))
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
   #:use-module (srfi srfi-34)
   #:use-module (srfi srfi-64))
-
-(define (eval-gexp x)
-  "Get the serialized config as a string."
-  (eval (gexp->approximate-sexp x) (current-module)))
-
-(define (render-nodes nodes)
-  "Return the TOML text that NODES, a list of TOML nodes, lowers to."
-  (eval-gexp (toml-document->string (apply toml-document nodes))))
 
 (test-begin "gascity-records")
 
@@ -47,11 +35,9 @@
 ;;; The worklist.
 ;;;
 
-;; What the hand-written records do not cover yet: a schema type mapped to
-;; `all' has no record at all, and a type mapped to a list of TOML keys has a
-;; record that lacks those keys.  Implementing a record or a field means
-;; deleting its entry here (and, for a new record, adding it to `%records'
-;; below); the test fails while an implemented type or key is still listed.
+;; Schema coverage the records lack, as (SCHEMA-TYPE . all) for a type
+;; without a record or (SCHEMA-TYPE KEY ...) for missing keys.  The test fails
+;; while an implemented type or key is still listed.
 (define %pending
   '())
 
@@ -64,9 +50,8 @@
 ;;
 ;;   (SCHEMA-TYPE RECORD-TYPE ->TOML [PATH])
 ;;
-;; ->TOML is the serializer of RECORD-TYPE.  PATH,
-;; a list of table keys, is where ->TOML puts the keys of SCHEMA-TYPE; it is
-;; empty unless a record inlines the table of another type, as the pack
+;; PATH, a list of table keys, is where ->TOML puts the keys of SCHEMA-TYPE;
+;; it is empty unless a record inlines the table of another type, as the pack
 ;; record does with `[pack]' (a PackMeta).
 (define %records
   `(("City" ,<gascity-city-configuration>
@@ -394,15 +379,8 @@ or #f."
 ;;; The serialization probe.
 ;;;
 
-;; A key is serialized when the serializer of its record emits it, and
-;; nothing else, for a record that has the field of the key set to a probe
-;; value and every other field `unset'.  Probing one field at a time is what
-;; ties a field to its own key: two fields serialized under each other's key
-;; would both still be emitted by a record that sets every field.
-;;
-;; The probe value of a field is built from the schema of its key.  For a
-;; field that holds records it is the full probe record of the type of the
-;; key, which has every field set.
+;; Fields are probed one at a time, set to a value built from the schema of
+;; their key, so that two fields emitted under each other's key are caught.
 
 (define (probe-value schema depth)
   "Return a value for a record field whose key has the property SCHEMA, or
@@ -880,12 +858,10 @@ the full probe record emits it."
       (gascity-upstream-configuration (api-key "$AWS_BEDROCK_KEY")))))
 
   (test-assert "the nodes of a record with a literal credential are rejected"
-    (guard (condition (#t #t))
-      (gascity-sanitize-and-validate
-       (gascity-upstream-configuration->toml
-        (gascity-upstream-configuration
-         (api-key "sk-ant-api03-0123456789abcdefghij"))))
-      #f))
+    (raises? (gascity-sanitize-and-validate
+              (gascity-upstream-configuration->toml
+               (gascity-upstream-configuration
+                (api-key "sk-ant-api03-0123456789abcdefghij"))))))
 
   (test-assert "an env-var-name field is a plain string, not a secret"
     (gascity-sanitize-and-validate
@@ -928,13 +904,8 @@ the full probe record emits it."
 (define-syntax-rule (error-message expression)
   "Return the message EXPRESSION raises as a `formatted-message', the symbol
 `other-error' when it raises anything else, and #f when it raises nothing."
-  (guard (condition
-          ((formatted-message? condition)
-           (apply format #f (formatted-message-string condition)
-                  (formatted-message-arguments condition)))
-          (#t 'other-error))
-    expression
-    #f))
+  (call-with-error-message (lambda () expression)
+                           #:other-error 'other-error))
 
 (define (message-names? message . parts)
   "Return #t if MESSAGE is a string that contains every string of PARTS."
@@ -944,9 +915,7 @@ the full probe record emits it."
 (define-syntax-rule (missing-field? expression)
   "Return #t if EXPRESSION, a quoted record construction, is refused for
 lack of a required field."
-  (guard (condition (#t #t))
-    (eval expression (current-module))
-    #f))
+  (raises? (eval expression (current-module))))
 
 (test-group "records with every field unset emit nothing"
   (for-each
@@ -1872,12 +1841,9 @@ lack of a required field."
 ;;; End to end: a maximal city against the real gc.
 ;;;
 
-;; A city and its root pack that between them set every top-level table of
-;; `city.toml' and `pack.toml' and as many nested records as are valid
-;; together.  The documents are rendered in any case; when a `gc' is found
-;; ($GASCITY_GC, or `gc' on PATH) they are also written to a directory and
-;; loaded with `gc config show --validate', which must accept every key
-;; without an unknown-field or deprecation warning.
+;; A city and pack that set every top-level table and as many nested records
+;; as are valid together.  When the modelled gc is found ($GASCITY_GC or
+;; PATH), `gc config show --validate' must accept them without warnings.
 
 (define %maximal-pack
   (gascity-pack-configuration
@@ -2234,8 +2200,7 @@ the city directory, to contents."
       (".gc/site.toml" . ,(eval-gexp (%site->toml-string city))))))
 
 (define %city-tables
-  ;; The tables and arrays of tables the maximal `city.toml' must contain:
-  ;; every top-level key of the City schema that the city, not its pack, sets.
+  ;; Every top-level key of the City schema that the city, not its pack, sets.
   '("[[rigs]]" "[patches]" "[daemon]" "[dolt]" "[beads]" "[ops]" "[session]"
     "[mail]" "[events]" "[usage]" "[formulas]" "[orders]" "[api]"
     "[chat_sessions]" "[session_sleep]" "[convergence]" "[doctor]"
@@ -2244,8 +2209,7 @@ the city directory, to contents."
     "[[github.pr_monitor]]" "[[orders.overrides]]" "[[extmsg.default_route]]"))
 
 (define %expected-gc-version
-  ;; The gc the records model: the default package of the service, whose
-  ;; source the schemas are copied from.
+  ;; The schemas are copied from this package's source.
   (package-version gascity-next))
 
 (define (gc-version gc)
@@ -2313,8 +2277,8 @@ return its exit status and its combined output."
              "path = \"/var/lib/gascity/maximal/rigs/app\"")
       (assoc-ref documents ".gc/site.toml")))
 
-  ;; `make check-gascity-gc' sets GASCITY_GC_REQUIRED, so that the tests fail
-  ;; rather than skip when the gc they need is not the one they were given.
+  ;; GASCITY_GC_REQUIRED (set by `make check-gascity-gc') turns the skip into
+  ;; a failure.
   (let ((gc (find-gc)))
     (unless (or gc (getenv "GASCITY_GC_REQUIRED"))
       (test-skip 3))

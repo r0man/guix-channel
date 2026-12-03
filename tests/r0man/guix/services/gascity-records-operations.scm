@@ -1,14 +1,6 @@
-;;; tests/gascity-records-operations.scm --- golden-TOML tests for the Gas
-;;; City operational records.
-;;;
-;;; The records of `(r0man guix services gascity records operations)' cover
-;;; the `[convergence]', `[doctor]', `[events]', `[formulas]',
-;;; `[maintenance]', `[orders]', `[ops]' and `[github]' tables of `city.toml'
-;;; and the `[[patches.github_pr_monitor]]' patch.  For each record the tests
-;;; check that an all-unset record emits nothing, that a fully populated one
-;;; emits exactly the expected TOML in the order of the Go struct, that a
-;;; tri-state #f is emitted, that every closed value set rejects a value
-;;; outside it and that a required field is required.
+;;; Golden-TOML tests for (r0man guix services gascity records operations):
+;;; each record emits nothing when unset, its keys in the order of the Go
+;;; struct when populated, and rejects values outside its closed sets.
 
 (define-module (tests r0man guix services gascity-records-operations)
   #:use-module (guix diagnostics)
@@ -16,27 +8,14 @@
   #:use-module (r0man guix services gascity fields)
   #:use-module (r0man guix services gascity records operations)
   #:use-module (r0man guix toml)
+  #:use-module (tests r0man guix services gascity-test-support)
   #:use-module (srfi srfi-34)
   #:use-module (srfi srfi-64))
-
-(define (eval-gexp x)
-  "Get the serialized config as a string."
-  (eval (gexp->approximate-sexp x) (current-module)))
-
-(define (render-nodes nodes)
-  "Return the TOML text that NODES, a list of TOML nodes, lowers to."
-  (eval-gexp (toml-document->string (apply toml-document nodes))))
 
 (define (render-in key nodes)
   "Return the TOML text of NODES as the body of the table KEY, the way the
 city record places a record of this module."
   (render-nodes (list (apply toml-table key nodes))))
-
-(define-syntax-rule (raises? body ...)
-  ;; Return #t if evaluating BODY raises, #f if it returns.
-  (guard (condition (#t #t))
-    body ...
-    #f))
 
 (define (constructs? expression)
   "Return #t if EXPRESSION, a record construction form, expands and
@@ -435,10 +414,7 @@ evaluates; #f if it is an error, as a form that omits a required field is."
 \"off\", \"auto\", \"require\", got \"requre\""
     (guard (condition
             ((formatted-message? condition)
-             (string-trim-right
-              (apply format #f
-                     (formatted-message-string condition)
-                     (formatted-message-arguments condition)))))
+             (string-trim-right (formatted-message-text condition))))
       (gascity-ops-configuration->toml
        (gascity-ops-configuration (content "requre")))
       #f)))
@@ -449,7 +425,6 @@ evaluates; #f if it is an error, as a form that omits a required field is."
 ;;;
 
 (define %monitor
-  ;; A monitor with only its required fields.
   (gascity-github-pr-monitor-configuration
    (name "backend-main")
    (owner "burningswell")

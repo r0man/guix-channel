@@ -20,30 +20,20 @@
 ;;;
 ;;; Mint short-lived GitHub App installation tokens in pure Guile.
 ;;;
-;;; A GitHub App authenticates as itself with a JSON Web Token signed (RS256)
-;;; with the App's private key, and exchanges it for an installation access
-;;; token that lives one hour.  This module builds and signs the JWT with
-;;; guile-gnutls, looks up an installation, mints a token narrowed to an
-;;; explicit set of repositories and permissions, and stores it atomically
-;;; next to a sidecar file holding its expiry, so that a periodic refresh
-;;; re-mints only when the stored token is close to expiring.
-;;;
-;;; Files written by `mint-and-store-installation-token' in TOKEN-DIRECTORY:
+;;; A GitHub App signs a JSON Web Token (RS256) with its private key and
+;;; exchanges it for an installation token that lives one hour, narrowed here
+;;; to explicit repositories and permissions.
+;;; `mint-and-store-installation-token' writes two files, mode 0640 and owned
+;;; by the reader group, into TOKEN-DIRECTORY:
 ;;;
 ;;;   token             the installation token, no trailing newline;
-;;;   token.expires_at  its expiry as GitHub reports it, an ISO 8601 UTC
-;;;                     timestamp such as "2026-10-08T12:00:00Z", followed by
-;;;                     a newline.
+;;;   token.expires_at  its ISO 8601 UTC expiry as GitHub reports it, such as
+;;;                     "2026-10-08T12:00:00Z", followed by a newline.
 ;;;
-;;; Both are mode 0640 and group-owned by the reader group, so only that
-;;; group's users (one Gas City instance) can read them.
-;;;
-;;; The module loads (gnutls), so it is only ever imported into store
-;;; programs (`with-imported-modules' plus `with-extensions' guile-gnutls and
-;;; guile-json), never with `#:use-module' from a service module: that would
-;;; load gnutls whenever the channel is compiled.  Neither the JWT, the
-;;; token nor a raw error body is ever logged; the log shows the expiry and a
-;;; short SHA-256 prefix of the token instead.
+;;; The module loads (gnutls), so it is only imported into store programs,
+;;; never with `#:use-module' from a service module.  The JWT, the token and
+;;; GitHub's error bodies are never logged; the log shows a short SHA-256
+;;; fingerprint of the token instead.
 ;;;
 ;;; Code:
 
@@ -62,19 +52,16 @@
   #:use-module (web response)
   #:use-module (web uri)
   #:re-export (%github-api-base
-               %http-request)
-  #:export (%github-app-forbidden-permissions
-            github-app-validate-narrowing
-            base64url-encode
+               %http-request
+               %github-app-forbidden-permissions)
+  #:export (github-app-validate-narrowing
             read-github-app-private-key
             github-app-jwt
             github-app-installation-id
             mint-installation-token
             revoke-installation-token
             parse-github-timestamp
-            read-token-expiry
             token-fingerprint
-            write-file-atomically
             mint-and-store-installation-token))
 
 
@@ -82,33 +69,12 @@
 ;;; Narrowing.
 ;;;
 
-(define %github-app-forbidden-permissions
-  ;; Installation-token permissions an agent must never hold, as
-  ;; (PERMISSION . LEVELS) pairs; LEVELS is #t for every level.  `workflows'
-  ;; would let an agent rewrite CI, `administration' change branch
-  ;; protection, `secrets'/`environments' read or redirect deployment
-  ;; credentials, `pages' publish under the owner's name, and `actions: write'
-  ;; re-run or cancel workflows.  (r0man guix services github-app-token)
-  ;; keeps a copy of this list for configuration-time validation; the tests
-  ;; check that both agree.
-  '((workflows . #t)
-    (administration . #t)
-    (secrets . #t)
-    (environments . #t)
-    (pages . #t)
-    (actions . ("write"))))
-
-(define (permission-name permission)
-  (if (symbol? permission) permission (string->symbol permission)))
-
 (define (github-app-validate-narrowing repositories permissions)
   "Raise an error unless REPOSITORIES is a non-empty list of repository
 names and PERMISSIONS a non-empty alist of (PERMISSION . LEVEL) pairs, none
 of which is in `%github-app-forbidden-permissions'.  Return #t otherwise.
-
-An installation token minted without `repositories' covers every repository
-the App is installed on, and one minted without `permissions' carries every
-permission the App was granted, so both are mandatory here."
+Both are mandatory because GitHub grants everything the App has when they
+are omitted."
   (unless (and (pair? repositories) (every string? repositories)
                (every (negate string-null?) repositories))
     (error "github-app: a non-empty list of repository names is required"))
@@ -121,7 +87,7 @@ permission the App was granted, so both are mandatory here."
   (for-each
    (match-lambda
      ((permission . level)
-      (match (assq (permission-name permission)
+      (match (assq (github-permission-name permission)
                    %github-app-forbidden-permissions)
         (#f #t)
         ((_ . #t)
@@ -146,9 +112,8 @@ permission the App was granted, so both are mandatory here."
   "Return the GitHub App private key stored in FILE, a PEM file as GitHub
 generates it (PKCS#1 \"RSA PRIVATE KEY\"), as a gnutls private key."
   (let ((pem (call-with-input-file file get-bytevector-all #:binary #t)))
-    ;; Copy the key: without `privkey/import-copy' the private key only
-    ;; borrows the x509 key, which the garbage collector may free while the
-    ;; private key is still in use ("Public key signing has failed").
+    ;; Without `privkey/import-copy' the private key borrows the x509 key,
+    ;; which the GC may free while it is still in use.
     (x509-private-key->private-key
      (import-x509-private-key pem x509-certificate-format/pem)
      (list privkey/import-copy))))
@@ -180,31 +145,22 @@ minutes after NOW, under GitHub's 10-minute maximum."
 ;;; REST API.
 ;;;
 
-(define (api-headers bearer)
-  "Return the headers of a GitHub REST API request authenticated with the
-bearer token BEARER (a JWT or an installation token).  The bearer token is
-a symbol because Guile's header validator only accepts symbols there."
-  `((accept . ((application/vnd.github+json)))
-    (authorization . (bearer ,(string->symbol bearer)))
-    (x-github-api-version . "2022-11-28")
-    (user-agent . "r0man-guix-github-app-token")))
-
-(define (body->string body)
-  (cond ((bytevector? body) (utf8->string body))
-        ((string? body) body)
-        (else "")))
-
 (define (api-request method path bearer body)
   "Perform the GitHub API request METHOD on PATH (relative to
-`%github-api-base') authenticated with BEARER, sending BODY.  Return two
-values: the response code and the response body as a string."
+`%github-api-base') authenticated with BEARER (a JWT or an installation
+token), sending BODY.  Return two values: the response code and the
+response body as a string."
   (let-values (((response response-body)
                 ((%http-request) (string->uri
                                   (string-append (%github-api-base) path))
                                  #:method method
-                                 #:headers (api-headers bearer)
+                                 #:headers (github-api-headers
+                                            bearer
+                                            "r0man-guix-github-app-token"
+                                            #:api-version "2022-11-28")
                                  #:body body)))
-    (values (response-code response) (body->string response-body))))
+    (values (response-code response)
+            (github-response-body->string response-body))))
 
 (define (github-app-installation-id jwt repository)
   "Return the numeric ID of the installation of the GitHub App
@@ -243,7 +199,8 @@ GitHub refuses."
                     (permissions
                      . ,(map (match-lambda
                                ((permission . level)
-                                (cons (permission-name permission) level)))
+                                (cons (github-permission-name permission)
+                                      level)))
                              permissions)))))))
     (if (eqv? code 201)
         (let* ((json (json-string->scm body))
@@ -315,8 +272,7 @@ one."
     (dynamic-wind
       (const #t)
       (lambda ()
-        ;; A leftover from an interrupted run; O_EXCL below then guarantees
-        ;; the file is ours and freshly created.
+        ;; Remove a leftover of an interrupted run, so O_EXCL succeeds.
         (when (false-if-exception (lstat temporary))
           (delete-file temporary))
         (let ((port (open temporary (logior O_WRONLY O_CREAT O_EXCL) #o600)))
@@ -364,7 +320,7 @@ the replaced token is revoked after the new one is stored.  Return 'minted or
     (if (and (not force?) expiry (> (- expiry now) refresh-margin))
         (begin
           (log-message "token for ~a still valid for ~a s; skipping"
-               client-id (- expiry now))
+                       client-id (- expiry now))
           'skipped)
         (let* ((key (read-github-app-private-key private-key-file))
                (jwt (github-app-jwt key client-id #:now now))
@@ -384,13 +340,14 @@ the replaced token is revoked after the new one is stored.  Return 'minted or
             (write-file-atomically sidecar (string-append expires-at "\n")
                                    #:group reader-group)
             (log-message "minted token sha256:~a for installation ~a, expires ~a"
-                 (token-fingerprint token) installation expires-at)
+                         (token-fingerprint token) installation expires-at)
             (when (and previous (not (string-null? previous))
                        (not (string=? previous token)))
               (log-message "revoked previous token sha256:~a: ~a"
-                   (token-fingerprint previous)
-                   (if (false-if-exception (revoke-installation-token previous))
-                       "yes" "no")))
+                           (token-fingerprint previous)
+                           (if (false-if-exception
+                                (revoke-installation-token previous))
+                               "yes" "no")))
             'minted)))))
 
 ;;; github-app.scm ends here

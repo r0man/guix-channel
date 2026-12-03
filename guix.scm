@@ -1,20 +1,9 @@
-;;; guix.scm --- the development environment of this channel
-;;;
-;;; Run the test suite from a self-contained (pure) environment built from
-;;; this file:
+;;; The development environment of this channel:
 ;;;
 ;;;   guix shell -D -f ./guix.scm -- make check
 ;;;
-;;; Note the leading `./': with a bare `guix.scm' argument, `guix shell'
-;;; treats the file as a manifest of packages to install instead of as the
-;;; package whose development inputs to assemble, and the environment then
-;;; lacks guile and GUILE_LOAD_PATH.
-;;;
-;;; The file returns one package, `guile-r0man-channel', whose development
-;;; inputs are the whole environment: guile-next, guix and the nonguix
-;;; modules (so the modules of this channel and of the modules it imports
-;;; resolve), the autotools and texinfo, and the tools the tests drive
-;;; (coreutils, git, util-linux).
+;;; Keep the leading `./': with a bare `guix.scm', `guix shell' reads the
+;;; file as a manifest and the environment lacks guile.
 
 (use-modules
  ((guix licenses) #:prefix license:)
@@ -61,10 +50,7 @@
          '(("nonguix"     "share/guile/site/3.0/nonguix")
            ("nongnu"      "share/guile/site/3.0/nongnu")
            ("nonguix.scm" "share/guile/site/3.0/nonguix.scm"))))
-      ;; Declare the Guile search path this package installs into, so a
-      ;; profile that contains it (a `guix shell -D' development profile,
-      ;; for example) puts the modules on GUILE_LOAD_PATH instead of
-      ;; requiring the host's channel installation.
+      ;; Put the modules on GUILE_LOAD_PATH in profiles that contain them.
       (native-search-paths (package-native-search-paths guile-3.0))
       (synopsis "nonguix channel modules as a Guix package")
       (description "Provides the @code{(nonguix …)} and @code{(nongnu …)}
@@ -87,16 +73,11 @@ input where the channel mechanism isn't available — for example inside
         (not (any (lambda (s) (string-contains file s))
                   (list ".git" ".dir-locals.el" "guix.scm"))))))
     (build-system gnu-build-system)
-    ;; Installing the package (rather than only its development inputs) puts
-    ;; the channel's own modules on GUILE_LOAD_PATH.
     (native-search-paths (package-native-search-paths guile-next))
     (native-inputs
      (list autoconf
            automake
-           ;; The test suite shells out to coreutils, and drives git and
-           ;; (for the root activation scenarios, inside an unprivileged
-           ;; user namespace) unshare/mount, none of which the development
-           ;; inputs otherwise provide under `guix shell --pure'.
+           ;; coreutils, git and util-linux (unshare) are used by the tests.
            coreutils
            git
            gnu-gettext

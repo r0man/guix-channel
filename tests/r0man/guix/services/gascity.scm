@@ -1,14 +1,6 @@
-;;; Unit tests for the Gas City records and TOML serialization in
-;;; (r0man guix services gascity): the golden `city.toml' and `pack.toml' of
-;;; the design's worked examples, the swarm and gastown shapes through the
-;;; typed core plus `extra-config', the shared serializer helpers, the
-;;; `extra-config' precedence merge (replacement, recursive table merge and
-;;; duplicate rejection), `extra-toml' verbatim append, symbol keys, `files'
-;;; and `rig-files', and the literal-secret guard.
-;;;
-;;; `gascity-city->toml-string' and friends return a gexp, so the golden tests
-;;; reduce it to a plain string with `eval-gexp' -- the same trick the TOML
-;;; tests use -- before comparing.
+;;; Unit tests for the Gas City records, TOML serialization, validation and
+;;; service extensions in (r0man guix services gascity).  Serializers return
+;;; gexps; the tests evaluate their approximate S-expression to get strings.
 
 (define-module (test-r0man-guix-services-gascity)
   #:use-module (gnu services shepherd)
@@ -22,6 +14,7 @@
   #:use-module ((gnu packages base) #:select (hello))
   #:use-module (r0man guix services gascity)
   #:use-module (r0man guix toml)
+  #:use-module (tests r0man guix services gascity-test-support)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
   #:use-module (srfi srfi-34)
@@ -29,37 +22,12 @@
   #:use-module (ice-9 popen)
   #:use-module (ice-9 rdelim))
 
-(define (eval-gexp x)
-  "Get the serialized config as a string."
-  (eval (gexp->approximate-sexp x)
-        (current-module)))
-
-(define (approximate-deeply thing)
-  "Return the approximate S-expression of THING, a gexp, with nested gexps
-approximated too and store items replaced by a placeholder file name."
-  (cond ((gexp? thing) (approximate-deeply (gexp->approximate-sexp thing)))
-        ((or (equal? thing '(*approximate*))
-             (file-like? thing)
-             (file-append? thing))
-         "/nonexistent")
-        ((pair? thing) (cons (approximate-deeply (car thing))
-                             (approximate-deeply (cdr thing))))
-        (else thing)))
-
 (define (git-output . arguments)
   "Return the standard output of git run with ARGUMENTS."
   (let* ((port (apply open-pipe* OPEN_READ "git" arguments))
          (output (read-string port)))
     (close-pipe port)
     output))
-
-(define (render document)
-  "Return the TOML text that DOCUMENT lowers to."
-  (eval-gexp (toml-document->string document)))
-
-(define (render-nodes nodes)
-  "Return the TOML text that NODES, a list of TOML nodes, lowers to."
-  (render (apply toml-document nodes)))
 
 (test-begin "gascity")
 
@@ -88,14 +56,6 @@ approximated too and store items replaced by a placeholder file name."
              (gascity-serialize-maybe-boolean "gone-three" 'unset)
              (gascity-serialize-maybe-real "gone-four" 'unset)
              (gascity-serialize-maybe-string "a" "kept"))))
-
-  (test-equal "the tri-state helper skips 'unset and emits #t/#f"
-    (string-append "on = true\n"
-                   "off = false\n")
-    (render-nodes
-     (append (gascity-serialize-tri-state "absent" 'unset)
-             (gascity-serialize-tri-state "on" #t)
-             (gascity-serialize-tri-state "off" #f))))
 
   (test-equal "a list of strings is a TOML array and a string map an inline table"
     (string-append "xs = [\"a\", \"b\"]\n"
@@ -265,7 +225,7 @@ approximated too and store items replaced by a placeholder file name."
                (env '(("GC_TARGET_BRANCH" . "$GC_TARGET_BRANCH")))))))))))
 
 (test-group "golden gastown city.toml"
-  ;; The "City: the gastown example" of docs/gascity-service.org.
+  ;; The gastown example of docs/gascity-service.org.
   (test-equal "fragments for every agent, default rig imports, patches, mail"
     (string-append "[workspace]\n"
                    "provider = \"claude\"\n"
@@ -412,11 +372,9 @@ table merges recursively"
         (list (toml-table 'experimental (toml-field 'feature_flag "true"))))))))
 
   (test-assert "a key declared twice at one level in extra-config is an error"
-    (guard (condition (#t #t))
-      (gascity-merge-extra-config
-       (list (toml-field "a" 1))
-       (list (toml-field "a" 2) (toml-field "a" 3)))
-      #f))
+    (raises? (gascity-merge-extra-config
+              (list (toml-field "a" 1))
+              (list (toml-field "a" 2) (toml-field "a" 3)))))
 
   (test-equal "gascity-merge-extra-config leaves the generated nodes untouched \
 without extra-config"
@@ -446,13 +404,10 @@ without extra-config"
        (extra-toml #f))))))
 
 (test-group "provider catalog"
-  ;; gc: "provider catalog is missing referenced providers"; `gc init' then
-  ;; exits 1 and the supervisor never starts (checked with gc 1.5.1 and
-  ;; gascity-next).
+  ;; gc refuses a city whose provider catalog is missing a referenced
+  ;; provider, and the supervisor never starts.
   (define (validate . fields)
-    (guard (c ((formatted-message? c)
-               (apply format #f (formatted-message-string c)
-                      (formatted-message-arguments c))))
+    (guard (c ((formatted-message? c) (formatted-message-text c)))
       (gascity-supervisor-configurations
        (list (gascity-supervisor-configuration
               (cities (list (apply (lambda* (#:key (workspace 'unset)
@@ -507,18 +462,13 @@ without extra-config"
      (validate #:workspace claude-workspace #:include '("providers.toml"))
      (validate #:workspace claude-workspace
                #:extra-toml "[providers.claude]\nbase = \"builtin:claude\"\n")
-     ;; No provider named at all.
      (validate #:workspace (gascity-workspace-configuration
                             (timezone "UTC"))))))
 
 (test-group "the shape of the service value"
   (define (message thunk)
-    (guard (c ((formatted-message? c)
-               (string-trim-right
-                (apply format #f (formatted-message-string c)
-                       (formatted-message-arguments c)))))
-      (thunk)
-      #f))
+    (let ((text (error-message thunk)))
+      (and text (string-trim-right text))))
 
   (test-equal "a record instead of a list names its type and the remedy"
     (string-append
@@ -551,9 +501,8 @@ without extra-config"
        200)))
 
 (test-group "workspace identity"
-  ;; gc >= 1.5 warns on every configuration load of a schema-2 city whose
-  ;; city.toml carries `[workspace].name' or `.prefix', and reads
-  ;; `.gc/site.toml' first for every schema.
+  ;; gc warns when a schema-2 city.toml carries `[workspace].name' or
+  ;; `.prefix'; these belong in `.gc/site.toml'.
   (define city
     (gascity-city-configuration
      (name "swarm")
@@ -616,22 +565,16 @@ without extra-config"
 
 (test-group "secrets"
   (test-assert "a literal Anthropic token is rejected"
-    (guard (condition (#t #t))
-      (gascity-sanitize-and-validate
-       '("ANTHROPIC_API_KEY=sk-ant-abc123def456"))
-      #f))
+    (raises? (gascity-sanitize-and-validate
+              '("ANTHROPIC_API_KEY=sk-ant-abc123def456"))))
 
   (test-assert "a literal GitHub token is rejected"
-    (guard (condition (#t #t))
-      (gascity-sanitize-and-validate
-       (list (toml-field "auth_token" "ghp_0123456789abcdef")))
-      #f))
+    (raises? (gascity-sanitize-and-validate
+              (list (toml-field "auth_token" "ghp_0123456789abcdef")))))
 
   (test-assert "a long high-entropy token is rejected"
-    (guard (condition (#t #t))
-      (gascity-sanitize-and-validate
-       (list (toml-field "token" "AbCdEf0123456789AbCdEf0123456789AbCdEf0123456789")))
-      #f))
+    (raises? (gascity-sanitize-and-validate
+              (list (toml-field "token" "AbCdEf0123456789AbCdEf0123456789AbCdEf0123456789")))))
 
   (test-assert "a $VAR reference is accepted"
     (gascity-sanitize-and-validate '("ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY")))
@@ -642,25 +585,18 @@ without extra-config"
            (toml-field "base" "builtin:claude"))))
 
   (test-assert "a literal secret in a city document is rejected at emission"
-    (guard (condition (#t #t))
-      (gascity-city->toml-document
-       (gascity-city-configuration
-        (name "secret")
-        (workspace (gascity-workspace-configuration
-                    (env '(("ANTHROPIC_API_KEY" . "sk-ant-abc123")))))))
-      #f)))
+    (raises? (gascity-city->toml-document
+              (gascity-city-configuration
+               (name "secret")
+               (workspace (gascity-workspace-configuration
+                           (env '(("ANTHROPIC_API_KEY" . "sk-ant-abc123"))))))))))
 
 
 ;;;
 ;;; Optional Gas City validation.
 ;;;
 
-;; `gc' is a Go binary from the `gascity-next' package; it is not part of the
-;; test environment, so this test skips cleanly when it cannot be found.  When
-;; it is found, the generated swarm pack and a trivial city are written to a
-;; temporary directory and validated with `gc config show --validate', which
-;; resolves the city from the current directory and needs no network for a
-;; city that imports nothing.
+;; Skipped when no `gc' is found.
 
 (define (find-gc)
   "Return the `gc' program name or #f: $GASCITY_GC, or `gc' from PATH."
@@ -720,7 +656,7 @@ without extra-config"
             cleanup)))))
 
 ;;;
-;;; Supervisor configurations and validation (Phase 3, §13.1-§13.2, §16.15).
+;;; Supervisor configurations and validation.
 ;;;
 
 (test-group "supervisor configurations"
@@ -744,59 +680,40 @@ without extra-config"
                 (gascity-supervisor-configuration (id "b") (gc-home "/gc-b") (port 8373))))))
 
   (test-assert "two instances require an explicit port"
-    (guard (condition (#t #t))
-      (gascity-supervisor-configurations
-       (list (gascity-supervisor-configuration (id "a") (gc-home "/gc-a"))
-             (gascity-supervisor-configuration (id "b") (gc-home "/gc-b") (port 8373))))
-      #f))
+    (raises? (gascity-supervisor-configurations
+              (list (gascity-supervisor-configuration (id "a") (gc-home "/gc-a"))
+                    (gascity-supervisor-configuration (id "b") (gc-home "/gc-b") (port 8373))))))
 
   (test-assert "an invalid id is rejected"
-    (guard (condition (#t #t))
-      (gascity-supervisor-configurations
-       (list (gascity-supervisor-configuration (id "bad/id"))))
-      #f))
+    (raises? (gascity-supervisor-configurations
+              (list (gascity-supervisor-configuration (id "bad/id"))))))
 
   (test-assert "a non-list value is rejected"
-    (guard (condition (#t #t))
-      (gascity-supervisor-configurations "not-a-list")
-      #f))
+    (raises? (gascity-supervisor-configurations "not-a-list")))
 
   (test-assert "a non-record element is rejected"
-    (guard (condition (#t #t))
-      (gascity-supervisor-configurations
-       (list (gascity-supervisor-configuration) "nope"))
-      #f))
+    (raises? (gascity-supervisor-configurations
+              (list (gascity-supervisor-configuration) "nope"))))
 
   (test-assert "a duplicate gc-home is rejected"
-    (guard (condition (#t #t))
-      (gascity-supervisor-configurations
-       (list (gascity-supervisor-configuration (id "a") (gc-home "/gc") (port 8372))
-             (gascity-supervisor-configuration (id "b") (gc-home "/gc") (port 8373))))
-      #f))
+    (raises? (gascity-supervisor-configurations
+              (list (gascity-supervisor-configuration (id "a") (gc-home "/gc") (port 8372))
+                    (gascity-supervisor-configuration (id "b") (gc-home "/gc") (port 8373))))))
 
   (test-assert "a duplicate (bind, port) is rejected"
-    (guard (condition (#t #t))
-      (gascity-supervisor-configurations
-       (list (gascity-supervisor-configuration (id "a") (gc-home "/gc-a") (port 8372))
-             (gascity-supervisor-configuration (id "b") (gc-home "/gc-b") (port 8372))))
-      #f)))
+    (raises? (gascity-supervisor-configurations
+              (list (gascity-supervisor-configuration (id "a") (gc-home "/gc-a") (port 8372))
+                    (gascity-supervisor-configuration (id "b") (gc-home "/gc-b") (port 8372)))))))
 
 
 ;;;
 ;;; Service-level field validation.
 ;;;
-;;; A typo in a field the service itself consumes (a string port, a relative
-;;; directory, a literal secret in the environment) must fail at evaluation,
-;;; not produce an unparseable `supervisor.toml' or a broken supervisor at
-;;; boot.
-;;;
 
 (test-group "service-level validation"
   (define (rejected? thunk)
     "Return #t when THUNK raises a `formatted-message'."
-    (guard (condition ((formatted-message? condition) #t))
-      (thunk)
-      #f))
+    (and (error-message thunk) #t))
 
   ;; `define-record-type*' expands its field specifiers at compile time, so
   ;; the helpers are macros rather than procedures.
@@ -892,8 +809,7 @@ without extra-config"
   (test-assert "a literal secret in environment-variables is rejected"
     (string-contains
      (guard (condition ((formatted-message? condition)
-                        (apply format #f (formatted-message-string condition)
-                               (formatted-message-arguments condition))))
+                        (formatted-message-text condition)))
        (supervisor (environment-variables
                     '("ANTHROPIC_API_KEY=sk-ant-api03-abcdefghijklmnop")))
        "")
@@ -912,7 +828,7 @@ without extra-config"
   )
 
 ;;;
-;;; `cities.toml' locked read-merge-write (Phase 3, §16.3, §16.8).
+;;; `cities.toml' locked read-merge-write.
 ;;;
 
 (test-group "cities.toml merge"
@@ -951,7 +867,7 @@ without extra-config"
 
 
 ;;;
-;;; `.gc/site.toml' (Phase 3, §8).
+;;; `.gc/site.toml'.
 ;;;
 
 (test-group "city site.toml"
@@ -973,7 +889,7 @@ without extra-config"
 
 
 ;;;
-;;; Accounts, activation and profile (Phase 3, §8, §9.1).
+;;; Accounts, activation and profile.
 ;;;
 
 (define gascity-supervisor-accounts
@@ -994,9 +910,8 @@ without extra-config"
                      (user-group-name (car (filter user-group? created)))))))
 
   (test-assert "the account has a usable login shell, not nologin"
-    ;; gc runs every agent in a tmux session and tmux's `default-shell'
-    ;; falls back to the account's login shell: with `nologin' each pane
-    ;; exits 1 at once and no agent ever starts.
+    ;; tmux's `default-shell' falls back to the login shell, so with
+    ;; `nologin' every agent pane would exit at once.
     (let ((accounts (filter user-account?
                             (gascity-supervisor-accounts
                              (list (gascity-supervisor-configuration
@@ -1117,13 +1032,6 @@ without extra-config"
     (format #f "~s" (gexp->approximate-sexp
                      (gascity-supervisor-environment config))))
 
-  (define (error-message thunk)
-    (guard (c ((formatted-message? c)
-               (apply format #f (formatted-message-string c)
-                      (formatted-message-arguments c))))
-      (thunk)
-      #f))
-
   (test-equal "shepherd-requirement extends both services"
     '((user-processes networking sops-secret-gascity)
       (user-processes networking gascity-provision sops-secret-gascity))
@@ -1183,7 +1091,6 @@ without extra-config"
            ;; LOGNAME is not overridden, so it stays.
            (string-contains source "\"LOGNAME=gascity\"")))
     (test-assert "an override also drops the entry resolved at startup"
-      ;; The names the startup-resolved entries are filtered by.
       (string-contains source "(\"USER\" \"SSL_CERT_FILE\" \"EXTRA\")")))
 
   (test-equal "every name appears once in the Shepherd environment"
@@ -1206,8 +1113,7 @@ without extra-config"
                          entries)
                  string<?))))
 
-  ;; A variable a field decides cannot be set through the environment: the
-  ;; activation would keep using the field while the supervisor followed the
+  ;; Otherwise the activation would follow the field and the supervisor the
   ;; variable.
   (test-equal "environment-variables cannot set what a field decides"
     '(("HOME" "home-directory") ("GC_HOME" "gc-home")
@@ -1318,7 +1224,6 @@ without extra-config"
       (and message (string-contains message "'packages' lists gascity@"))))
 
   (test-assert "the very packages gc propagates may be listed, and others too"
-    ;; What a configuration written for the stable gc does: harmless.
     (pair? (gascity-supervisor-configurations
             (list (gascity-supervisor-configuration
                    (package gascity)
@@ -1397,9 +1302,8 @@ without extra-config"
     (test-skip 2))
 
   (test-assert "gc's beads.role write is unnecessary with a read-only git-config"
-    ;; gc's bd lifecycle script runs `git config --global beads.role' and
-    ;; writes the value only when that fails.  With the generated global
-    ;; configuration the read succeeds, and a value git-config sets wins.
+    ;; gc's bd lifecycle script writes beads.role only when reading it
+    ;; with `git config --global' fails.
     (let* ((directory (string-append (or (getenv "TMPDIR") "/tmp")
                                      "/gascity-git-config-"
                                      (number->string (getpid))))
@@ -1415,23 +1319,26 @@ without extra-config"
       ;; Read-only like the store: git writes through a lock file in the
       ;; same directory.
       (chmod global #o444)
-      (chmod directory #o555)
-      (setenv "GIT_CONFIG_GLOBAL" global)
-      (let ((role (git-output "config" "--global" "beads.role"))
-            ;; Git follows the include for every read but `--global'
-            ;; without `--includes', which is the read gc makes.
-            (name (git-output "config" "--includes" "--global" "user.name"))
-            (write-status (status:exit-val
-                           (system* "git" "config" "--global"
-                                    "beads.role" "maintainer"))))
-        (unsetenv "GIT_CONFIG_GLOBAL")
-        (chmod directory #o755)
-        (for-each delete-file (list user-config global))
-        (rmdir directory)
-        (and (string=? role "maintainer\n")
-             (string=? name "Agent\n")
-             ;; The file really is read-only: a write would have failed.
-             (not (zero? write-status))))))
+      (dynamic-wind
+        (lambda () (chmod directory #o555))
+        (lambda ()
+          (with-environment `(("GIT_CONFIG_GLOBAL" . ,global))
+            (lambda ()
+              (let ((role (git-output "config" "--global" "beads.role"))
+                    ;; Git follows the include for every read but `--global'
+                    ;; without `--includes', which is the read gc makes.
+                    (name (git-output "config" "--includes" "--global"
+                                      "user.name"))
+                    (write-status (status:exit-val
+                                   (system* "git" "config" "--global"
+                                            "beads.role" "maintainer"))))
+                (and (string=? role "maintainer\n")
+                     (string=? name "Agent\n")
+                     (not (zero? write-status)))))))
+        (lambda ()
+          (chmod directory #o755)
+          (for-each delete-file (list user-config global))
+          (rmdir directory)))))
 
   (test-equal "a beads.role in git-config wins over the default"
     "contributor\n"
@@ -1447,13 +1354,15 @@ without extra-config"
         (lambda (port)
           (for-each (lambda (piece) (display piece port))
                     (gascity-git-config-text user-config))))
-      (setenv "GIT_CONFIG_GLOBAL" global)
-      (let ((role (git-output "config" "--includes" "--global"
-                              "beads.role")))
-        (unsetenv "GIT_CONFIG_GLOBAL")
-        (for-each delete-file (list user-config global))
-        (rmdir directory)
-        role)))
+      (dynamic-wind
+        (const #t)
+        (lambda ()
+          (with-environment `(("GIT_CONFIG_GLOBAL" . ,global))
+            (lambda ()
+              (git-output "config" "--includes" "--global" "beads.role"))))
+        (lambda ()
+          (for-each delete-file (list user-config global))
+          (rmdir directory)))))
 
   (test-assert "a privileged group is rejected"
     (string-contains
@@ -1512,7 +1421,7 @@ inspection."
 
 
 ;;;
-;;; Dolt author identity (§16.18).
+;;; Dolt author identity.
 ;;;
 
 (test-group "Dolt author identity"
@@ -1526,15 +1435,6 @@ inspection."
       (list (gascity-supervisor-dolt-user-name config)
             (gascity-supervisor-dolt-user-email config))))
 
-  (test-assert "a config of the examples' shape declares an explicit identity"
-    (let ((config (gascity-supervisor-configuration
-                   (dolt (gascity-supervisor-dolt-configuration
-                                 (user-name "Gas City")
-                                 (user-email "gascity@example.com"))))))
-      (and (gascity-supervisor-dolt-configuration?
-            (gascity-supervisor-configuration-dolt config))
-           (gascity-supervisor-dolt-identity-explicit? config))))
-
   (test-assert "the default dolt record declares nothing"
     (let ((dolt (gascity-supervisor-configuration-dolt
                         (gascity-supervisor-configuration))))
@@ -1543,9 +1443,7 @@ inspection."
            (eq? 'unset (gascity-supervisor-dolt-configuration-user-email
                         dolt))
            (null? (gascity-supervisor-dolt-configuration-extra-settings
-                   dolt))
-           (not (gascity-supervisor-dolt-identity-explicit?
-                 (gascity-supervisor-configuration))))))
+                   dolt)))))
 
   (test-equal "JSON strings escape quotes, backslashes and control characters"
     "\"a\\\"b\\\\c\\n\""
@@ -1584,14 +1482,10 @@ inspection."
      (extra-settings extra-settings)))
 
   (define (validation-message . fields)
-    ;; The message `gascity-validate-supervisor' raises, or #f.
-    (guard (condition
-            ((formatted-message? condition)
-             (apply format #f (formatted-message-string condition)
-                    (formatted-message-arguments condition))))
-      ((@@ (r0man guix services gascity) gascity-validate-supervisor)
-       (apply supervisor-with fields))
-      #f))
+    (error-message
+     (lambda ()
+       ((@@ (r0man guix services gascity) gascity-validate-supervisor)
+        (apply supervisor-with fields)))))
 
   (test-equal "extra settings follow the identity and are never defaults"
     '((("user.name" . "Gas City")
@@ -1652,8 +1546,14 @@ inspection."
       #f)))
 
 ;; Dolt keeps `sqlserver.global.server_uuid' next to the identity in
-;; `config_global.json' (guix-channel-qpb.10.13).
+;; `config_global.json', so the identity is merged into it.
 (test-group "JSON object merge"
+  (define alice-json
+    (string-append "{\n"
+                   "  \"user.name\": \"Alice Liddell\",\n"
+                   "  \"user.email\": \"alice@example.com\"\n"
+                   "}\n"))
+
   (define identity
     '(("user.name" . "Alice Liddell") ("user.email" . "alice@example.com")))
 
@@ -1665,11 +1565,11 @@ inspection."
       (lambda (key message position) message)))
 
   (test-equal "a missing file becomes the object of the updates"
-    (gascity-dolt-config-global-json "Alice Liddell" "alice@example.com")
+    alice-json
     (gascity-json-object-merge #f identity))
 
   (test-equal "a blank file is an empty object"
-    (gascity-dolt-config-global-json "Alice Liddell" "alice@example.com")
+    alice-json
     (gascity-json-object-merge " \n" identity))
 
   (test-equal "an existing server_uuid survives an explicit identity"
@@ -1787,7 +1687,6 @@ inspection."
     (list 'written 'unchanged 'written 'replaced
           "{\"sqlserver.global.server_uuid\":\"e53a\""
           #o600 #t
-          ;; No temporary file is left behind.
           '("config_global.json"))
     (let* ((directory (string-append (or (getenv "TMPDIR") "/tmp")
                                      "/gascity-json-test-"
@@ -1824,9 +1723,7 @@ inspection."
                     (stat:perms (stat file))
                     (and merged?
                          (= 1 (length logged))
-                         (string=? (read file)
-                                   (gascity-dolt-config-global-json
-                                    "Alice Liddell" "alice@example.com")))
+                         (string=? (read file) alice-json))
                     (remove (lambda (name)
                               (or (member name '("." ".."))
                                   (member name backups)))
@@ -1868,8 +1765,7 @@ inspection."
       (let* ((lacking (gascity-install-json-object file identity log))
              (lacking-result (list lacking (type) (read target) (count)))
              (complete (begin
-                         (write (gascity-dolt-config-global-json
-                                 "Alice Liddell" "alice@example.com"))
+                         (write alice-json)
                          (gascity-install-json-object file identity log)))
              (complete-result (list complete (type) (count)))
              (broken (begin

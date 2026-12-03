@@ -32,15 +32,13 @@
 ;;; Each record yields two Shepherd services:
 ;;;
 ;;;   - the one-shot `github-app-token-<name>', which mints at boot, retrying
-;;;     for about two minutes (a laptop's `networking' is up long before it
-;;;     is online), and always succeeds so that a failed boot-time mint never
-;;;     keeps its dependents down: the timer heals it;
+;;;     for about two minutes (`networking' is often up before the machine is
+;;;     online), and always succeeds so that its dependents start anyway;
 ;;;   - the timer `github-app-token-<name>-refresh', which re-mints whenever
-;;;     the stored token expires within 30 minutes.  It does not require the
-;;;     one-shot, so a failed one-shot never stops the refresh.
+;;;     the stored token expires within 30 minutes, independently of the
+;;;     one-shot.
 ;;;
-;;; Consumers list `github-app-token-<name>' in their own Shepherd
-;;; requirements (the `shepherd-requirement' field of the Gas City service).
+;;; Consumers list `github-app-token-<name>' in their Shepherd requirements.
 ;;;
 ;;; Code:
 
@@ -57,13 +55,15 @@
   #:use-module (guix i18n)
   #:use-module (guix records)
   #:use-module (ice-9 match)
+  #:use-module ((r0man guix github-api)
+                #:select (%github-app-forbidden-permissions
+                          github-permission-name))
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
   #:use-module (srfi srfi-34)
   #:export (%github-app-token-user
             %github-app-token-root
             %github-app-token-log-file
-            %github-app-token-forbidden-permissions
 
             github-app-token-configuration
             github-app-token-configuration?
@@ -105,18 +105,6 @@
 
 (define %github-app-token-log-file
   "/var/log/github-app-token.log")
-
-(define %github-app-token-forbidden-permissions
-  ;; A copy of `%github-app-forbidden-permissions' of (r0man guix
-  ;; github-app), which loads gnutls and is therefore only imported into
-  ;; store programs.  This copy rejects a bad record when the system is
-  ;; built; the program checks again before every mint.
-  '((workflows . #t)
-    (administration . #t)
-    (secrets . #t)
-    (environments . #t)
-    (pages . #t)
-    (actions . ("write"))))
 
 
 ;;;
@@ -185,9 +173,6 @@ consumers require: `github-app-token-<name>'."
 (define-syntax-rule (invalid message argument ...)
   (raise (formatted-message message argument ...)))
 
-(define (permission-name permission)
-  (if (symbol? permission) permission (string->symbol permission)))
-
 (define (validate-permissions name permissions)
   (unless (and (pair? permissions)
                (every (match-lambda
@@ -201,8 +186,8 @@ App has")
   (for-each
    (match-lambda
      ((permission . level)
-      (match (assq (permission-name permission)
-                   %github-app-token-forbidden-permissions)
+      (match (assq (github-permission-name permission)
+                   %github-app-forbidden-permissions)
         (#f #t)
         ((_ . #t)
          (invalid (G_ "github-app-token: ~a: the '~a' permission is forbidden for agent \
@@ -305,9 +290,8 @@ tries once and exits 1 on failure."
      repositories permissions revoke-previous?)
     (program-file
      (string-append "github-app-token-" name)
-     ;; guile-gnutls must be an extension and GUILE_EXTENSIONS_PATH set by
-     ;; hand: Shepherd runs programs with a clean environment (see
-     ;; `github-actions-runner-mint-program').
+     ;; Shepherd runs programs with a clean environment, so gnutls's
+     ;; extension path has to be set by hand.
      (with-extensions (list guile-json-4 guile-gnutls)
        (with-imported-modules '((guix base64)
                                 (r0man guix github-api)
@@ -327,15 +311,13 @@ tries once and exits 1 on failure."
 
              (define token-directory #$(github-app-token-directory config))
 
-             ;; /run is a tmpfs: activation recreates the directory at every
-             ;; boot, but try anyway in case this runs before it.
+             ;; Activation creates it; this only covers running before it.
              (unless (file-exists? token-directory)
                (false-if-exception (mkdir token-directory #o750)))
 
              (define (attempt)
-               ;; Report the failure kind only: the irritants of the
-               ;; library's own errors are status codes, never bodies, and
-               ;; nothing here ever holds the JWT or the token.
+               ;; Safe to log: the library's error irritants are status
+               ;; codes, never response bodies, tokens or the JWT.
                (catch #t
                  (lambda ()
                    (mint-and-store-installation-token
@@ -358,8 +340,8 @@ tries once and exits 1 on failure."
                    #f)))
 
              (if (member "--boot" (command-line))
-                 ;; Back off for about two minutes, then give up quietly: the
-                 ;; refresh timer heals a failed boot-time mint.
+                 ;; Back off for about two minutes, then leave it to the
+                 ;; refresh timer.
                  (let loop ((delays '(5 10 15 20 30 40)))
                    (cond ((attempt) (exit 0))
                          ((null? delays)
@@ -436,9 +418,8 @@ A symlink planted at any of them is removed, never followed."
              (lambda (entry)
                (let* ((directory (car entry))
                       (group (cdr entry))
-                      ;; A missing reader group must not abort the whole
-                      ;; system activation: fall back to the minter's own
-                      ;; group, which leaves the token unreadable.
+                      ;; A missing reader group must not abort activation;
+                      ;; fall back to the minter's group (token stays private).
                       (gid (or (false-if-exception (group:gid (getgrnam group)))
                                (begin
                                  (log "reader group ~a does not exist; ~a \
@@ -462,8 +443,6 @@ stays private"
                   ,@(github-app-token-configuration-shepherd-requirement
                      config)))
    (one-shot? #t)
-   ;; The program always exits 0 with `--boot', after backing off for about
-   ;; two minutes, so its dependents start even when GitHub is unreachable.
    (start #~(lambda _
               (spawn-command (list #$(github-app-token-program config)
                                    "--boot")

@@ -18,32 +18,64 @@
 
 ;;; Commentary:
 ;;;
-;;; The two parameters every GitHub REST API client in this channel shares:
-;;; the HTTP request procedure (stubbed out by the tests) and the API base
-;;; URL (pointed at a mock server by the store-program tests).  Both
-;;; (r0man guix services github-actions-vm-mint) and (r0man guix github-app)
-;;; use them; the former re-exports them, so its callers are unchanged.
-;;;
-;;; The module depends on Guile core only, so it can be imported into store
-;;; programs with `with-imported-modules'.
+;;; Plumbing shared by the GitHub REST API clients of this channel: the
+;;; parameters that let tests stub the HTTP request procedure or point the
+;;; API base URL at a mock server, request headers, response decoding, and
+;;; the permissions an agent token must never hold.  The module depends on
+;;; Guile core only, so it can be imported into store programs.
 ;;;
 ;;; Code:
 
 (define-module (r0man guix github-api)
+  #:use-module (rnrs bytevectors)
   #:use-module (web client)
   #:export (%github-api-base
-            %http-request))
+            %http-request
+            github-api-headers
+            github-response-body->string
+            %github-app-forbidden-permissions
+            github-permission-name))
 
 (define %http-request
-  ;; The HTTP request procedure, a parameter so that tests can stub it
-  ;; out; defaults to Guile core's 'http-request' (see the design doc
-  ;; for why (guix http-client) could not be used: it is GET-only).
+  ;; Guile's 'http-request': (guix http-client) only supports GET.
   (make-parameter http-request))
 
 (define %github-api-base
-  ;; Base URL of the GitHub REST API.  Overridable with the
-  ;; GITHUB_API_BASE environment variable, which lets tests point the
-  ;; store programs at a mock API server.
+  ;; GITHUB_API_BASE lets tests point store programs at a mock server.
   (make-parameter (or (getenv "GITHUB_API_BASE") "https://api.github.com")))
+
+(define* (github-api-headers token user-agent #:key api-version)
+  "Return the headers of a GitHub REST API request authenticated with the
+bearer TOKEN and sent as USER-AGENT, with an X-GitHub-Api-Version header
+when API-VERSION is given.  The token becomes a symbol because Guile's
+header validator only accepts symbols there."
+  `((accept . ((application/vnd.github+json)))
+    (authorization . (bearer ,(string->symbol token)))
+    ,@(if api-version
+          `((x-github-api-version . ,api-version))
+          '())
+    (user-agent . ,user-agent)))
+
+(define (github-response-body->string body)
+  "Return the response BODY as a string: Guile returns it as a bytevector,
+a string, or #f when there is none."
+  (cond ((bytevector? body) (utf8->string body))
+        ((string? body) body)
+        (else "")))
+
+(define %github-app-forbidden-permissions
+  ;; Permissions an agent token must never hold, as (PERMISSION . LEVELS)
+  ;; pairs, LEVELS being #t for every level: they would let an agent change
+  ;; CI, branch protection, deployment secrets or Pages.
+  '((workflows . #t)
+    (administration . #t)
+    (secrets . #t)
+    (environments . #t)
+    (pages . #t)
+    (actions . ("write"))))
+
+(define (github-permission-name permission)
+  "Return PERMISSION, a symbol or a string, as a symbol."
+  (if (symbol? permission) permission (string->symbol permission)))
 
 ;;; github-api.scm ends here

@@ -1,36 +1,15 @@
-;;; Unit tests for the Gas City records of
-;;; (r0man guix services gascity records services): workspace services, the
-;;; HTTP API, chat sessions, external messaging, mail, the usage sink,
-;;; webhooks and the operator's webhook policy.
-;;;
-;;; Each record is rendered through the TOML emitter and compared with the
-;;; exact text `gc' is to read: an all-unset record emits nothing, a fully
-;;; populated record emits every key in the order of the Go struct, an
-;;; explicit #f is emitted, and what `gc' rejects when it loads the
-;;; configuration is rejected here.
+;;; Golden-TOML tests for (r0man guix services gascity records services):
+;;; each record emits nothing when unset, its keys in the order of the Go
+;;; struct when populated, and rejects what `gc' would reject.
 
 (define-module (test-r0man-guix-services-gascity-records-services)
   #:use-module (guix gexp)
   #:use-module (r0man guix services gascity fields)
   #:use-module (r0man guix services gascity records services)
   #:use-module (r0man guix toml)
+  #:use-module (tests r0man guix services gascity-test-support)
   #:use-module (srfi srfi-34)
   #:use-module (srfi srfi-64))
-
-(define (eval-gexp x)
-  "Get the serialized config as a string."
-  (eval (gexp->approximate-sexp x)
-        (current-module)))
-
-(define (render-nodes nodes)
-  "Return the TOML text that NODES, a list of TOML nodes, lowers to."
-  (eval-gexp (toml-document->string (apply toml-document nodes))))
-
-(define-syntax-rule (raises? body ...)
-  "Return #t when evaluating BODY raises, #f otherwise."
-  (guard (condition (#t #t))
-    body ...
-    #f))
 
 (define-syntax-rule (missing-field? form)
   "Return #t when FORM, a record construction, is refused.  A missing
