@@ -9,6 +9,7 @@
              (gnu bootloader)
              (gnu bootloader u-boot)
              (gnu packages admin)
+             (gnu packages linux)
              (gnu services)
              (gnu services shepherd)
              (gnu system)
@@ -371,7 +372,7 @@
           (needed-for-boot? #t)
           (options "size=4096M"))
         (operating-system-file-systems %base-os)))
- (initrd-modules (cons* "virtio_net" %base-initrd-modules))
+ (initrd-modules (cons* "virtio_net" (base-initrd-modules linux-libre)))
  (kernel-arguments %kernel-arguments)
  ;; Never installed (the VM boots with `-kernel'); unlike GRUB it builds on
  ;; aarch64.

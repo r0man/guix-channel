@@ -8,6 +8,7 @@
 (define-module (tests r0man guix services gascity-system)
   #:use-module (gnu bootloader)
   #:use-module (gnu bootloader u-boot)
+  #:use-module (gnu packages linux)
   #:use-module (gnu services)
   #:use-module (gnu services base)
   #:use-module (gnu system)
@@ -90,7 +91,7 @@
                    (group "users")
                    (home-directory "/home/gascity-reuse"))
                   %base-user-accounts))
-    (initrd-modules (cons* "virtio_net" %base-initrd-modules))
+    (initrd-modules (cons* "virtio_net" (base-initrd-modules linux-libre)))
     (bootloader %bootloader)
     (kernel-arguments %kernel-arguments)))
 

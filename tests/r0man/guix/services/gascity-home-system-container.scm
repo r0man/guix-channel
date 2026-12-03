@@ -10,6 +10,7 @@
              (gnu home)
              (gnu home services)
              (gnu packages bash)
+             (gnu packages linux)
              (gnu services)
              (gnu services guix)
              (gnu services shepherd)
@@ -357,7 +358,7 @@ builder's home ~a: ~a" (car entry) builder-home (cdr entry))))
           (needed-for-boot? #t)
           (options "size=4096M"))
         (operating-system-file-systems %base-os)))
- (initrd-modules (cons* "virtio_net" %base-initrd-modules))
+ (initrd-modules (cons* "virtio_net" (base-initrd-modules linux-libre)))
  (kernel-arguments %kernel-arguments)
  (bootloader
   (bootloader-configuration

@@ -14,6 +14,7 @@
 ;;;   $(guix system vm -L modules examples/gascity/system.scm) -M virt -cpu max
 
 (use-modules (gnu)
+             (gnu packages linux)
              (gnu services)
              (gnu services base)
              (gnu system)
@@ -86,5 +87,5 @@
                 (api (gascity-api-configuration
                       (bind "127.0.0.1"))))))))))
  ;; The VM's virtio NIC needs its driver for `networking' to come up.
- (initrd-modules (cons* "virtio_net" %base-initrd-modules))
+ (initrd-modules (cons* "virtio_net" (base-initrd-modules linux-libre)))
  (kernel-arguments %kernel-arguments))

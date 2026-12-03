@@ -15,6 +15,7 @@
 (use-modules (gnu)
              (gnu bootloader)
              (gnu bootloader u-boot)
+             (gnu packages linux)
              (gnu packages version-control)
              (gnu services)
              (gnu services base)
@@ -256,5 +257,5 @@
    (bootloader u-boot-bootloader)
    (targets '("/dev/sdX"))))
  ;; The VM's virtio NIC needs its driver for `networking' to come up.
- (initrd-modules (cons* "virtio_net" %base-initrd-modules))
+ (initrd-modules (cons* "virtio_net" (base-initrd-modules linux-libre)))
  (kernel-arguments %kernel-arguments))
