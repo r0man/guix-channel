@@ -13,10 +13,13 @@
 #   system       tests/r0man/guix/services/gascity-container.scm, the
 #                machine-wide service, booted as a system container or, where
 #                the host cannot map a uid range (non-root), as a QEMU VM.
+#   split        examples/gascity/home-split.scm in `guix home container': a
+#                city whose infrastructure classes live in a SQLite store,
+#                which `gc storage status' must report converged.
 #   home-system  tests/r0man/guix/services/gascity-home-system-container.scm,
 #                booted like `system': a user's Home service, built by
 #                another account, uses that user's own paths.
-#   all          home, parity, system and home-system (the default).
+#   all          home, parity, split, system and home-system (the default).
 #   demo-home    scripts/gascity-home-container, driven through its login
 #                shell.
 #   demo-vm      scripts/gascity-system-container --vm, driven through its
@@ -34,7 +37,7 @@ root=$(CDPATH= cd -- "$script_dir/.." && pwd)
 . "$script_dir/gascity-demo-lib.sh"
 
 usage() {
-    echo "usage: $0 [home|parity|system|home-system|all|demo-home|demo-vm|demos]" >&2
+    echo "usage: $0 [home|parity|split|system|home-system|all|demo-home|demo-vm|demos]" >&2
 }
 
 # The check programs run in the container's login shell, which has no grep.
@@ -241,6 +244,81 @@ echo "gc reload --soft: OK"
 
 echo "PASS: parity"
 CHECK
+}
+
+split_check_body() {
+    cat <<'CHECK'
+set -eu
+
+state="$HOME/.local/state"
+city="$state/gascity/split"
+fail() {
+    printf 'FAIL: %s\n' "$1" >&2
+    echo "----- $state/gascity/supervisor-provision.log -----" >&2
+    cat "$state/gascity/supervisor-provision.log" >&2 2>/dev/null || true
+    echo "----- $state/gascity/supervisor.log (tail) -----" >&2
+    tail -n 40 "$state/gascity/supervisor.log" >&2 2>/dev/null || true
+    exit 1
+}
+
+case "$(cat "$city/city.toml")" in
+    *'[storage.classes]'*'graph = "infra"'*'[storage.bindings.infra]'*'provider = "sqlite-beads"'*) ;;
+    *) fail "city.toml does not declare the split" ;;
+esac
+echo "city.toml: [storage] splits the infrastructure classes onto infra"
+
+i=0
+running=no
+while [ "$i" -lt 180 ]; do
+    case "$(herd status home-gascity-supervisor 2>&1 || true)" in
+        *"It is running since"*|*"It is started"*) running=yes; break ;;
+    esac
+    sleep 1
+    i=$((i + 1))
+done
+[ "$running" = yes ] || fail "home-gascity-supervisor did not reach Started"
+
+# After herd, which finds the user Shepherd under XDG_RUNTIME_DIR.
+export GC_HOME="$HOME/.gc" XDG_RUNTIME_DIR="$HOME/.gc"
+
+# The controller creates the binding on the city's first start.
+i=0
+status=
+while [ "$i" -lt 180 ]; do
+    if status=$(cd "$city" && gc storage status 2>&1); then
+        case "$status" in
+            *"converged: yes"*) break ;;
+        esac
+    fi
+    sleep 1
+    i=$((i + 1))
+done
+echo "$status"
+case "$status" in
+    *"converged: yes"*) ;;
+    *) fail "gc storage status does not report the binding converged" ;;
+esac
+case "$status" in
+    *"source: 0 infrastructure bead(s) retained in the work store"*) ;;
+    *) fail "the work store holds infrastructure beads" ;;
+esac
+[ -f "$city/.gc/store/graph/beads.sqlite" ] \
+    || fail "the binding's SQLite store is missing"
+[ -f "$city/.gc/store/infra.migrated" ] \
+    || fail "the binding has no convergence marker"
+echo "binding infra: created and serving"
+
+echo "PASS: split"
+CHECK
+}
+
+run_split() {
+    file="$root/examples/gascity/home-split.scm"
+    check=$(split_check_body)
+
+    echo "building and running the split-city Home container..."
+    guix home container -L "$root/modules" --expose=/bin=/bin \
+        "$file" -- "$check"
 }
 
 run_parity() {
@@ -507,10 +585,11 @@ case "$action" in
     demos)     require_guix; run_demo_home; run_demo_vm ;;
     home)   require_guix; run_home ;;
     parity) require_guix; run_parity ;;
+    split)  require_guix; run_split ;;
     system) require_guix; run_system ;;
     home-system)
             require_guix; run_system gascity-home-system-container.scm ;;
-    all)    require_guix; run_home; run_parity; run_system
+    all)    require_guix; run_home; run_parity; run_split; run_system
             run_system gascity-home-system-container.scm ;;
     -h|--help) usage; exit 0 ;;
     *) usage; exit 2 ;;

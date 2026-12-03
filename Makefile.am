@@ -156,6 +156,7 @@ EXTRA_DIST =					\
   examples/gascity/github-app.scm		\
   examples/gascity/github-machine-user.scm	\
   examples/gascity/home.scm			\
+  examples/gascity/home-split.scm		\
   examples/gascity/system.scm			\
   scripts/gascity-container-smoke-test		\
   tests/r0man/guix/services/gascity-container.scm	\
