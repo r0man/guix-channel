@@ -2240,6 +2240,18 @@ service defaults, so neither hardcodes the host's =$HOME= or a state path.
   The state and log directories default to =$XDG_STATE_HOME/gascity= and
   =GC_HOME= to =$HOME/.gc=.
 
+- =examples/gascity/home-split.scm= — a Home environment whose city is
+  /split/: its work ledger stays in the bd store, while graph, sessions,
+  messaging, orders and nudges share one SQLite bead store under =.gc/store=.
+  This is the =[storage]= block =gc init= gives a new city by default; a city
+  the service generates gets it only from its =storage= record.  gc creates
+  the store on the city's first start, and =gc storage status= reports it:
+
+  #+begin_src sh
+  guix home container -L modules --expose=/bin=/bin examples/gascity/home-split.scm
+  gc storage status --city ~/.local/state/gascity/split   # inside: converged: yes
+  #+end_src
+
 - =examples/gascity/system.scm= — an =operating-system= using
   =gascity-service-type=, in the style of =simple-operating-system=.  Build a
   VM or a container:
@@ -2272,6 +2284,7 @@ service defaults, so neither hardcodes the host's =$HOME= or a state path.
 
 #+begin_src sh
 scripts/gascity-container-smoke-test home     # Home activation and generated TOML
+scripts/gascity-container-smoke-test split    # a split city's SQLite binding converges
 scripts/gascity-container-smoke-test system   # machine-wide lifecycle
 scripts/gascity-container-smoke-test all      # both, in that order
 #+end_src
