@@ -1650,7 +1650,7 @@ Importing the service module (or the home module) provides all of them.
 
 The reference is the pair of Gas City JSON schemas committed as
 =docs/reference/schema/{city,pack}-schema.json=, copied from the source of the
-service's default =gc= package.  =tests/r0man/guix/services/gascity-records.scm=
+service's default =gc= package.  =tests/r0man/guix/services/gascity/records.scm=
 checks every record against them:
 
 - every type and every key of both schemas is serialized by a record field,
@@ -2300,7 +2300,7 @@ exits non-zero on failure.  Because =guix home container= never starts
 registry) and the running user shepherd are not covered here; the unit tests
 cover them, and the =system= check covers the machine-wide path.
 
-The =system= check builds =tests/r0man/guix/services/gascity-container.scm=, a
+The =system= check builds =tests/r0man/guix/services/gascity/container.scm=, a
 test-only =operating-system= that mirrors =examples/gascity/system.scm= and adds
 a one-shot assertion service.  It boots the OS's real shepherd (PID 1), so the
 full machine-wide lifecycle runs: activation materializes =city.toml= and
@@ -2323,7 +2323,7 @@ not use =newuidmap=); on an unprivileged host the container exits at once with
 =EPERM=, so the script falls back to =guix system vm --no-graphic=.  The VM
 boots the very same OS with the same assertions and needs no privileges (QEMU
 is used, with KVM when available).  The =system= section of
-=tests/r0man/guix/services/gascity-container.scm= documents that fallback.
+=tests/r0man/guix/services/gascity/container.scm= documents that fallback.
 
 The checks are also available as opt-in make targets.  They are deliberately
 NOT part of =make check=, as they need the Guix daemon and, for the VM
@@ -2571,7 +2571,7 @@ grew, at which point Dolt stopped accepting connections and every agent
 stalled.  tmpfs only charges pages that are actually written, so the larger
 limit is safe on the VM's 2 GiB of RAM.  The launcher also gives QEMU 2 GiB of
 RAM (its 128 MiB default OOM-kills =gc= during genesis).  The system smoke
-test (=tests/r0man/guix/services/gascity-container.scm=) carries the same two
+test (=tests/r0man/guix/services/gascity/container.scm=) carries the same two
 workarounds.
 
 The system demo is also available as an opt-in make target.  Like the smoke

@@ -9,7 +9,7 @@
   #:use-module (guix gexp)
   #:use-module (r0man guix home services gascity)
   #:use-module (r0man guix services gascity)
-  #:use-module (tests r0man guix services gascity-test-support)
+  #:use-module (tests r0man guix services gascity test-support)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-34)
   #:use-module (srfi srfi-64))
