@@ -1,4 +1,4 @@
-;;; Operating system for `scripts/gascity-container-smoke-test system', which
+;;; Operating system for `scripts/gascity/container-smoke-test system', which
 ;;; boots it with `guix system container' (or a VM as a fallback).  It mirrors
 ;;; examples/gascity/system.scm, replaces QEMU networking with a no-op
 ;;; `networking' service, and adds a one-shot `gascity-container-check'

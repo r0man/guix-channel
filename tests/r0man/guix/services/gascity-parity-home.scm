@@ -1,4 +1,4 @@
-;;; Home configuration run by `scripts/gascity-container-smoke-test parity'
+;;; Home configuration run by `scripts/gascity/container-smoke-test parity'
 ;;; with the real `gc' in `guix home container'.  It covers a read-only
 ;;; `git-config', a directory installed at the city root, a symbolic link
 ;;; rig file, and a declared rig initialized without `gc rig add'.
