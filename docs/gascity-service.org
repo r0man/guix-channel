@@ -1684,12 +1684,10 @@ checks every record against them:
 - every type and every key of both schemas is serialized by a record field,
   and no record has a field the schema lacks;
 - a field set alone emits its own key and no other;
-- every value of a schema =enum= is accepted and a value outside it rejected;
-- a maximal city that sets every top-level table loads in the real =gc=
-  (=gc config show --validate=).  That part runs only with the =gc= version
-  the records model, found through =GASCITY_GC= or =PATH=; with another
-  version, or none, it is skipped and says why.  =make check-gascity-gc=
-  builds the packaged =gc=, runs the test with it and fails if it cannot run.
+- every value of a schema =enum= is accepted and a value outside it rejected.
+
+The unit tests do not run =gc=.  The container smoke tests do, on the example
+cities (=scripts/gascity/container-smoke-test=, see [[*Running the examples]]).
 
 =make check-gascity-schemas= reports when the committed schemas differ from
 the packaged =gc=, and =make update-gascity-schemas= copies the new ones; a
