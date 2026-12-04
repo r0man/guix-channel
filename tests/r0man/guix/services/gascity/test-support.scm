@@ -6,13 +6,15 @@
   #:use-module (guix diagnostics)
   #:use-module (guix gexp)
   #:use-module (r0man guix toml)
+  #:use-module (tests r0man guix toml support)
   #:use-module (srfi srfi-34)
   #:use-module (ice-9 popen)
   #:use-module (ice-9 textual-ports)
-  #:export (eval-gexp
-            render
-            render-nodes
-            approximate-deeply
+  #:re-export (eval-gexp
+               render
+               render-nodes
+               test-rendered-documents)
+  #:export (approximate-deeply
             %guix-modules
             write-program-source
             run-program
@@ -20,19 +22,6 @@
             error-message
             raises?
             with-environment))
-
-(define (eval-gexp x)
-  "Evaluate the approximate S-expression of the gexp X in the current module
-and return its value."
-  (eval (gexp->approximate-sexp x) (current-module)))
-
-(define (render document)
-  "Return the TOML text that DOCUMENT lowers to."
-  (eval-gexp (toml-document->string document)))
-
-(define (render-nodes nodes)
-  "Return the TOML text that NODES, a list of TOML nodes, lowers to."
-  (render (apply toml-document nodes)))
 
 (define* (approximate-deeply thing #:key (placeholder "/nonexistent")
                              expand-program-files? (rewrite (const #f)))
