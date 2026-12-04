@@ -12,6 +12,7 @@
  (gnu packages linux)
  (gnu packages package-management)
  (gnu packages pkg-config)
+ (gnu packages python)
  (gnu packages texinfo)
  (gnu packages version-control)
  (guix build-system gnu)
@@ -45,6 +46,8 @@
            guile-next
            guix
            pkg-config
+           ;; The tests parse every TOML document they render with tomllib.
+           python
            texinfo
            util-linux))
     (inputs (list guile-next))
