@@ -308,6 +308,17 @@ esac
     || fail "the binding has no convergence marker"
 echo "binding infra: created and serving"
 
+# On a split city gc runs `gc bd' only through a bd whose build info it
+# trusts.
+( cd "$city" && gc bd create "split check" && gc bd list ) \
+    || fail "gc bd refuses the bd on PATH"
+while IFS= read -r line; do
+    case "$line" in
+        *"refused on this split city"*) fail "gc refused bd: $line" ;;
+    esac
+done < "$state/gascity/supervisor.log"
+echo "gc bd: served"
+
 echo "PASS: split"
 CHECK
 }
