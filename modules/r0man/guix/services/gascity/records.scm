@@ -24,7 +24,7 @@
 ;;; and the service live in `(r0man guix services gascity)', which re-exports
 ;;; everything here; the conventions are described in
 ;;; `(r0man guix services gascity fields)'.  The schema coverage test in
-;;; tests/r0man/guix/services/gascity-records.scm checks the records against
+;;; tests/r0man/guix/services/gascity/records.scm checks the records against
 ;;; Gas City's JSON schemas.
 ;;;
 ;;; Code:

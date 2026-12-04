@@ -2,7 +2,7 @@
 ;;; gexps; the tests turn them into S-expressions with
 ;;; `gexp->approximate-sexp' and evaluate or run those.
 
-(define-module (tests r0man guix services gascity-test-support)
+(define-module (tests r0man guix services gascity test-support)
   #:use-module (guix diagnostics)
   #:use-module (guix gexp)
   #:use-module (r0man guix toml)

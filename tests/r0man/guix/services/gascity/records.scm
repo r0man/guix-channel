@@ -3,7 +3,7 @@
 ;;; its record's `->toml', and only by the matching field.  Also golden TOML,
 ;;; validation, and an end-to-end check of a maximal city with the real gc.
 
-(define-module (tests r0man guix services gascity-records)
+(define-module (tests r0man guix services gascity records)
   #:use-module (guix diagnostics)
   #:use-module (guix gexp)
   #:use-module (ice-9 rdelim)
@@ -19,9 +19,9 @@
   #:use-module (r0man guix services gascity records operations)
   #:use-module (r0man guix services gascity records services)
   #:use-module (r0man guix toml)
-  #:use-module ((tests r0man guix services gascity-test-support)
+  #:use-module ((tests r0man guix services gascity test-support)
                 #:hide (error-message))
-  #:use-module ((tests r0man guix services gascity-test-support)
+  #:use-module ((tests r0man guix services gascity test-support)
                 #:select ((error-message . call-with-error-message)))
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)

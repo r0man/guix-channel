@@ -2,13 +2,13 @@
 ;;; each record emits nothing when unset, its keys in the order of the Go
 ;;; struct when populated, and rejects values outside its closed sets.
 
-(define-module (tests r0man guix services gascity-records-operations)
+(define-module (tests r0man guix services gascity records operations)
   #:use-module (guix diagnostics)
   #:use-module (guix gexp)
   #:use-module (r0man guix services gascity fields)
   #:use-module (r0man guix services gascity records operations)
   #:use-module (r0man guix toml)
-  #:use-module (tests r0man guix services gascity-test-support)
+  #:use-module (tests r0man guix services gascity test-support)
   #:use-module (srfi srfi-34)
   #:use-module (srfi srfi-64))
 
