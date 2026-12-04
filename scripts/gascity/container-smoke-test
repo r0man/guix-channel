@@ -171,6 +171,24 @@ case "$(cat "$city/.gc/gascity-files.manifest")" in
 esac
 echo "files: directory source installed"
 
+# An agent of the pack record: its agent.toml is generated next to the prompt
+# the directory source ships, and pack.toml has no [[agent]] table.
+[ -f "$city/agents/reviewer/prompt.template.md" ] \
+    || fail "the agent's prompt is missing"
+[ -f "$city/agents/reviewer/agent.toml" ] \
+    || fail "agents/reviewer/agent.toml was not generated"
+[ "$(cat "$city/agents/reviewer/agent.toml")" = 'dir = "app"
+provider = "claude"' ] \
+    || fail "agents/reviewer/agent.toml is not the agent record: $(cat "$city/agents/reviewer/agent.toml")"
+case "$(cat "$city/pack.toml")" in
+    *"[[agent]]"*) fail "pack.toml still has an [[agent]] table" ;;
+esac
+case "$(cat "$city/.gc/gascity-files.manifest")" in
+    *agents/reviewer/agent.toml*) ;;
+    *) fail "the city manifest does not list the generated agent.toml" ;;
+esac
+echo "agents: agents/reviewer/agent.toml generated"
+
 # A rig file, a rig symbolic link, and the site binding of the rig path.
 [ -f "$rig/README.md" ] || fail "the rig file is missing"
 [ "$(readlink "$rig/.gc/scripts/parity.md")" = "$city/prompts/parity.md" ] \
@@ -233,6 +251,13 @@ echo "beads.role: declared, never written"
 export GC_HOME="$HOME/.gc" XDG_RUNTIME_DIR="$HOME/.gc"
 gc import check --city "$city" || fail "gc import check failed"
 echo "gc import check: OK"
+
+# gc finds the agent in its directory and renders its prompt.
+case "$(gc prime --strict app/reviewer --city "$city" 2>&1)" in
+    *"# Parity Reviewer"*) ;;
+    *) fail "gc prime app/reviewer does not render the agent's prompt: $(gc prime --strict app/reviewer --city "$city" 2>&1)" ;;
+esac
+echo "gc prime app/reviewer: OK"
 i=0
 until gc reload --soft --async "$city"; do
     [ "$i" -lt 120 ] \

@@ -45,22 +45,37 @@ modules/r0man/guix/toml/configuration.go: modules/r0man/guix/toml.scm
 
 $(gascity_dir)/fields.go: $(toml_sources)
 
-$(gascity_dir)/records/operations.go $(gascity_dir)/records/services.go: \
-  $(toml_sources) $(gascity_dir)/fields.scm
+gascity_records = $(gascity_dir)/records
+gascity_leaf_records = \
+  $(gascity_records)/operations.scm $(gascity_records)/services.scm \
+  $(gascity_records)/providers.scm $(gascity_records)/agents.scm \
+  $(gascity_records)/storage.scm
+gascity_record_sources = \
+  $(gascity_leaf_records) $(gascity_records)/rigs.scm \
+  $(gascity_records)/pack.scm $(gascity_dir)/records.scm \
+  $(gascity_records)/root.scm
+
+$(gascity_leaf_records:.scm=.go): $(toml_sources) $(gascity_dir)/fields.scm
+
+$(gascity_records)/rigs.go $(gascity_records)/pack.go: \
+  $(toml_sources) $(gascity_dir)/fields.scm $(gascity_leaf_records)
 
 $(gascity_dir)/records.go: \
-  $(toml_sources) $(gascity_dir)/fields.scm \
-  $(gascity_dir)/records/operations.scm
+  $(toml_sources) $(gascity_dir)/fields.scm $(gascity_leaf_records) \
+  $(gascity_records)/rigs.scm $(gascity_records)/pack.scm
+
+$(gascity_records)/root.go: \
+  $(toml_sources) $(gascity_dir)/fields.scm $(gascity_leaf_records) \
+  $(gascity_records)/rigs.scm $(gascity_records)/pack.scm \
+  $(gascity_dir)/records.scm
 
 modules/r0man/guix/services/gascity.go: \
-  $(toml_sources) $(gascity_dir)/fields.scm \
-  $(gascity_dir)/records.scm $(gascity_dir)/records/operations.scm \
-  $(gascity_dir)/records/services.scm $(gascity_dir)/script.scm
+  $(toml_sources) $(gascity_dir)/fields.scm $(gascity_record_sources) \
+  $(gascity_dir)/script.scm
 
 modules/r0man/guix/home/services/gascity.go: \
   modules/r0man/guix/services/gascity.scm $(toml_sources) \
-  $(gascity_dir)/fields.scm $(gascity_dir)/records.scm \
-  $(gascity_dir)/records/operations.scm $(gascity_dir)/records/services.scm \
+  $(gascity_dir)/fields.scm $(gascity_record_sources) \
   $(gascity_dir)/script.scm
 
 NOCOMP_SOURCES = \
@@ -96,8 +111,14 @@ SOURCES = \
   modules/r0man/guix/services/gascity.scm \
   modules/r0man/guix/services/gascity/fields.scm \
   modules/r0man/guix/services/gascity/records.scm \
+  modules/r0man/guix/services/gascity/records/agents.scm \
   modules/r0man/guix/services/gascity/records/operations.scm \
+  modules/r0man/guix/services/gascity/records/pack.scm \
+  modules/r0man/guix/services/gascity/records/providers.scm \
+  modules/r0man/guix/services/gascity/records/rigs.scm \
+  modules/r0man/guix/services/gascity/records/root.scm \
   modules/r0man/guix/services/gascity/records/services.scm \
+  modules/r0man/guix/services/gascity/records/storage.scm \
   modules/r0man/guix/services/gascity/script.scm \
   modules/r0man/guix/services/github-actions.scm \
   modules/r0man/guix/services/github-actions-vm.scm \

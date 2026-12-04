@@ -186,20 +186,6 @@
             gascity-github-pr-monitor-patch-configuration-poll-interval
             gascity-github-pr-monitor-patch-configuration-merge-queue
 
-            gascity-convergence-configuration->toml
-            gascity-doctor-configuration->toml
-            gascity-local-doctor-check-configuration->toml
-            gascity-events-configuration->toml
-            gascity-events-rotation-configuration->toml
-            gascity-events-mirror-configuration->toml
-            gascity-formulas-configuration->toml
-            gascity-maintenance-configuration->toml
-            gascity-dolt-maintenance-configuration->toml
-            gascity-orders-configuration->toml
-            gascity-order-override-configuration->toml
-            gascity-ops-configuration->toml
-            gascity-github-configuration->toml
-            gascity-github-pr-monitor-configuration->toml
             gascity-github-pr-monitor-patch-configuration->toml))
 
 
