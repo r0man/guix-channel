@@ -6,17 +6,17 @@
 #   home         examples/gascity/home.scm in `guix home container': the
 #                generated files, `gc config show --validate', and a running
 #                supervisor with its socket and city registry.
-#   parity       tests/r0man/guix/services/gascity-parity-home.scm in
+#   parity       tests/r0man/guix/services/gascity/parity-home.scm in
 #                `guix home container': genesis with a read-only git config,
 #                installed files and links, and rig initialization without
 #                `gc rig add'.
-#   system       tests/r0man/guix/services/gascity-container.scm, the
+#   system       tests/r0man/guix/services/gascity/container.scm, the
 #                machine-wide service, booted as a system container or, where
 #                the host cannot map a uid range (non-root), as a QEMU VM.
 #   split        examples/gascity/home-split.scm in `guix home container': a
 #                city whose infrastructure classes live in a SQLite store,
 #                which `gc storage status' must report converged.
-#   home-system  tests/r0man/guix/services/gascity-home-system-container.scm,
+#   home-system  tests/r0man/guix/services/gascity/home-system-container.scm,
 #                booted like `system': a user's Home service, built by
 #                another account, uses that user's own paths.
 #   all          home, parity, split, system and home-system (the default).
@@ -333,7 +333,7 @@ run_split() {
 }
 
 run_parity() {
-    file="$root/tests/r0man/guix/services/gascity-parity-home.scm"
+    file="$root/tests/r0man/guix/services/gascity/parity-home.scm"
     check=$(parity_check_body)
 
     echo "building and running the parity Home container..."
@@ -441,7 +441,7 @@ report_system_result() {
 }
 
 run_system() {
-    file="$root/tests/r0man/guix/services/${1:-gascity-container.scm}"
+    file="$root/tests/r0man/guix/services/gascity/${1:-container.scm}"
     [ -f "$file" ] || {
         echo "FAIL: $file not found" >&2
         exit 1
@@ -599,9 +599,9 @@ case "$action" in
     split)  require_guix; run_split ;;
     system) require_guix; run_system ;;
     home-system)
-            require_guix; run_system gascity-home-system-container.scm ;;
+            require_guix; run_system home-system-container.scm ;;
     all)    require_guix; run_home; run_parity; run_split; run_system
-            run_system gascity-home-system-container.scm ;;
+            run_system home-system-container.scm ;;
     -h|--help) usage; exit 0 ;;
     *) usage; exit 2 ;;
 esac

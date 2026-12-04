@@ -7,7 +7,7 @@
   #:use-module (guix build utils)
   #:use-module (guix gexp)
   #:use-module (r0man guix services gascity)
-  #:use-module (tests r0man guix services gascity-test-support)
+  #:use-module (tests r0man guix services gascity test-support)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
   #:use-module (srfi srfi-64)

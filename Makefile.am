@@ -112,21 +112,21 @@ UNIT_TESTS = \
   tests/r0man/guix/services/github-app-token.scm \
   tests/r0man/guix/services/github-token.scm \
   tests/r0man/guix/services/gascity.scm \
-  tests/r0man/guix/services/gascity-activation.scm \
-  tests/r0man/guix/services/gascity-files.scm \
-  tests/r0man/guix/services/gascity-lifecycle.scm \
-  tests/r0man/guix/services/gascity-home.scm \
-  tests/r0man/guix/services/gascity-records.scm \
-  tests/r0man/guix/services/gascity-records-operations.scm \
-  tests/r0man/guix/services/gascity-records-services.scm \
-  tests/r0man/guix/services/gascity-toml.scm \
+  tests/r0man/guix/services/gascity/activation.scm \
+  tests/r0man/guix/services/gascity/files.scm \
+  tests/r0man/guix/services/gascity/lifecycle.scm \
+  tests/r0man/guix/services/gascity/home.scm \
+  tests/r0man/guix/services/gascity/records.scm \
+  tests/r0man/guix/services/gascity/records/operations.scm \
+  tests/r0man/guix/services/gascity/records/services.scm \
+  tests/r0man/guix/services/gascity/toml.scm \
   tests/r0man/guix/services/smoke.scm
 
 # VM-based tests — run by `make check-system`.  Each file is loaded by
 # build-aux/run-system-tests.scm, and every `system-test' object it
 # defines is built and run.
 SYSTEM_TEST_FILES = \
-  tests/r0man/guix/services/gascity-system.scm \
+  tests/r0man/guix/services/gascity/system.scm \
   tests/r0man/guix/services/github-actions-system.scm \
   tests/r0man/guix/services/github-actions-vm-system.scm
 
@@ -159,10 +159,10 @@ EXTRA_DIST =					\
   examples/gascity/home-split.scm		\
   examples/gascity/system.scm			\
   scripts/gascity/container-smoke-test		\
-  tests/r0man/guix/services/gascity-container.scm	\
-  tests/r0man/guix/services/gascity-home-system-container.scm	\
-  tests/r0man/guix/services/gascity-parity-home.scm	\
-  tests/r0man/guix/services/gascity-test-support.scm	\
+  tests/r0man/guix/services/gascity/container.scm	\
+  tests/r0man/guix/services/gascity/home-system-container.scm	\
+  tests/r0man/guix/services/gascity/parity-home.scm	\
+  tests/r0man/guix/services/gascity/test-support.scm	\
   scripts/gascity/demo-lib.sh			\
   scripts/gascity/home-container			\
   scripts/gascity/system-container		\
@@ -247,7 +247,7 @@ check-gascity-gc:
 	echo "check-gascity-gc: validating with $$gc";			\
 	GASCITY_GC="$$gc" GASCITY_GC_REQUIRED=1				\
 	  $(MAKE) $(AM_MAKEFLAGS) check					\
-	    TESTS=tests/r0man/guix/services/gascity-records.scm
+	    TESTS=tests/r0man/guix/services/gascity/records.scm
 .PHONY: check-gascity-gc
 
 update-gascity-schemas:

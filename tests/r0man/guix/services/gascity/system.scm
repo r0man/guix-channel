@@ -3,9 +3,9 @@
 ;;; an account the OS declares (`create-account?' #f).  Read the output of a
 ;;; failing run with:
 ;;;
-;;;   guix build --log-file $(guix build -e '(@ (tests r0man guix services gascity-system) %test-gascity-system)')
+;;;   guix build --log-file $(guix build -e '(@ (tests r0man guix services gascity system) %test-gascity-system)')
 
-(define-module (tests r0man guix services gascity-system)
+(define-module (tests r0man guix services gascity system)
   #:use-module (gnu bootloader)
   #:use-module (gnu bootloader u-boot)
   #:use-module (gnu packages linux)
