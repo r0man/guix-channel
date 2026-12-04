@@ -525,7 +525,7 @@ gascity-rig-configuration-fields)=.
 
 *** =gascity-workspace-configuration= --- =[workspace]=
 
-Module =(r0man guix services gascity records)=; schema type =Workspace=.
+Module =(r0man guix services gascity records providers)=; schema type =Workspace=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -546,7 +546,7 @@ Module =(r0man guix services gascity records)=; schema type =Workspace=.
 
 *** =gascity-provider-configuration= --- =[providers.NAME]=
 
-Module =(r0man guix services gascity records)=; schema type =ProviderSpec=.
+Module =(r0man guix services gascity records providers)=; schema type =ProviderSpec=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -586,7 +586,7 @@ Module =(r0man guix services gascity records)=; schema type =ProviderSpec=.
 
 *** =gascity-provider-option-configuration= --- =[[providers.NAME.options_schema]]=
 
-Module =(r0man guix services gascity records)=; schema type =ProviderOption=. Only =key= is required: an entry that removes an inherited option (=omit?=) carries nothing else.
+Module =(r0man guix services gascity records providers)=; schema type =ProviderOption=. Only =key= is required: an entry that removes an inherited option (=omit?=) carries nothing else.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -600,7 +600,7 @@ Module =(r0man guix services gascity records)=; schema type =ProviderOption=. On
 
 *** =gascity-option-choice-configuration= --- =[[providers.NAME.options_schema.choices]]=
 
-Module =(r0man guix services gascity records)=; schema type =OptionChoice=.
+Module =(r0man guix services gascity records providers)=; schema type =OptionChoice=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -611,7 +611,7 @@ Module =(r0man guix services gascity records)=; schema type =OptionChoice=.
 
 *** =gascity-upstream-env-binding-configuration= --- =[providers.NAME.upstream_env]=
 
-Module =(r0man guix services gascity records)=; schema type =UpstreamEnvBinding=.
+Module =(r0man guix services gascity records providers)=; schema type =UpstreamEnvBinding=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -621,7 +621,7 @@ Module =(r0man guix services gascity records)=; schema type =UpstreamEnvBinding=
 
 *** =gascity-program-status-binding-configuration= --- =[providers.NAME.program_status]=
 
-Module =(r0man guix services gascity records)=; schema type =ProgramStatusBinding=.
+Module =(r0man guix services gascity records providers)=; schema type =ProgramStatusBinding=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -635,7 +635,7 @@ Module =(r0man guix services gascity records)=; schema type =ProgramStatusBindin
 
 *** =gascity-upstream-configuration= --- =[upstreams.NAME]=
 
-Module =(r0man guix services gascity records)=; schema type =UpstreamSpec=.
+Module =(r0man guix services gascity records providers)=; schema type =UpstreamSpec=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -650,7 +650,7 @@ Module =(r0man guix services gascity records)=; schema type =UpstreamSpec=.
 
 *** =gascity-import-configuration= --- =[imports.BINDING]=
 
-Module =(r0man guix services gascity records)=; schema type =Import=.
+Module =(r0man guix services gascity records providers)=; schema type =Import=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -660,7 +660,7 @@ Module =(r0man guix services gascity records)=; schema type =Import=.
 
 *** =gascity-agent-configuration= --- =[[agent]]=
 
-Module =(r0man guix services gascity records)=; schema type =Agent=.
+Module =(r0man guix services gascity records agents)=; schema type =Agent=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -725,7 +725,7 @@ Module =(r0man guix services gascity records)=; schema type =Agent=.
 
 *** =gascity-agent-defaults-configuration= --- =[agent_defaults]=
 
-Module =(r0man guix services gascity records)=; schema type =AgentDefaults=.
+Module =(r0man guix services gascity records agents)=; schema type =AgentDefaults=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -743,7 +743,7 @@ Module =(r0man guix services gascity records)=; schema type =AgentDefaults=.
 
 *** =gascity-context-advisory-configuration= --- =[agent_defaults.context_advisory]=, =[agent.context_advisory]=
 
-Module =(r0man guix services gascity records)=; schema type =ContextAdvisory=.
+Module =(r0man guix services gascity records agents)=; schema type =ContextAdvisory=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -753,7 +753,7 @@ Module =(r0man guix services gascity records)=; schema type =ContextAdvisory=.
 
 *** =gascity-context-advisory-tier-configuration= --- =[[….context_advisory.tiers]]=
 
-Module =(r0man guix services gascity records)=; schema type =ContextAdvisoryTier=.
+Module =(r0man guix services gascity records agents)=; schema type =ContextAdvisoryTier=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -763,7 +763,7 @@ Module =(r0man guix services gascity records)=; schema type =ContextAdvisoryTier
 
 *** =gascity-named-session-configuration= --- =[[named_session]]=
 
-Module =(r0man guix services gascity records)=; schema type =NamedSession=.
+Module =(r0man guix services gascity records agents)=; schema type =NamedSession=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -775,7 +775,7 @@ Module =(r0man guix services gascity records)=; schema type =NamedSession=.
 
 *** =gascity-rig-configuration= --- =[[rigs]]=
 
-Module =(r0man guix services gascity records)=; schema type =Rig=. The namespace "exclusive" requires the federation "rig".  =path= is not written to =city.toml= but to =.gc/site.toml=.
+Module =(r0man guix services gascity records rigs)=; schema type =Rig=. The namespace "exclusive" requires the federation "rig".  =path= is not written to =city.toml= but to =.gc/site.toml=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -804,7 +804,7 @@ Module =(r0man guix services gascity records)=; schema type =Rig=. The namespace
 
 *** =gascity-agent-override-configuration= --- =[[rigs.overrides]]=, =[[rigs.patches]]=
 
-Module =(r0man guix services gascity records)=; schema type =AgentOverride=.
+Module =(r0man guix services gascity records agents)=; schema type =AgentOverride=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -865,7 +865,7 @@ Module =(r0man guix services gascity records)=; schema type =AgentOverride=.
 
 *** =gascity-pool-override-configuration= --- =[rigs.overrides.pool]=, =[patches.agent.pool]=
 
-Module =(r0man guix services gascity records)=; schema type =PoolOverride=.
+Module =(r0man guix services gascity records agents)=; schema type =PoolOverride=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -878,7 +878,7 @@ Module =(r0man guix services gascity records)=; schema type =PoolOverride=.
 
 *** =gascity-patches-configuration= --- =[patches]=
 
-Module =(r0man guix services gascity records)=; schema type =Patches=.
+Module =(r0man guix services gascity records rigs)=; schema type =Patches=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -890,7 +890,7 @@ Module =(r0man guix services gascity records)=; schema type =Patches=.
 
 *** =gascity-agent-patch-configuration= --- =[[patches.agent]]=
 
-Module =(r0man guix services gascity records)=; schema type =AgentPatch=. =dir= and =rig= exclude each other.
+Module =(r0man guix services gascity records agents)=; schema type =AgentPatch=. =dir= and =rig= exclude each other.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -952,7 +952,7 @@ Module =(r0man guix services gascity records)=; schema type =AgentPatch=. =dir= 
 
 *** =gascity-named-session-patch-configuration= --- =[[patches.named_session]]=
 
-Module =(r0man guix services gascity records)=; schema type =NamedSessionPatch=. One of =name= and =template= must be set.
+Module =(r0man guix services gascity records agents)=; schema type =NamedSessionPatch=. One of =name= and =template= must be set.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -963,7 +963,7 @@ Module =(r0man guix services gascity records)=; schema type =NamedSessionPatch=.
 
 *** =gascity-rig-patch-configuration= --- =[[patches.rigs]]=
 
-Module =(r0man guix services gascity records)=; schema type =RigPatch=.
+Module =(r0man guix services gascity records rigs)=; schema type =RigPatch=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -979,7 +979,7 @@ Module =(r0man guix services gascity records)=; schema type =RigPatch=.
 
 *** =gascity-provider-patch-configuration= --- =[[patches.providers]]=
 
-Module =(r0man guix services gascity records)=; schema type =ProviderPatch=.
+Module =(r0man guix services gascity records providers)=; schema type =ProviderPatch=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -1021,7 +1021,7 @@ Module =(r0man guix services gascity records operations)=; schema type =GitHubPR
 
 *** =gascity-daemon-configuration= --- =[daemon]=
 
-Module =(r0man guix services gascity records)=; schema type =DaemonConfig=.
+Module =(r0man guix services gascity records storage)=; schema type =DaemonConfig=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -1057,7 +1057,7 @@ Module =(r0man guix services gascity records)=; schema type =DaemonConfig=.
 
 *** =gascity-dolt-configuration= --- =[dolt]=
 
-Module =(r0man guix services gascity records)=; schema type =DoltConfig=.
+Module =(r0man guix services gascity records storage)=; schema type =DoltConfig=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -1073,7 +1073,7 @@ Module =(r0man guix services gascity records)=; schema type =DoltConfig=.
 
 *** =gascity-storage-configuration= --- =[storage]=
 
-Module =(r0man guix services gascity records)=; schema type =StorageConfig=. gc requires all six classes whenever =[storage]= is present, but on the composed configuration, so the record does not insist on it.
+Module =(r0man guix services gascity records storage)=; schema type =StorageConfig=. gc requires all six classes whenever =[storage]= is present, but on the composed configuration, so the record does not insist on it.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -1082,7 +1082,7 @@ Module =(r0man guix services gascity records)=; schema type =StorageConfig=. gc 
 
 *** =gascity-storage-classes-configuration= --- =[storage.classes]=
 
-Module =(r0man guix services gascity records)=; schema type =StorageClasses=.
+Module =(r0man guix services gascity records storage)=; schema type =StorageClasses=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -1095,7 +1095,7 @@ Module =(r0man guix services gascity records)=; schema type =StorageClasses=.
 
 *** =gascity-storage-binding-configuration= --- =[storage.bindings.NAME]=
 
-Module =(r0man guix services gascity records)=; schema type =StorageBindingConfig=. =path= and =config-ref= exclude each other; =url= requires =config-ref=; =auth= requires =url=.
+Module =(r0man guix services gascity records storage)=; schema type =StorageBindingConfig=. =path= and =config-ref= exclude each other; =url= requires =config-ref=; =auth= requires =url=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -1107,7 +1107,7 @@ Module =(r0man guix services gascity records)=; schema type =StorageBindingConfi
 
 *** =gascity-beads-configuration= --- =[beads]=
 
-Module =(r0man guix services gascity records)=; schema type =BeadsConfig=.
+Module =(r0man guix services gascity records storage)=; schema type =BeadsConfig=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -1126,7 +1126,7 @@ Module =(r0man guix services gascity records)=; schema type =BeadsConfig=.
 
 *** =gascity-bead-policy-configuration= --- =[beads.policies.NAME]=
 
-Module =(r0man guix services gascity records)=; schema type =BeadPolicyConfig=.
+Module =(r0man guix services gascity records storage)=; schema type =BeadPolicyConfig=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -1146,7 +1146,7 @@ Module =(r0man guix services gascity records operations)=; schema type =OpsConfi
 
 *** =gascity-session-configuration= --- =[session]=
 
-Module =(r0man guix services gascity records)=; schema type =SessionConfig=.
+Module =(r0man guix services gascity records storage)=; schema type =SessionConfig=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -1170,7 +1170,7 @@ Module =(r0man guix services gascity records)=; schema type =SessionConfig=.
 
 *** =gascity-k8s-configuration= --- =[session.k8s]=
 
-Module =(r0man guix services gascity records)=; schema type =K8sConfig=.
+Module =(r0man guix services gascity records storage)=; schema type =K8sConfig=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -1185,7 +1185,7 @@ Module =(r0man guix services gascity records)=; schema type =K8sConfig=.
 
 *** =gascity-acp-session-configuration= --- =[session.acp]=
 
-Module =(r0man guix services gascity records)=; schema type =ACPSessionConfig=.
+Module =(r0man guix services gascity records storage)=; schema type =ACPSessionConfig=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -1197,7 +1197,7 @@ Module =(r0man guix services gascity records)=; schema type =ACPSessionConfig=.
 
 *** =gascity-session-sleep-configuration= --- =[session_sleep]=, =[rigs.session_sleep]=
 
-Module =(r0man guix services gascity records)=; schema type =SessionSleepConfig=.
+Module =(r0man guix services gascity records storage)=; schema type =SessionSleepConfig=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -1554,7 +1554,7 @@ Module =(r0man guix services gascity records services)=; schema type =ExtMsgDefa
 
 *** =gascity-pack-defaults-configuration= --- =[defaults]=
 
-Module =(r0man guix services gascity records)=; schema type =PackDefaults=.
+Module =(r0man guix services gascity records rigs)=; schema type =PackDefaults=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -1562,7 +1562,7 @@ Module =(r0man guix services gascity records)=; schema type =PackDefaults=.
 
 *** =gascity-pack-rig-defaults-configuration= --- =[defaults.rig]=
 
-Module =(r0man guix services gascity records)=; schema type =PackRigDefaults=.
+Module =(r0man guix services gascity records rigs)=; schema type =PackRigDefaults=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -1570,7 +1570,7 @@ Module =(r0man guix services gascity records)=; schema type =PackRigDefaults=.
 
 *** =gascity-model-pricing-configuration= --- =[[pricing]]=
 
-Module =(r0man guix services gascity records)=; schema type =ModelPricing=.
+Module =(r0man guix services gascity records providers)=; schema type =ModelPricing=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -1581,7 +1581,7 @@ Module =(r0man guix services gascity records)=; schema type =ModelPricing=.
 
 *** =gascity-pricing-tier-configuration= --- =[pricing.tier]=
 
-Module =(r0man guix services gascity records)=; schema type =Tier=. Each rate is a real number that is not negative; an unset rate is 0 to gc.
+Module =(r0man guix services gascity records providers)=; schema type =Tier=. Each rate is a real number that is not negative; an unset rate is 0 to gc.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -1592,7 +1592,7 @@ Module =(r0man guix services gascity records)=; schema type =Tier=. Each rate is
 
 *** =gascity-pack-requirement-configuration= --- =[[pack.requires]]=
 
-Module =(r0man guix services gascity records)=; schema type =PackRequirement=.
+Module =(r0man guix services gascity records pack)=; schema type =PackRequirement=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -1601,7 +1601,7 @@ Module =(r0man guix services gascity records)=; schema type =PackRequirement=.
 
 *** =gascity-pack-patches-configuration= --- =[patches] of pack.toml=
 
-Module =(r0man guix services gascity records)=; schema type =PackPatches=.
+Module =(r0man guix services gascity records pack)=; schema type =PackPatches=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -1609,7 +1609,7 @@ Module =(r0man guix services gascity records)=; schema type =PackPatches=.
 
 *** =gascity-pack-global-configuration= --- =[global]=
 
-Module =(r0man guix services gascity records)=; schema type =PackGlobal=.
+Module =(r0man guix services gascity records pack)=; schema type =PackGlobal=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -1617,7 +1617,7 @@ Module =(r0man guix services gascity records)=; schema type =PackGlobal=.
 
 *** =gascity-pack-runtime-entry-configuration= --- =[runtimes.NAME]=
 
-Module =(r0man guix services gascity records)=; schema type =PackRuntimeEntry=.
+Module =(r0man guix services gascity records pack)=; schema type =PackRuntimeEntry=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -1627,7 +1627,7 @@ Module =(r0man guix services gascity records)=; schema type =PackRuntimeEntry=.
 
 *** =gascity-pack-doctor-entry-configuration= --- =[[doctor]] of pack.toml=
 
-Module =(r0man guix services gascity records)=; schema type =PackDoctorEntry=.
+Module =(r0man guix services gascity records pack)=; schema type =PackDoctorEntry=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -1639,7 +1639,7 @@ Module =(r0man guix services gascity records)=; schema type =PackDoctorEntry=.
 
 *** =gascity-pack-command-entry-configuration= --- =[[commands]]=
 
-Module =(r0man guix services gascity records)=; schema type =PackCommandEntry=.
+Module =(r0man guix services gascity records pack)=; schema type =PackCommandEntry=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -1653,16 +1653,26 @@ Module =(r0man guix services gascity records)=; schema type =PackCommandEntry=.
 :CUSTOM_ID: record-modules
 :END:
 
-All records are =define-configuration= records, in four modules:
+All records are written by hand, as =define-configuration= records, one module per subject:
 
 | Module | Contents |
 |--------+----------|
-| =(r0man guix services gascity)= | the root records: supervisor, supervisor settings, city and pack; the document builders; the service |
-| =(r0man guix services gascity records)= | workspace, providers, upstreams, imports, agents, named sessions, rigs, patches, daemon, dolt, storage, beads, session, pricing and the pack tables |
+| =(r0man guix services gascity)= | the service: validation, the activation and provision programs, the Shepherd services, the service type |
+| =(r0man guix services gascity records root)= | the root records: supervisor, supervisor settings, city and pack; the document builders |
+| =(r0man guix services gascity records providers)= | workspace, providers, upstreams, imports, model prices |
+| =(r0man guix services gascity records agents)= | agents, agent defaults, context advisory, overrides, agent and named-session patches, named sessions |
+| =(r0man guix services gascity records storage)= | =[daemon]=, =[dolt]=, =[storage]=, =[beads]=, =[session]=, =[session_sleep]= |
+| =(r0man guix services gascity records rigs)= | rigs, rig patches, =[patches]=, =[defaults]= |
+| =(r0man guix services gascity records pack)= | the tables only a =pack.toml= has |
 | =(r0man guix services gascity records operations)= | =[convergence]=, =[doctor]=, =[events]=, =[formulas]=, =[maintenance]=, =[orders]=, =[ops]=, =[github]= |
 | =(r0man guix services gascity records services)= | =[[service]]=, =[api]=, =[chat_sessions]=, =[extmsg]=, =[mail]=, =[usage]=, =[[webhook]]=, =[webhooks]= |
+| =(r0man guix services gascity records)= | re-exports the five subject modules above it |
 | =(r0man guix services gascity fields)= | the conventions, the =gascity-serialize-…= serializers =define-configuration= looks for, and the validators |
 | =(r0man guix toml)=, =(r0man guix toml configuration)= | the TOML nodes and emitter, and the generic serializers every TOML-configured service shares; see [[file:toml.org][toml.org]] |
+
+A record is defined before the record that holds it, so the modules build on
+each other in this order: providers, agents and storage; then rigs and pack;
+then root.
 
 Importing the service module (or the home module) provides all of them.
 
@@ -2417,6 +2427,21 @@ fails with =issue_prefix config is missing=.  The agent =my-project/claude= is
 the implicit agent of the =claude= provider in that rig; =gc status= lists it
 only once it has a session, =gc agent list= always does.  The wrapper does
 not call a model API itself.
+
+It also declares the agent of the tutorial [[https://docs.gascity.com/tutorials/02-agents][Agents]], the code reviewer
+=reviewer= of that rig.  Where the tutorial runs =gc agent add= and writes
+=agents/reviewer/agent.toml= by hand, the example declares the agent in the
+pack record (=%demo-reviewer-agent= in =bright-lights-common.scm=) and ships
+its prompt through =files=; the service writes the =agent.toml=:
+
+#+begin_src sh
+gc prime my-project/reviewer             # the reviewer's prompt
+cd ~/my-project && gc sling my-project/reviewer "Review hello.py and write review.md with feedback"
+#+end_src
+
+The =parity= smoke test checks the same thing after a real activation: the
+generated =agent.toml=, a =pack.toml= without =[[agent]]=, and the prompt =gc
+prime= renders.
 
 ** Providers and the shared host state
 :PROPERTIES:

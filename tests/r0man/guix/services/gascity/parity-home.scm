@@ -1,7 +1,8 @@
 ;;; Home configuration run by `scripts/gascity/container-smoke-test parity'
 ;;; with the real `gc' in `guix home container'.  It covers a read-only
 ;;; `git-config', a directory installed at the city root, a symbolic link
-;;; rig file, and a declared rig initialized without `gc rig add'.
+;;; rig file, a declared rig initialized without `gc rig add', and an agent of
+;;; the pack, which the service writes to agents/NAME/agent.toml.
 ;;;
 ;;; Paths written into the generated files are computed from HOME, which
 ;;; `guix home container' keeps; XDG_STATE_HOME is $HOME/.local/state there.
@@ -32,6 +33,12 @@
          (lambda (port)
            (display "formula = \"parity-check\"\nversion = 1\n\n[[steps]]\nid = \"noop\"\ntitle = \"Nothing to do\"\n"
                     port)))
+       (mkdir (string-append #$output "/agents"))
+       (mkdir (string-append #$output "/agents/reviewer"))
+       (call-with-output-file
+           (string-append #$output "/agents/reviewer/prompt.template.md")
+         (lambda (port)
+           (display "# Parity Reviewer\n\nReview what the bead names.\n" port)))
        (mkdir (string-append #$output "/prompts"))
        (call-with-output-file
            (string-append #$output "/prompts/parity.md")
@@ -77,7 +84,14 @@
                           (cons "bd"
                                 (gascity-import-configuration
                                  (source "https://github.com/gastownhall/gascity.git//examples/bd")
-                                 (version %pin)))))))
+                                 (version %pin)))))
+                        ;; As in the Gas City tutorial "Agents": an agent
+                        ;; bound to the rig, with its prompt in the pack.
+                        (agents
+                         (list (gascity-agent-configuration
+                                (name "reviewer")
+                                (dir "app")
+                                (provider "claude"))))))
                  (files (list (cons "." %city-pack)))
                  (rig-files
                   (list (cons "README.md" (plain-file "rig-readme" "A rig.\n"))
