@@ -62,7 +62,6 @@
             gascity-service-configuration
             make-gascity-service-configuration
             gascity-service-configuration?
-            gascity-service-configuration->toml
             gascity-service-configuration-name
             gascity-service-configuration-kind
             gascity-service-configuration-publish-mode
@@ -74,7 +73,6 @@
             gascity-service-publication-configuration
             make-gascity-service-publication-configuration
             gascity-service-publication-configuration?
-            gascity-service-publication-configuration->toml
             gascity-service-publication-configuration-visibility
             gascity-service-publication-configuration-hostname
             gascity-service-publication-configuration-allow-websockets?
@@ -82,20 +80,17 @@
             gascity-service-workflow-configuration
             make-gascity-service-workflow-configuration
             gascity-service-workflow-configuration?
-            gascity-service-workflow-configuration->toml
             gascity-service-workflow-configuration-contract
 
             gascity-service-process-configuration
             make-gascity-service-process-configuration
             gascity-service-process-configuration?
-            gascity-service-process-configuration->toml
             gascity-service-process-configuration-command
             gascity-service-process-configuration-health-path
 
             gascity-api-configuration
             make-gascity-api-configuration
             gascity-api-configuration?
-            gascity-api-configuration->toml
             gascity-api-configuration-port
             gascity-api-configuration-bind
             gascity-api-configuration-allow-mutations?
@@ -108,20 +103,17 @@
             gascity-chat-sessions-configuration
             make-gascity-chat-sessions-configuration
             gascity-chat-sessions-configuration?
-            gascity-chat-sessions-configuration->toml
             gascity-chat-sessions-configuration-idle-timeout
             gascity-chat-sessions-configuration-grace-period
 
             gascity-extmsg-configuration
             make-gascity-extmsg-configuration
             gascity-extmsg-configuration?
-            gascity-extmsg-configuration->toml
             gascity-extmsg-configuration-default-routes
 
             gascity-extmsg-default-route-configuration
             make-gascity-extmsg-default-route-configuration
             gascity-extmsg-default-route-configuration?
-            gascity-extmsg-default-route-configuration->toml
             gascity-extmsg-default-route-configuration-provider
             gascity-extmsg-default-route-configuration-account-id
             gascity-extmsg-default-route-configuration-agent
@@ -129,7 +121,6 @@
             gascity-mail-configuration
             make-gascity-mail-configuration
             gascity-mail-configuration?
-            gascity-mail-configuration->toml
             gascity-mail-configuration-provider
             gascity-mail-configuration-retention-ttl
             gascity-mail-configuration-unread-retention-ttl
@@ -137,13 +128,11 @@
             gascity-usage-configuration
             make-gascity-usage-configuration
             gascity-usage-configuration?
-            gascity-usage-configuration->toml
             gascity-usage-configuration-provider
 
             gascity-webhook-configuration
             make-gascity-webhook-configuration
             gascity-webhook-configuration?
-            gascity-webhook-configuration->toml
             gascity-webhook-configuration-name
             gascity-webhook-configuration-scope
             gascity-webhook-configuration-rig
@@ -155,7 +144,6 @@
             gascity-webhook-verify-configuration
             make-gascity-webhook-verify-configuration
             gascity-webhook-verify-configuration?
-            gascity-webhook-verify-configuration->toml
             gascity-webhook-verify-configuration-scheme
             gascity-webhook-verify-configuration-secret-env
             gascity-webhook-verify-configuration-secret-key
@@ -173,7 +161,6 @@
             gascity-webhook-rule-configuration
             make-gascity-webhook-rule-configuration
             gascity-webhook-rule-configuration?
-            gascity-webhook-rule-configuration->toml
             gascity-webhook-rule-configuration-event
             gascity-webhook-rule-configuration-match
             gascity-webhook-rule-configuration-order
@@ -184,7 +171,6 @@
             gascity-webhook-policy-configuration
             make-gascity-webhook-policy-configuration
             gascity-webhook-policy-configuration?
-            gascity-webhook-policy-configuration->toml
             gascity-webhook-policy-configuration-allow-public
             gascity-webhook-policy-configuration-jwt-policies
             gascity-webhook-policy-configuration-rate-limit
@@ -192,7 +178,6 @@
             gascity-webhook-allow-public-configuration
             make-gascity-webhook-allow-public-configuration
             gascity-webhook-allow-public-configuration?
-            gascity-webhook-allow-public-configuration->toml
             gascity-webhook-allow-public-configuration-name
             gascity-webhook-allow-public-configuration-source
             gascity-webhook-allow-public-configuration-digest
@@ -200,7 +185,6 @@
             gascity-webhook-jwt-policy-configuration
             make-gascity-webhook-jwt-policy-configuration
             gascity-webhook-jwt-policy-configuration?
-            gascity-webhook-jwt-policy-configuration->toml
             gascity-webhook-jwt-policy-configuration-name
             gascity-webhook-jwt-policy-configuration-issuer
             gascity-webhook-jwt-policy-configuration-audience
@@ -209,7 +193,6 @@
             gascity-webhook-rate-limit-configuration
             make-gascity-webhook-rate-limit-configuration
             gascity-webhook-rate-limit-configuration?
-            gascity-webhook-rate-limit-configuration->toml
             gascity-webhook-rate-limit-configuration-per-minute
             gascity-webhook-rate-limit-configuration-burst
             gascity-webhook-rate-limit-configuration-overrides
@@ -217,7 +200,6 @@
             gascity-webhook-rate-limit-override-configuration
             make-gascity-webhook-rate-limit-override-configuration
             gascity-webhook-rate-limit-override-configuration?
-            gascity-webhook-rate-limit-override-configuration->toml
             gascity-webhook-rate-limit-override-configuration-name
             gascity-webhook-rate-limit-override-configuration-per-minute
             gascity-webhook-rate-limit-override-configuration-burst))

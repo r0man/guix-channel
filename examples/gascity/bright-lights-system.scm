@@ -74,7 +74,12 @@
             (cons "bd"
                   (gascity-import-configuration
                    (source "https://github.com/gastownhall/gascity.git//examples/bd")
-                   (version "sha:f895c0ff47d6ee9334ed282a416387eb5b084d24")))))))
+                   (version "sha:f895c0ff47d6ee9334ed282a416387eb5b084d24")))))
+          ;; The tutorial's code reviewer, bound to the rig: sling to
+          ;; `my-project/reviewer'.
+          (agents (list %demo-reviewer-agent))))
+   ;; Its prompt.
+   (files %demo-files)
    ;; Read mail is purged a day after it was read; mail itself stays
    ;; with the default provider (beads).
    (mail (gascity-mail-configuration

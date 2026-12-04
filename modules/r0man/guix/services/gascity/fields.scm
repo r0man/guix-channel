@@ -94,6 +94,13 @@
                toml-extra-config?
                serialize-toml-configuration)
   #:export (gascity-conventions
+            %gascity-merge-strategies
+            %gascity-branch-characters
+            gascity-validate-default-branch
+            gascity-validate-name
+            gascity-validate-session-bounds
+            gascity-serialize-proxied-idle-timeout
+            gascity-find-duplicates
             define-gascity-record
             define-gascity-enumeration
             gascity-enum-serializer
@@ -472,6 +479,90 @@ duration, got ~s")
 got ~s")
                    record key value)))))))
   value)
+
+
+;;;
+;;; Value sets and validators several record modules share.
+;;;
+
+;; The merge strategies `gc sling' knows; the schemas do not list them.
+(define %gascity-merge-strategies
+  '("direct" "mr" "local"))
+
+(define %gascity-branch-characters
+  ;; What gc accepts in a rig's `default_branch'.
+  (string->char-set
+   (string-append "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+                  "0123456789._/@+=-")))
+
+(define (gascity-validate-default-branch record value)
+  "Raise unless VALUE is blank or a branch name gc accepts.  gc restricts it
+because the value is interpolated into prompts, formula variables and shell
+commands."
+  (unless (or (gascity-blank? value)
+              (and (string? value)
+                   (string-every %gascity-branch-characters value)))
+    (raise (formatted-message
+            (G_ "gascity: ~a: field 'default_branch' may only contain \
+[A-Za-z0-9._/@+=-], got ~s")
+            record value))))
+
+(define (gascity-validate-name record key value)
+  "Raise unless VALUE is `unset', the empty string or a name gc accepts for an
+agent or a named session (see `gascity-name?').  Return VALUE."
+  (unless (or (toml-unset? value) (equal? value "") (gascity-name? value))
+    (raise (formatted-message
+            (G_ "gascity: ~a: field '~a' must match [a-zA-Z0-9][a-zA-Z0-9_-]* \
+(no spaces, slashes or dots), got ~s")
+            record key value)))
+  value)
+
+(define (gascity-validate-session-bounds record minimum maximum)
+  "Raise when MINIMUM, a `min_active_sessions', exceeds MAXIMUM, a
+`max_active_sessions' that is not -1 (unlimited)."
+  (when (and (exact-integer? maximum)
+             (exact-integer? minimum)
+             (>= maximum 0)
+             (> minimum maximum))
+    (raise (formatted-message
+            (G_ "gascity: ~a: field 'min_active_sessions' (~a) must not \
+exceed field 'max_active_sessions' (~a)")
+            record minimum maximum))))
+
+(define (gascity-serialize-proxied-idle-timeout record key value)
+  "Return a field node for KEY with VALUE, the idle timeout of a bd-owned
+proxy, or nothing when VALUE is `unset'.  Raise unless VALUE is a Go duration
+that is \"0\" (never) or at least one minute, which is what gc's
+`ParseProxiedIdleTimeout' accepts."
+  ;; gc reads an empty string as an invalid timeout, not as unset.
+  (when (equal? value "")
+    (raise (formatted-message
+            (G_ "gascity: ~a: field '~a' must be \"0\" (never) or a \
+duration of at least \"1m\", got the empty string; leave the field unset \
+to inherit")
+            record key)))
+  (gascity-validate-duration record key value #:sign 'non-negative)
+  (let ((nanoseconds (and (string? value)
+                          (gascity-parse-duration value))))
+    (when (and nanoseconds (< 0 nanoseconds (* 60 1000000000)))
+      (raise (formatted-message
+              (G_ "gascity: ~a: field '~a' must be \"0\" (never) or a \
+duration of at least \"1m\", got ~s")
+              record key value))))
+  (gascity-serialize-maybe-string key value))
+
+(define (gascity-find-duplicates items)
+  "Return the elements of ITEMS that appear more than once, each once, in
+order of first repetition."
+  (let loop ((items items) (seen '()) (duplicates '()))
+    (if (null? items)
+        (reverse duplicates)
+        (let ((head (car items)))
+          (loop (cdr items)
+                (cons head seen)
+                (if (and (member head seen) (not (member head duplicates)))
+                    (cons head duplicates)
+                    duplicates))))))
 
 
 ;;;
