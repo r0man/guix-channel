@@ -31,6 +31,7 @@
 ;;; Code:
 
 (define-module (r0man guix services gascity records services)
+  #:use-module (gnu services configuration)
   #:use-module (guix diagnostics)
   #:use-module (guix gexp)
   #:use-module (guix i18n)
@@ -243,30 +244,23 @@ got ~s")
 
 ;; `[service.publication]' and `[webhook.publication]': how the platform edge
 ;; may expose a service or a webhook.
-(define-record-type* <gascity-service-publication-configuration>
-  gascity-service-publication-configuration
-  make-gascity-service-publication-configuration
-  gascity-service-publication-configuration?
-  ;; "private", "public" or "tenant" (gated by tenant auth at the platform
-  ;; edge).  Unset: private, or public for a service with publish-mode
-  ;; "direct".
-  (visibility        gascity-service-publication-configuration-visibility
-                     (default 'unset))
-  ;; A single DNS label for the published URL.  Unset: derived from the
-  ;; name.
-  (hostname          gascity-service-publication-configuration-hostname
-                     (default 'unset))
-  ;; Permit websocket upgrades on the published route.
-  (allow-websockets? gascity-service-publication-configuration-allow-websockets?
-                     (default 'unset)))
+(define-configuration gascity-service-publication-configuration
+  (visibility
+   maybe-string
+   "\"private\", \"public\" or \"tenant\" (gated by tenant auth at the
+platform edge).  Unset: private, or public for a service with publish-mode
+\"direct\".")
+  (hostname
+   maybe-string
+   "A single DNS label for the published URL.  Unset: derived from the name.")
+  (allow-websockets?
+   maybe-boolean
+   "Permit websocket upgrades on the published route.")
+  (prefix gascity-))
 
-(define %gascity-publication-visibilities
-  '("private" "public" "tenant"))
-
-(define (gascity-service-publication-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-service-publication-configuration>.  Raise when `visibility' is not
-one gc knows or `hostname' is not a single DNS label."
+(define (validate-service-publication config)
+  "Raise, for CONFIG, a <gascity-service-publication-configuration>, when
+`visibility' is not one gc knows or `hostname' is not a single DNS label."
   (define record "gascity-service-publication-configuration")
   (match-record config <gascity-service-publication-configuration>
     (visibility hostname allow-websockets?)
@@ -276,50 +270,44 @@ one gc knows or `hostname' is not a single DNS label."
       (raise (formatted-message
               (G_ "gascity: ~a: field 'hostname' must be a single DNS label, \
 got ~s")
-              record hostname)))
-    (append
-     (gascity-serialize-maybe-string "visibility" visibility)
-     (gascity-serialize-maybe-string "hostname" hostname)
-     (gascity-serialize-maybe-boolean "allow_websockets" allow-websockets?))))
+              record hostname)))))
+
+(define-gascity-record gascity-service-publication-configuration
+  (validate validate-service-publication))
+
+(define %gascity-publication-visibilities
+  '("private" "public" "tenant"))
+
 
 ;; `[service.workflow]': a service implemented by the controller itself.
-(define-record-type* <gascity-service-workflow-configuration>
-  gascity-service-workflow-configuration
-  make-gascity-service-workflow-configuration
-  gascity-service-workflow-configuration?
-  ;; The built-in workflow handler; required for a service of kind
-  ;; "workflow".
-  (contract gascity-service-workflow-configuration-contract
-            (default 'unset)))
+(define-configuration gascity-service-workflow-configuration
+  (contract
+   maybe-string
+   "The built-in workflow handler; required for a service of kind
+\"workflow\".")
+  (prefix gascity-))
 
-(define (gascity-service-workflow-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-service-workflow-configuration>."
-  (match-record config <gascity-service-workflow-configuration>
-    (contract)
-    (gascity-serialize-maybe-string "contract" contract)))
+(define-gascity-record gascity-service-workflow-configuration)
+
 
 ;; `[service.process]': a local process the controller supervises and
 ;; reverse-proxies under /svc/NAME.
-(define-record-type* <gascity-service-process-configuration>
-  gascity-service-process-configuration
-  make-gascity-service-process-configuration
-  gascity-service-process-configuration?
-  ;; The argv of the process (not a shell command line), whose elements may
-  ;; be gexps; required for a service of kind "proxy_process".
-  (command     gascity-service-process-configuration-command
-               (default 'unset))
-  ;; A URL path probed before the service is marked ready.
-  (health-path gascity-service-process-configuration-health-path
-               (default 'unset)))
+(define-configuration gascity-service-process-configuration
+  (command
+   maybe-list-of-strings-or-gexps
+   "The argv of the process (not a shell command line), whose elements may be
+gexps; required for a service of kind \"proxy_process\".")
+  (health-path
+   maybe-string
+   "A URL path probed before the service is marked ready.")
+  (prefix gascity-))
 
-(define (gascity-service-process-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-service-process-configuration>.  Raise when `command' is not a list
-of strings and gexps."
+(define (validate-service-process config)
+  "Raise, for CONFIG, a <gascity-service-process-configuration>, when
+`command' is not a list of strings and gexps."
   (match-record config <gascity-service-process-configuration>
     (command health-path)
-    (unless (or (eq? command 'unset)
+    (unless (or (toml-unset? command)
                 (and (list? command)
                      (every (lambda (argument)
                               (or (string? argument) (gexp? argument)))
@@ -327,39 +315,101 @@ of strings and gexps."
       (raise (formatted-message
               (G_ "gascity: gascity-service-process-configuration: field \
 'command' must be an argv list of strings and gexps or 'unset, got ~s")
-              command)))
-    (append
-     (gascity-serialize-list-of-strings "command" command)
-     (gascity-serialize-maybe-string "health_path" health-path))))
+              command)))))
+
+(define-gascity-record gascity-service-process-configuration
+  (validate validate-service-process))
+
 
 ;; `[[service]]' of `city.toml' and `pack.toml': a workspace-owned HTTP
 ;; service mounted under /svc/NAME.
-(define-record-type* <gascity-service-configuration>
-  gascity-service-configuration
-  make-gascity-service-configuration
-  gascity-service-configuration?
-  ;; The unique service name and mount segment, `[a-zA-Z0-9][a-zA-Z0-9_-]*'.
-  (name         gascity-service-configuration-name)
-  ;; "workflow" (needs `workflow') or "proxy_process" (needs `process').
-  ;; Unset: "workflow".
-  (kind         gascity-service-configuration-kind
-                (default 'unset))
-  ;; "private" or "direct" (reuse the API listener; the legacy way to ask for
-  ;; a public service).  Unset: "private".
-  (publish-mode gascity-service-configuration-publish-mode
-                (default 'unset))
-  ;; The state directory, relative to the city and below .gc/services/.
-  ;; Unset: .gc/services/NAME.
-  (state-root   gascity-service-configuration-state-root
-                (default 'unset))
-  (publication  gascity-service-configuration-publication
-                (default 'unset))
-  ;; For kind "workflow".
-  (workflow     gascity-service-configuration-workflow
-                (default 'unset))
-  ;; For kind "proxy_process".
-  (process      gascity-service-configuration-process
-                (default 'unset)))
+(define-configuration gascity-service-configuration
+  (name
+   string
+   "The unique service name and mount segment, `[a-zA-Z0-9][a-zA-Z0-9_-]*'.")
+  (kind
+   maybe-string
+   "\"workflow\" (needs `workflow') or \"proxy_process\" (needs `process').
+Unset: \"workflow\".")
+  (publish-mode
+   maybe-string
+   "\"private\" or \"direct\" (reuse the API listener; the legacy way to ask
+for a public service).  Unset: \"private\".")
+  (state-root
+   maybe-string
+   "The state directory, relative to the city and below .gc/services/. Unset:
+.gc/services/NAME.")
+  (publication
+   maybe-gascity-service-publication-configuration
+   "The `[publication]' table.")
+  (workflow
+   maybe-gascity-service-workflow-configuration
+   "For kind \"workflow\".")
+  (process
+   maybe-gascity-service-process-configuration
+   "For kind \"proxy_process\".")
+  (prefix gascity-))
+
+(define (validate-service config)
+  "Raise, for CONFIG, a <gascity-service-configuration>, on what gc's
+`ValidateServices' rejects for a single service: a bad `name', `kind' or
+`publish-mode', a `state-root' outside `.gc/services/', a workflow service
+without `workflow.contract', a proxy service without `process.command', and
+publish-mode \"direct\" combined with a non-public `publication'."
+  (define record "gascity-service-configuration")
+  (match-record config <gascity-service-configuration>
+    (name kind publish-mode state-root publication workflow process)
+    (gascity-validate-mount-name record name)
+    (gascity-validate-enum record "kind" kind '("workflow" "proxy_process"))
+    (gascity-validate-enum
+     record "publish_mode" publish-mode '("private" "direct"))
+    ;; gc reads an empty state root as the default one.
+    (unless (or (toml-unset? state-root)
+                (equal? state-root "")
+                (and (string? state-root)
+                     (gascity-service-state-root? state-root)))
+      (raise (formatted-message
+              (G_ "gascity: ~a ~s: field 'state_root' must be a relative file \
+name below .gc/services/, got ~s")
+              record name state-root)))
+    (if (equal? kind "proxy_process")
+        (let ((command (if (toml-unset? process)
+                           'unset
+                           (gascity-service-process-configuration-command
+                            process))))
+          (when (or (toml-unset? command)
+                    (null? command)
+                    (gascity-blank? (car command)))
+            (raise (formatted-message
+                    (G_ "gascity: ~a ~s: kind \"proxy_process\" requires a \
+'process' with a non-empty 'command'")
+                    record name))))
+        (when (or (toml-unset? workflow)
+                  (gascity-blank?
+                   (gascity-service-workflow-configuration-contract workflow)))
+          (raise (formatted-message
+                  (G_ "gascity: ~a ~s: kind \"workflow\" (the default) \
+requires a 'workflow' with a 'contract'")
+                  record name))))
+    (when (and (equal? publish-mode "direct")
+               (gascity-set? publication)
+               (not (member
+                     (gascity-service-publication-configuration-visibility
+                      publication)
+                     (list %unset-value 'unset "" "public"))))
+      (raise (formatted-message
+              (G_ "gascity: ~a ~s: publish-mode \"direct\" requires the \
+visibility of 'publication' to be 'unset or \"public\"")
+              record name)))
+    (when (and (not (equal? kind "proxy_process"))
+               (gascity-set? workflow))
+      (gascity-validate-enum
+       "gascity-service-workflow-configuration" "contract"
+       (gascity-service-workflow-configuration-contract workflow)
+       %gascity-workflow-contracts))))
+
+(define-gascity-record gascity-service-configuration
+  (validate validate-service))
 
 (define (gascity-clean-relative-file-name file-name)
   "Return the components of FILE-NAME, a relative file name, with empty and
@@ -389,76 +439,6 @@ when FILE-NAME is absolute or climbs above its starting directory."
   ;; The workflow contracts gc registers; it refuses any other.
   '("gc.healthz.v1"))
 
-(define (gascity-service-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-service-configuration>.  Raise on what gc's `ValidateServices'
-rejects for a single service: a bad `name', `kind' or `publish-mode', a
-`state-root' outside `.gc/services/', a workflow service without
-`workflow.contract', a proxy service without `process.command', and
-publish-mode \"direct\" combined with a non-public `publication'."
-  (define record "gascity-service-configuration")
-  (match-record config <gascity-service-configuration>
-    (name kind publish-mode state-root publication workflow process)
-    (gascity-validate-mount-name record name)
-    (gascity-validate-enum record "kind" kind '("workflow" "proxy_process"))
-    (gascity-validate-enum
-     record "publish_mode" publish-mode '("private" "direct"))
-    ;; gc reads an empty state root as the default one.
-    (unless (or (eq? state-root 'unset)
-                (equal? state-root "")
-                (and (string? state-root)
-                     (gascity-service-state-root? state-root)))
-      (raise (formatted-message
-              (G_ "gascity: ~a ~s: field 'state_root' must be a relative file \
-name below .gc/services/, got ~s")
-              record name state-root)))
-    (if (equal? kind "proxy_process")
-        (let ((command (if (eq? process 'unset)
-                           'unset
-                           (gascity-service-process-configuration-command
-                            process))))
-          (when (or (eq? command 'unset)
-                    (null? command)
-                    (gascity-blank? (car command)))
-            (raise (formatted-message
-                    (G_ "gascity: ~a ~s: kind \"proxy_process\" requires a \
-'process' with a non-empty 'command'")
-                    record name))))
-        (when (or (eq? workflow 'unset)
-                  (gascity-blank?
-                   (gascity-service-workflow-configuration-contract workflow)))
-          (raise (formatted-message
-                  (G_ "gascity: ~a ~s: kind \"workflow\" (the default) \
-requires a 'workflow' with a 'contract'")
-                  record name))))
-    (when (and (equal? publish-mode "direct")
-               (gascity-set? publication)
-               (not (member
-                     (gascity-service-publication-configuration-visibility
-                      publication)
-                     '(unset "" "public"))))
-      (raise (formatted-message
-              (G_ "gascity: ~a ~s: publish-mode \"direct\" requires the \
-visibility of 'publication' to be 'unset or \"public\"")
-              record name)))
-    (when (and (not (equal? kind "proxy_process"))
-               (gascity-set? workflow))
-      (gascity-validate-enum
-       "gascity-service-workflow-configuration" "contract"
-       (gascity-service-workflow-configuration-contract workflow)
-       %gascity-workflow-contracts))
-    (append
-     (gascity-serialize-string "name" name)
-     (gascity-serialize-maybe-string "kind" kind)
-     (gascity-serialize-maybe-string "publish_mode" publish-mode)
-     (gascity-serialize-maybe-string "state_root" state-root)
-     (gascity-serialize-subtable
-      "publication" publication
-      gascity-service-publication-configuration->toml)
-     (gascity-serialize-subtable
-      "workflow" workflow gascity-service-workflow-configuration->toml)
-     (gascity-serialize-subtable
-      "process" process gascity-service-process-configuration->toml))))
 
 
 ;;;
@@ -466,86 +446,56 @@ visibility of 'publication' to be 'unset or \"public\"")
 ;;;
 
 ;; `[api]': the HTTP API server of the controller.
-(define-record-type* <gascity-api-configuration>
-  gascity-api-configuration
-  make-gascity-api-configuration
-  gascity-api-configuration?
-  ;; Unset: 9443; 0 disables the API server.
-  (port                        gascity-api-configuration-port
-                               (default 'unset))
-  ;; Unset: "127.0.0.1".
-  (bind                        gascity-api-configuration-bind
-                               (default 'unset))
-  ;; Allow mutations although `bind' is not a loopback address, where the
-  ;; API is otherwise read-only.
-  (allow-mutations?            gascity-api-configuration-allow-mutations?
-                               (default 'unset))
-  ;; Public keys that verify signed write grants, as comma-separated
-  ;; "KID:BASE64-ED25519-PUBLIC-KEY" entries.  When set, every mutation of a
-  ;; registered city needs a grant.  GC_CITY_WRITE_PUBKEY overrides it.
-  (write-auth-verify-key       gascity-api-configuration-write-auth-verify-key
-                               (default 'unset))
-  ;; Make a missing `write-auth-verify-key' a startup error instead of an
-  ;; open write plane.
-  (write-auth-required?        gascity-api-configuration-write-auth-required?
-                               (default 'unset))
-  ;; Acknowledge a non-loopback `bind' with `allow-mutations?' and no write
-  ;; verification key, which gc otherwise refuses to start with.
+(define-configuration gascity-api-configuration
+  (port
+   maybe-integer
+   "Unset: 9443; 0 disables the API server.")
+  (bind
+   maybe-string
+   "Unset: \"127.0.0.1\".")
+  (allow-mutations?
+   maybe-boolean
+   "Allow mutations although `bind' is not a loopback address, where the API
+is otherwise read-only.")
+  (write-auth-verify-key
+   maybe-string
+   "Public keys that verify signed write grants, as comma-separated
+\"KID:BASE64-ED25519-PUBLIC-KEY\" entries.  When set, every mutation of a
+registered city needs a grant.  GC_CITY_WRITE_PUBKEY overrides it.")
+  (write-auth-required?
+   maybe-boolean
+   "Make a missing `write-auth-verify-key' a startup error instead of an open
+write plane.")
   (write-auth-allow-unverified?
-   gascity-api-configuration-write-auth-allow-unverified?
-   (default 'unset))
-  ;; Public keys that verify signed read grants of /v0/city/NAME, in the
-  ;; format of `write-auth-verify-key'.  GC_CITY_READ_PUBKEY overrides it.
-  (read-auth-verify-key        gascity-api-configuration-read-auth-verify-key
-                               (default 'unset))
-  ;; Make a missing `read-auth-verify-key' a startup error.
-  (read-auth-required?         gascity-api-configuration-read-auth-required?
-                               (default 'unset)))
+   maybe-boolean
+   "Acknowledge a non-loopback `bind' with `allow-mutations?' and no write
+verification key, which gc otherwise refuses to start with.")
+  (read-auth-verify-key
+   maybe-string
+   "Public keys that verify signed read grants of /v0/city/NAME, in the
+format of `write-auth-verify-key'.  GC_CITY_READ_PUBKEY overrides it.")
+  (read-auth-required?
+   maybe-boolean
+   "Make a missing `read-auth-verify-key' a startup error.")
+  (prefix gascity-))
 
-(define (gascity-api-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-api-configuration>."
-  (match-record config <gascity-api-configuration>
-    (port bind allow-mutations? write-auth-verify-key write-auth-required?
-          write-auth-allow-unverified? read-auth-verify-key read-auth-required?)
-    (append
-     (gascity-serialize-maybe-integer "port" port)
-     (gascity-serialize-maybe-string "bind" bind)
-     (gascity-serialize-maybe-boolean "allow_mutations" allow-mutations?)
-     (gascity-serialize-maybe-string "write_auth_verify_key"
-                                     write-auth-verify-key)
-     (gascity-serialize-maybe-boolean "write_auth_required"
-                                      write-auth-required?)
-     (gascity-serialize-maybe-boolean "write_auth_allow_unverified"
-                                      write-auth-allow-unverified?)
-     (gascity-serialize-maybe-string "read_auth_verify_key"
-                                     read-auth-verify-key)
-     (gascity-serialize-maybe-boolean "read_auth_required"
-                                      read-auth-required?))))
+(define-gascity-record gascity-api-configuration)
+
 
 ;; `[chat_sessions]': idle handling of chat sessions.
-(define-record-type* <gascity-chat-sessions-configuration>
-  gascity-chat-sessions-configuration
-  make-gascity-chat-sessions-configuration
-  gascity-chat-sessions-configuration?
-  ;; How long a detached chat session may idle before it is suspended.
-  ;; Unset or "0": never.
-  (idle-timeout gascity-chat-sessions-configuration-idle-timeout
-                (default 'unset))
-  ;; How long a new manual session is protected from idle sleep.  Unset:
-  ;; "10m"; "0" disables the protection.
-  (grace-period gascity-chat-sessions-configuration-grace-period
-                (default 'unset)))
+(define-configuration gascity-chat-sessions-configuration
+  (idle-timeout
+   maybe-duration
+   "How long a detached chat session may idle before it is suspended. Unset
+or \"0\": never.")
+  (grace-period
+   maybe-duration
+   "How long a new manual session is protected from idle sleep.  Unset:
+\"10m\"; \"0\" disables the protection.")
+  (prefix gascity-))
 
-(define (gascity-chat-sessions-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-chat-sessions-configuration>."
-  (define record "gascity-chat-sessions-configuration")
-  (match-record config <gascity-chat-sessions-configuration>
-    (idle-timeout grace-period)
-    (append
-     (gascity-serialize-duration record "idle_timeout" idle-timeout)
-     (gascity-serialize-duration record "grace_period" grace-period))))
+(define-gascity-record gascity-chat-sessions-configuration)
+
 
 
 ;;;
@@ -554,97 +504,72 @@ visibility of 'publication' to be 'unset or \"public\"")
 
 ;; `[[extmsg.default_route]]': where conversations of one external messaging
 ;; provider go when nothing else claims them.
-(define-record-type* <gascity-extmsg-default-route-configuration>
-  gascity-extmsg-default-route-configuration
-  make-gascity-extmsg-default-route-configuration
-  gascity-extmsg-default-route-configuration?
-  ;; The provider name its adapter registers, such as "telegram"; matched
-  ;; case-insensitively.
-  (provider   gascity-extmsg-default-route-configuration-provider)
-  ;; Narrow the route to one adapter account.  Unset: every account without
-  ;; a route of its own.
-  (account-id gascity-extmsg-default-route-configuration-account-id
-              (default 'unset))
-  ;; The agent to route to; it must resolve to a configured named session.
-  (agent      gascity-extmsg-default-route-configuration-agent))
+(define-configuration gascity-extmsg-default-route-configuration
+  (provider
+   string
+   "The provider name its adapter registers, such as \"telegram\"; matched
+case-insensitively.")
+  (account-id
+   maybe-string
+   "Narrow the route to one adapter account.  Unset: every account without a
+route of its own.")
+  (agent
+   string
+   "The agent to route to; it must resolve to a configured named session.")
+  (prefix gascity-))
 
-(define (gascity-extmsg-default-route-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-extmsg-default-route-configuration>."
+(define (validate-extmsg-default-route config)
+  "Raise, for CONFIG, a <gascity-extmsg-default-route-configuration>, when
+CONFIG breaks a rule gc enforces."
   (define record "gascity-extmsg-default-route-configuration")
   (match-record config <gascity-extmsg-default-route-configuration>
     (provider account-id agent)
     (gascity-validate-required-string record "provider" provider)
-    (gascity-validate-required-string record "agent" agent)
-    (append
-     (gascity-serialize-string "provider" provider)
-     (gascity-serialize-maybe-string "account_id" account-id)
-     (gascity-serialize-string "agent" agent))))
+    (gascity-validate-required-string record "agent" agent)))
+
+(define-gascity-record gascity-extmsg-default-route-configuration
+  (validate validate-extmsg-default-route))
+
 
 ;; `[extmsg]': the external-messaging fabric.
-(define-record-type* <gascity-extmsg-configuration>
-  gascity-extmsg-configuration
-  make-gascity-extmsg-configuration
-  gascity-extmsg-configuration?
-  ;; Emitted as `[[extmsg.default_route]]'.  Unset: a conversation with no
-  ;; binding and no group route reaches no agent.
-  (default-routes gascity-extmsg-configuration-default-routes
-                  (default 'unset)))
+(define-configuration gascity-extmsg-configuration
+  (default-routes
+   maybe-list-of-gascity-extmsg-default-route-configuration
+   "Emitted as `[[extmsg.default_route]]'.  Unset: a conversation with no
+binding and no group route reaches no agent.")
+  (prefix gascity-))
 
-(define (gascity-extmsg-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-extmsg-configuration>."
-  (match-record config <gascity-extmsg-configuration>
-    (default-routes)
-    (gascity-serialize-subtables
-     "default_route" default-routes
-     gascity-extmsg-default-route-configuration->toml)))
+(define-gascity-record gascity-extmsg-configuration)
+
 
 ;; `[mail]': the mail backend and its retention.
-(define-record-type* <gascity-mail-configuration>
-  gascity-mail-configuration
-  make-gascity-mail-configuration
-  gascity-mail-configuration?
-  ;; "fake", "fail" or "exec:SCRIPT".  Unset: mail stored as beads.
-  (provider             gascity-mail-configuration-provider
-                        (default 'unset))
-  ;; How long a read message is kept before it is purged and its bead
-  ;; closed.  Unset: nothing is purged and read mail beads close after 60
-  ;; minutes; "0": neither happens.
-  (retention-ttl        gascity-mail-configuration-retention-ttl
-                        (default 'unset))
-  ;; How long a never-read mail bead stays open.  Unset or "0": forever.
-  (unread-retention-ttl gascity-mail-configuration-unread-retention-ttl
-                        (default 'unset)))
+(define-configuration gascity-mail-configuration
+  (provider
+   maybe-string-or-gexp
+   "\"fake\", \"fail\" or \"exec:SCRIPT\".  Unset: mail stored as beads.")
+  (retention-ttl
+   maybe-duration
+   "How long a read message is kept before it is purged and its bead closed.
+Unset: nothing is purged and read mail beads close after 60 minutes; \"0\":
+neither happens.")
+  (unread-retention-ttl
+   maybe-duration
+   "How long a never-read mail bead stays open.  Unset or \"0\": forever.")
+  (prefix gascity-))
 
-(define (gascity-mail-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-mail-configuration>."
-  (define record "gascity-mail-configuration")
-  (match-record config <gascity-mail-configuration>
-    (provider retention-ttl unread-retention-ttl)
-    (append
-     (gascity-serialize-string-or-gexp "provider" provider)
-     (gascity-serialize-duration record "retention_ttl" retention-ttl)
-     (gascity-serialize-duration
-      record "unread_retention_ttl" unread-retention-ttl))))
+(define-gascity-record gascity-mail-configuration)
+
 
 ;; `[usage]': where usage facts go.
-(define-record-type* <gascity-usage-configuration>
-  gascity-usage-configuration
-  make-gascity-usage-configuration
-  gascity-usage-configuration?
-  ;; "local", "discard", "fake" or "exec:SCRIPT" (one JSON fact per line on
-  ;; its standard input).  Unset: "local", the file .gc/usage.jsonl.
-  (provider gascity-usage-configuration-provider
-            (default 'unset)))
+(define-configuration gascity-usage-configuration
+  (provider
+   maybe-string-or-gexp
+   "\"local\", \"discard\", \"fake\" or \"exec:SCRIPT\" (one JSON fact per
+line on its standard input).  Unset: \"local\", the file .gc/usage.jsonl.")
+  (prefix gascity-))
 
-(define (gascity-usage-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-usage-configuration>."
-  (match-record config <gascity-usage-configuration>
-    (provider)
-    (gascity-serialize-string-or-gexp "provider" provider)))
+(define-gascity-record gascity-usage-configuration)
+
 
 
 ;;;
@@ -652,55 +577,86 @@ visibility of 'publication' to be 'unset or \"public\"")
 ;;;
 
 ;; `[webhook.verify]': how an inbound delivery is authenticated.
-(define-record-type* <gascity-webhook-verify-configuration>
-  gascity-webhook-verify-configuration
-  make-gascity-webhook-verify-configuration
-  gascity-webhook-verify-configuration?
-  ;; "github-hmac-sha256", "hmac-sha256", "slack-v0", "discord-ed25519" or
-  ;; "jwt-jwks".  Required.
-  (scheme           gascity-webhook-verify-configuration-scheme
-                    (default 'unset))
-  ;; The name of the environment variable holding the HMAC key (or the
-  ;; discord-ed25519 public key), starting with "GC_WEBHOOK_".  Required for
-  ;; every scheme but jwt-jwks.
-  (secret-env       gascity-webhook-verify-configuration-secret-env
-                    (default 'unset))
-  ;; A label for the secret's rotation slot.  Unset: `secret-env'.
-  (secret-key       gascity-webhook-verify-configuration-secret-key
-                    (default 'unset))
-  ;; The header carrying the signature; required for the generic
-  ;; hmac-sha256 scheme.  Unset: the scheme's own header.
-  (signature-header gascity-webhook-verify-configuration-signature-header
-                    (default 'unset))
-  ;; The header carrying the event type.  Unset: the scheme's own header.
-  (event-header     gascity-webhook-verify-configuration-event-header
-                    (default 'unset))
-  ;; The header reported as the delivery id on webhook.received events (it
-  ;; does not key deduplication).
-  (dedup-header     gascity-webhook-verify-configuration-dedup-header
-                    (default 'unset))
-  ;; A header carrying a signed timestamp, for replay defense.
-  (timestamp-header gascity-webhook-verify-configuration-timestamp-header
-                    (default 'unset))
-  ;; The accepted timestamp skew, at most 15 minutes.  Unset: the scheme's
-  ;; default.
-  (replay-window    gascity-webhook-verify-configuration-replay-window
-                    (default 'unset))
-  ;; Ignored by gc: a jwt-jwks trust anchor comes from `jwt-policies' of
-  ;; <gascity-webhook-policy-configuration>, which a pack cannot write.
-  (issuer           gascity-webhook-verify-configuration-issuer
-                    (default 'unset))
-  (jwks-url         gascity-webhook-verify-configuration-jwks-url
-                    (default 'unset))
-  (audience         gascity-webhook-verify-configuration-audience
-                    (default 'unset))
-  ;; The name of an environment variable, starting with "GC_WEBHOOK_", that
-  ;; holds a bearer token checked in addition to the signature.
-  (bearer-env       gascity-webhook-verify-configuration-bearer-env
-                    (default 'unset))
-  ;; Source addresses or CIDRs deliveries are accepted from.  Unset: any.
-  (allowed-cidrs    gascity-webhook-verify-configuration-allowed-cidrs
-                    (default 'unset)))
+(define-configuration gascity-webhook-verify-configuration
+  (scheme
+   maybe-string
+   "\"github-hmac-sha256\", \"hmac-sha256\", \"slack-v0\",
+\"discord-ed25519\" or \"jwt-jwks\".  Required.")
+  (secret-env
+   maybe-string
+   "The name of the environment variable holding the HMAC key (or the
+discord-ed25519 public key), starting with \"GC_WEBHOOK_\".  Required for
+every scheme but jwt-jwks.")
+  (secret-key
+   maybe-string
+   "A label for the secret's rotation slot.  Unset: `secret-env'.")
+  (signature-header
+   maybe-string
+   "The header carrying the signature; required for the generic hmac-sha256
+scheme.  Unset: the scheme's own header.")
+  (event-header
+   maybe-string
+   "The header carrying the event type.  Unset: the scheme's own header.")
+  (dedup-header
+   maybe-string
+   "The header reported as the delivery id on webhook.received events (it
+does not key deduplication).")
+  (timestamp-header
+   maybe-string
+   "A header carrying a signed timestamp, for replay defense.")
+  (replay-window
+   maybe-duration
+   "The accepted timestamp skew, at most 15 minutes.  Unset: the scheme's
+default.")
+  (issuer
+   maybe-string
+   "Ignored by gc: a jwt-jwks trust anchor comes from `jwt-policies' of
+<gascity-webhook-policy-configuration>, which a pack cannot write.")
+  (jwks-url
+   maybe-string
+   "The `jwks_url' key.")
+  (audience
+   maybe-string
+   "The `audience' key.")
+  (bearer-env
+   maybe-string
+   "The name of an environment variable, starting with \"GC_WEBHOOK_\", that
+holds a bearer token checked in addition to the signature.")
+  (allowed-cidrs
+   maybe-list-of-strings
+   "Source addresses or CIDRs deliveries are accepted from.  Unset: any.")
+  (prefix gascity-))
+
+(define (validate-webhook-verify config)
+  "Raise, for CONFIG, a <gascity-webhook-verify-configuration>, when `scheme'
+is not one gc knows, when a scheme that needs a secret has no `secret-env',
+when the generic HMAC scheme has no `signature-header', and when `secret-env'
+or `bearer-env' is not an environment variable name in the `GC_WEBHOOK_'
+namespace."
+  (define record "gascity-webhook-verify-configuration")
+  (match-record config <gascity-webhook-verify-configuration>
+    (scheme secret-env secret-key signature-header event-header dedup-header
+            timestamp-header replay-window issuer jwks-url audience bearer-env
+            allowed-cidrs)
+    (gascity-validate-enum record "scheme" scheme %gascity-webhook-schemes)
+    (when (and (gascity-set? scheme)
+               (not (string=? scheme "jwt-jwks"))
+               (gascity-blank? secret-env))
+      (raise (formatted-message
+              (G_ "gascity: ~a: scheme ~s requires 'secret-env', the name of \
+the environment variable holding the secret")
+              record scheme)))
+    (when (and (equal? scheme "hmac-sha256")
+               (gascity-blank? signature-header))
+      (raise (formatted-message
+              (G_ "gascity: ~a: scheme \"hmac-sha256\" requires \
+'signature-header', the request header carrying the signature")
+              record)))
+    (gascity-validate-webhook-env "secret_env" secret-env)
+    (gascity-validate-webhook-env "bearer_env" bearer-env)))
+
+(define-gascity-record gascity-webhook-verify-configuration
+  (validate validate-webhook-verify))
 
 (define %gascity-webhook-schemes
   '("github-hmac-sha256" "hmac-sha256" "slack-v0" "discord-ed25519"
@@ -725,97 +681,36 @@ environment variable in the `GC_WEBHOOK_' namespace."
 variable holds the secret; the field never does), got ~s")
                 field %gascity-webhook-secret-env-prefix value))))))
 
-(define (gascity-webhook-verify-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-webhook-verify-configuration>.  Raise when `scheme' is not one gc
-knows, when a scheme that needs a secret has no `secret-env', when the
-generic HMAC scheme has no `signature-header', and when `secret-env' or
-`bearer-env' is not an environment variable name in the `GC_WEBHOOK_'
-namespace."
-  (define record "gascity-webhook-verify-configuration")
-  (match-record config <gascity-webhook-verify-configuration>
-    (scheme secret-env secret-key signature-header event-header dedup-header
-            timestamp-header replay-window issuer jwks-url audience bearer-env
-            allowed-cidrs)
-    (gascity-validate-enum record "scheme" scheme %gascity-webhook-schemes)
-    (when (and (gascity-set? scheme)
-               (not (string=? scheme "jwt-jwks"))
-               (gascity-blank? secret-env))
-      (raise (formatted-message
-              (G_ "gascity: ~a: scheme ~s requires 'secret-env', the name of \
-the environment variable holding the secret")
-              record scheme)))
-    (when (and (equal? scheme "hmac-sha256")
-               (gascity-blank? signature-header))
-      (raise (formatted-message
-              (G_ "gascity: ~a: scheme \"hmac-sha256\" requires \
-'signature-header', the request header carrying the signature")
-              record)))
-    (gascity-validate-webhook-env "secret_env" secret-env)
-    (gascity-validate-webhook-env "bearer_env" bearer-env)
-    (append
-     (gascity-serialize-maybe-string "scheme" scheme)
-     (gascity-serialize-maybe-string "secret_env" secret-env)
-     (gascity-serialize-maybe-string "secret_key" secret-key)
-     (gascity-serialize-maybe-string "signature_header" signature-header)
-     (gascity-serialize-maybe-string "event_header" event-header)
-     (gascity-serialize-maybe-string "dedup_header" dedup-header)
-     (gascity-serialize-maybe-string "timestamp_header" timestamp-header)
-     (gascity-serialize-duration record "replay_window" replay-window)
-     (gascity-serialize-maybe-string "issuer" issuer)
-     (gascity-serialize-maybe-string "jwks_url" jwks-url)
-     (gascity-serialize-maybe-string "audience" audience)
-     (gascity-serialize-maybe-string "bearer_env" bearer-env)
-     (gascity-serialize-list-of-strings "allowed_cidrs" allowed-cidrs))))
 
 ;; `[[webhook.rule]]': one verified provider event mapped to a dispatch
 ;; target.
-(define-record-type* <gascity-webhook-rule-configuration>
-  gascity-webhook-rule-configuration
-  make-gascity-webhook-rule-configuration
-  gascity-webhook-rule-configuration?
-  ;; The provider event type, such as "pull_request".
-  (event  gascity-webhook-rule-configuration-event)
-  ;; Alist of dotted payload paths to the exact values they must have.
-  (match  gascity-webhook-rule-configuration-match
-          (default 'unset))
-  ;; The order to dispatch; required unless `target' is "conversation".
-  (order  gascity-webhook-rule-configuration-order
-          (default 'unset))
-  ;; The rig the order runs in.  Unset: the webhook's scope.
-  (rig    gascity-webhook-rule-configuration-rig
-          (default 'unset))
-  ;; "order" (the default) or "conversation" (route into external
-  ;; messaging).
-  (target gascity-webhook-rule-configuration-target
-          (default 'unset))
-  ;; Alist of order parameter names to the "{{payload.path}}" projections
-  ;; that fill them.
-  (args   gascity-webhook-rule-configuration-args
-          (default 'unset)))
+(define-configuration gascity-webhook-rule-configuration
+  (event
+   string
+   "The provider event type, such as \"pull_request\".")
+  (match
+   maybe-string-map
+   "Alist of dotted payload paths to the exact values they must have.")
+  (order
+   maybe-string
+   "The order to dispatch; required unless `target' is \"conversation\".")
+  (rig
+   maybe-string
+   "The rig the order runs in.  Unset: the webhook's scope.")
+  (target
+   maybe-string
+   "\"order\" (the default) or \"conversation\" (route into external
+messaging).")
+  (args
+   maybe-string-map
+   "Alist of order parameter names to the \"{{payload.path}}\" projections
+that fill them.")
+  (prefix gascity-))
 
-(define %gascity-reserved-exec-env-keys
-  ;; Exec environment keys the controller owns (gc's `IsReservedExecEnvKey').
-  '("BD_BACKUP_ENABLED" "BD_EXPORT_AUTO" "BEADS_ACTOR" "BEADS_BACKUP_ENABLED"
-    "BEADS_CREDENTIALS_FILE" "BEADS_DIR" "BEADS_DOLT_AUTO_START"
-    "BEADS_DOLT_PASSWORD" "BEADS_DOLT_SERVER_HOST" "BEADS_DOLT_SERVER_PORT"
-    "BEADS_DOLT_SERVER_SOCKET" "BEADS_DOLT_SERVER_TLS"
-    "BEADS_DOLT_SERVER_USER" "BEADS_DOLT_SYNC_CLI_REMOTES"
-    "BEADS_ROUTING_MODE" "BD_DOLT_SYNC_CLI_REMOTES" "BD_ROUTING_MODE"
-    "GC_BEADS" "GC_BEADS_PREFIX" "GC_BEADS_SCOPE_ROOT" "GC_CITY"
-    "GC_CITY_PATH" "GC_CITY_ROOT" "GC_CITY_RUNTIME_DIR"
-    "GC_CONTROL_DISPATCHER_TRACE_DEFAULT" "GC_DOLT" "GC_DOLT_CONFIG_FILE"
-    "GC_DOLT_DATA_DIR" "GC_DOLT_HOST" "GC_DOLT_LOCK_FILE" "GC_DOLT_LOG_FILE"
-    "GC_DOLT_MANAGED_LOCAL" "GC_DOLT_PASSWORD" "GC_DOLT_PID_FILE"
-    "GC_DOLT_PORT" "GC_DOLT_STATE_FILE" "GC_DOLT_USER" "GC_PACK_DIR"
-    "GC_PACK_NAME" "GC_PACK_STATE_DIR" "GC_RIG" "GC_RIG_ROOT" "GC_STORE_ROOT"
-    "GC_STORE_SCOPE" "ORDER_DIR" "PACK_DIR"))
-
-(define (gascity-webhook-rule-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-webhook-rule-configuration>.  Raise when `target' is not one gc
-knows, when an order rule names no `order', and when a key of `args' is not an
-identifier."
+(define (validate-webhook-rule config)
+  "Raise, for CONFIG, a <gascity-webhook-rule-configuration>, when `target'
+is not one gc knows, when an order rule names no `order', and when a key of
+`args' is not an identifier."
   (define record "gascity-webhook-rule-configuration")
   (match-record config <gascity-webhook-rule-configuration>
     (event match order rig target args)
@@ -839,51 +734,63 @@ whose keys match [a-zA-Z_][a-zA-Z0-9_]*, got the entry ~s")
                             (G_ "gascity: ~a: field 'args' has the key ~s, an \
 environment key the controller owns and a webhook payload may not set")
                             record (car entry)))))
-                args))
-    (append
-     (gascity-serialize-string "event" event)
-     (gascity-serialize-string-map "match" match)
-     (gascity-serialize-maybe-string "order" order)
-     (gascity-serialize-maybe-string "rig" rig)
-     (gascity-serialize-maybe-string "target" target)
-     (gascity-serialize-string-map "args" args))))
+                args))))
+
+(define-gascity-record gascity-webhook-rule-configuration
+  (validate validate-webhook-rule))
+
+(define %gascity-reserved-exec-env-keys
+  ;; Exec environment keys the controller owns (gc's `IsReservedExecEnvKey').
+  '("BD_BACKUP_ENABLED" "BD_EXPORT_AUTO" "BEADS_ACTOR" "BEADS_BACKUP_ENABLED"
+    "BEADS_CREDENTIALS_FILE" "BEADS_DIR" "BEADS_DOLT_AUTO_START"
+    "BEADS_DOLT_PASSWORD" "BEADS_DOLT_SERVER_HOST" "BEADS_DOLT_SERVER_PORT"
+    "BEADS_DOLT_SERVER_SOCKET" "BEADS_DOLT_SERVER_TLS"
+    "BEADS_DOLT_SERVER_USER" "BEADS_DOLT_SYNC_CLI_REMOTES"
+    "BEADS_ROUTING_MODE" "BD_DOLT_SYNC_CLI_REMOTES" "BD_ROUTING_MODE"
+    "GC_BEADS" "GC_BEADS_PREFIX" "GC_BEADS_SCOPE_ROOT" "GC_CITY"
+    "GC_CITY_PATH" "GC_CITY_ROOT" "GC_CITY_RUNTIME_DIR"
+    "GC_CONTROL_DISPATCHER_TRACE_DEFAULT" "GC_DOLT" "GC_DOLT_CONFIG_FILE"
+    "GC_DOLT_DATA_DIR" "GC_DOLT_HOST" "GC_DOLT_LOCK_FILE" "GC_DOLT_LOG_FILE"
+    "GC_DOLT_MANAGED_LOCAL" "GC_DOLT_PASSWORD" "GC_DOLT_PID_FILE"
+    "GC_DOLT_PORT" "GC_DOLT_STATE_FILE" "GC_DOLT_USER" "GC_PACK_DIR"
+    "GC_PACK_NAME" "GC_PACK_STATE_DIR" "GC_RIG" "GC_RIG_ROOT" "GC_STORE_ROOT"
+    "GC_STORE_SCOPE" "ORDER_DIR" "PACK_DIR"))
+
 
 ;; `[[webhook]]' of `city.toml' and `pack.toml': an inbound HTTP receiver
 ;; mounted under /v0/city/CITY/hook/NAME.
-(define-record-type* <gascity-webhook-configuration>
-  gascity-webhook-configuration
-  make-gascity-webhook-configuration
-  gascity-webhook-configuration?
-  ;; The unique webhook name and mount segment, `[a-zA-Z0-9][a-zA-Z0-9_-]*'.
-  (name           gascity-webhook-configuration-name)
-  ;; "city" (the default) or "rig".
-  (scope          gascity-webhook-configuration-scope
-                  (default 'unset))
-  ;; Required with scope "rig", refused otherwise.
-  (rig            gascity-webhook-configuration-rig
-                  (default 'unset))
-  ;; Unset: private.  A public webhook from a pack is capped to "tenant"
-  ;; unless the city grants it in `allow-public' of `[webhooks]'.
-  (publication    gascity-webhook-configuration-publication
-                  (default 'unset))
-  ;; Required with a `scheme': the schema allows it to be absent, but gc
-  ;; refuses a webhook without one.
-  (verify         gascity-webhook-configuration-verify
-                  (default 'unset))
-  ;; Emitted as `[[webhook.rule]]'; at least one is required.
-  (rules          gascity-webhook-configuration-rules
-                  (default 'unset))
-  ;; A per-minute request ceiling that can only lower the operator's
-  ;; `rate-limit'.  Unset or 0: the operator's limit.
-  (max-per-minute gascity-webhook-configuration-max-per-minute
-                  (default 'unset)))
+(define-configuration gascity-webhook-configuration
+  (name
+   string
+   "The unique webhook name and mount segment, `[a-zA-Z0-9][a-zA-Z0-9_-]*'.")
+  (scope
+   maybe-string
+   "\"city\" (the default) or \"rig\".")
+  (rig
+   maybe-string
+   "Required with scope \"rig\", refused otherwise.")
+  (publication
+   maybe-gascity-service-publication-configuration
+   "Unset: private.  A public webhook from a pack is capped to \"tenant\"
+unless the city grants it in `allow-public' of `[webhooks]'.")
+  (verify
+   maybe-gascity-webhook-verify-configuration
+   "Required with a `scheme': the schema allows it to be absent, but gc
+refuses a webhook without one.")
+  (rules
+   maybe-list-of-gascity-webhook-rule-configuration
+   "Emitted as `[[webhook.rule]]'; at least one is required.")
+  (max-per-minute
+   maybe-integer
+   "A per-minute request ceiling that can only lower the operator's
+`rate-limit'.  Unset or 0: the operator's limit.")
+  (prefix gascity-))
 
-(define (gascity-webhook-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-webhook-configuration>.  Raise on what gc's `ValidateWebhooks'
-rejects for a single webhook: a bad `name' or `scope', a `rig' that does not
-go with the scope, a negative `max-per-minute', a missing `verify' scheme and
-an empty list of `rules'."
+(define (validate-webhook config)
+  "Raise, for CONFIG, a <gascity-webhook-configuration>, on what gc's
+`ValidateWebhooks' rejects for a single webhook: a bad `name' or `scope', a
+`rig' that does not go with the scope, a negative `max-per-minute', a missing
+`verify' scheme and an empty list of `rules'."
   (define record "gascity-webhook-configuration")
   (match-record config <gascity-webhook-configuration>
     (name scope rig publication verify rules max-per-minute)
@@ -901,30 +808,22 @@ an empty list of `rules'."
                   record name rig))))
     (gascity-validate-integer record "max_per_minute" max-per-minute
                               #:minimum 0)
-    (when (or (eq? verify 'unset)
+    (when (or (toml-unset? verify)
               (gascity-blank?
                (gascity-webhook-verify-configuration-scheme verify)))
       (raise (formatted-message
               (G_ "gascity: ~a ~s: field 'verify' is required and must set a \
 'scheme'")
               record name)))
-    (when (or (eq? rules 'unset) (null? rules))
+    (when (or (toml-unset? rules) (null? rules))
       (raise (formatted-message
               (G_ "gascity: ~a ~s: field 'rules' needs at least one \
 <gascity-webhook-rule-configuration>")
-              record name)))
-    (append
-     (gascity-serialize-string "name" name)
-     (gascity-serialize-maybe-string "scope" scope)
-     (gascity-serialize-maybe-string "rig" rig)
-     (gascity-serialize-subtable
-      "publication" publication
-      gascity-service-publication-configuration->toml)
-     (gascity-serialize-subtable
-      "verify" verify gascity-webhook-verify-configuration->toml)
-     (gascity-serialize-subtables
-      "rule" rules gascity-webhook-rule-configuration->toml)
-     (gascity-serialize-maybe-integer "max_per_minute" max-per-minute))))
+              record name)))))
+
+(define-gascity-record gascity-webhook-configuration
+  (validate validate-webhook))
+
 
 
 ;;;
@@ -933,146 +832,125 @@ an empty list of `rules'."
 
 ;; `[[webhooks.allow_public]]': the operator's consent to one public webhook
 ;; that a pack or fragment contributes.
-(define-record-type* <gascity-webhook-allow-public-configuration>
-  gascity-webhook-allow-public-configuration
-  make-gascity-webhook-allow-public-configuration
-  gascity-webhook-allow-public-configuration?
-  (name   gascity-webhook-allow-public-configuration-name)
-  ;; The pack or fragment directory the webhook comes from; the grant covers
-  ;; no other source.
-  (source gascity-webhook-allow-public-configuration-source)
-  ;; The digest gc prints when it caps the webhook.  Unset: the grant has no
-  ;; effect.
-  (digest gascity-webhook-allow-public-configuration-digest
-          (default 'unset)))
+(define-configuration gascity-webhook-allow-public-configuration
+  (name
+   string
+   "The `name' key.")
+  (source
+   string
+   "The pack or fragment directory the webhook comes from; the grant covers
+no other source.")
+  (digest
+   maybe-string
+   "The digest gc prints when it caps the webhook.  Unset: the grant has no
+effect.")
+  (prefix gascity-))
 
-(define (gascity-webhook-allow-public-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-webhook-allow-public-configuration>."
+(define (validate-webhook-allow-public config)
+  "Raise, for CONFIG, a <gascity-webhook-allow-public-configuration>, when
+CONFIG breaks a rule gc enforces."
   (define record "gascity-webhook-allow-public-configuration")
   (match-record config <gascity-webhook-allow-public-configuration>
     (name source digest)
     (gascity-validate-required-string record "name" name)
-    (gascity-validate-required-string record "source" source)
-    (append
-     (gascity-serialize-string "name" name)
-     (gascity-serialize-string "source" source)
-     (gascity-serialize-maybe-string "digest" digest))))
+    (gascity-validate-required-string record "source" source)))
+
+(define-gascity-record gascity-webhook-allow-public-configuration
+  (validate validate-webhook-allow-public))
+
 
 ;; `[[webhooks.jwt_policy]]': the trust anchor of one jwt-jwks webhook.  All
 ;; of it is public material.
-(define-record-type* <gascity-webhook-jwt-policy-configuration>
-  gascity-webhook-jwt-policy-configuration
-  make-gascity-webhook-jwt-policy-configuration
-  gascity-webhook-jwt-policy-configuration?
-  (name     gascity-webhook-jwt-policy-configuration-name)
-  ;; The exact "iss" claim a token must carry.
-  (issuer   gascity-webhook-jwt-policy-configuration-issuer)
-  ;; The "aud" claim a token must carry.
-  (audience gascity-webhook-jwt-policy-configuration-audience)
-  ;; The https URL publishing the issuer's signing keys.
-  (jwks-url gascity-webhook-jwt-policy-configuration-jwks-url))
+(define-configuration gascity-webhook-jwt-policy-configuration
+  (name
+   string
+   "The `name' key.")
+  (issuer
+   string
+   "The exact \"iss\" claim a token must carry.")
+  (audience
+   string
+   "The \"aud\" claim a token must carry.")
+  (jwks-url
+   string
+   "The https URL publishing the issuer's signing keys.")
+  (prefix gascity-))
 
-(define (gascity-webhook-jwt-policy-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-webhook-jwt-policy-configuration>."
+(define (validate-webhook-jwt-policy config)
+  "Raise, for CONFIG, a <gascity-webhook-jwt-policy-configuration>, when
+CONFIG breaks a rule gc enforces."
   (define record "gascity-webhook-jwt-policy-configuration")
   (match-record config <gascity-webhook-jwt-policy-configuration>
     (name issuer audience jwks-url)
     (gascity-validate-required-string record "name" name)
     (gascity-validate-required-string record "issuer" issuer)
     (gascity-validate-required-string record "audience" audience)
-    (gascity-validate-required-string record "jwks_url" jwks-url)
-    (append
-     (gascity-serialize-string "name" name)
-     (gascity-serialize-string "issuer" issuer)
-     (gascity-serialize-string "audience" audience)
-     (gascity-serialize-string "jwks_url" jwks-url))))
+    (gascity-validate-required-string record "jwks_url" jwks-url)))
+
+(define-gascity-record gascity-webhook-jwt-policy-configuration
+  (validate validate-webhook-jwt-policy))
+
 
 ;; `[[webhooks.rate_limit.override]]': the operator's limit for one webhook.
-(define-record-type* <gascity-webhook-rate-limit-override-configuration>
-  gascity-webhook-rate-limit-override-configuration
-  make-gascity-webhook-rate-limit-override-configuration
-  gascity-webhook-rate-limit-override-configuration?
-  (name       gascity-webhook-rate-limit-override-configuration-name)
-  ;; Sustained requests per minute; may raise or lower the default.
-  (per-minute gascity-webhook-rate-limit-override-configuration-per-minute
-              (default 'unset))
-  (burst      gascity-webhook-rate-limit-override-configuration-burst
-              (default 'unset)))
+(define-configuration gascity-webhook-rate-limit-override-configuration
+  (name
+   string
+   "The `name' key.")
+  (per-minute
+   maybe-integer
+   "Sustained requests per minute; may raise or lower the default.")
+  (burst
+   maybe-integer
+   "The `burst' key.")
+  (prefix gascity-))
 
-(define (gascity-webhook-rate-limit-override-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-webhook-rate-limit-override-configuration>."
+(define (validate-webhook-rate-limit-override config)
+  "Raise, for CONFIG, a <gascity-webhook-rate-limit-override-configuration>,
+when CONFIG breaks a rule gc enforces."
   (define record "gascity-webhook-rate-limit-override-configuration")
   (match-record config <gascity-webhook-rate-limit-override-configuration>
     (name per-minute burst)
-    (gascity-validate-required-string record "name" name)
-    (append
-     (gascity-serialize-string "name" name)
-     (gascity-serialize-maybe-integer "per_minute" per-minute)
-     (gascity-serialize-maybe-integer "burst" burst))))
+    (gascity-validate-required-string record "name" name)))
+
+(define-gascity-record gascity-webhook-rate-limit-override-configuration
+  (validate validate-webhook-rate-limit-override))
+
 
 ;; `[webhooks.rate_limit]': the operator's flood defense for every webhook.
-(define-record-type* <gascity-webhook-rate-limit-configuration>
-  gascity-webhook-rate-limit-configuration
-  make-gascity-webhook-rate-limit-configuration
-  gascity-webhook-rate-limit-configuration?
-  ;; Sustained requests per minute of a webhook.  Unset or 0: 300.
-  (per-minute gascity-webhook-rate-limit-configuration-per-minute
-              (default 'unset))
-  ;; Token-bucket burst allowance.  Unset or 0: 60.
-  (burst      gascity-webhook-rate-limit-configuration-burst
-              (default 'unset))
-  ;; Emitted as `[[webhooks.rate_limit.override]]'.
-  (overrides  gascity-webhook-rate-limit-configuration-overrides
-              (default 'unset)))
+(define-configuration gascity-webhook-rate-limit-configuration
+  (per-minute
+   maybe-integer
+   "Sustained requests per minute of a webhook.  Unset or 0: 300.")
+  (burst
+   maybe-integer
+   "Token-bucket burst allowance.  Unset or 0: 60.")
+  (overrides
+   maybe-list-of-gascity-webhook-rate-limit-override-configuration
+   "Emitted as `[[webhooks.rate_limit.override]]'.")
+  (prefix gascity-))
 
-(define (gascity-webhook-rate-limit-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-webhook-rate-limit-configuration>."
-  (match-record config <gascity-webhook-rate-limit-configuration>
-    (per-minute burst overrides)
-    (append
-     (gascity-serialize-maybe-integer "per_minute" per-minute)
-     (gascity-serialize-maybe-integer "burst" burst)
-     (gascity-serialize-subtables
-      "override" overrides
-      gascity-webhook-rate-limit-override-configuration->toml))))
+(define-gascity-record gascity-webhook-rate-limit-configuration)
+
 
 ;; `[webhooks]' of `city.toml': the operator's webhook governance.  gc reads
 ;; it from the root `city.toml' only, never from a pack or a fragment, so a
 ;; pack cannot grant itself public exposure, a trust anchor or a higher rate
 ;; limit.
-(define-record-type* <gascity-webhook-policy-configuration>
-  gascity-webhook-policy-configuration
-  make-gascity-webhook-policy-configuration
-  gascity-webhook-policy-configuration?
-  ;; Unset: every public webhook of a pack or fragment is capped to
-  ;; "tenant".
-  (allow-public gascity-webhook-policy-configuration-allow-public
-                (default 'unset))
-  ;; Emitted as `[[webhooks.jwt_policy]]'.  Unset: no jwt-jwks webhook can
-  ;; verify a delivery.
-  (jwt-policies gascity-webhook-policy-configuration-jwt-policies
-                (default 'unset))
-  (rate-limit   gascity-webhook-policy-configuration-rate-limit
-                (default 'unset)))
+(define-configuration gascity-webhook-policy-configuration
+  (allow-public
+   maybe-list-of-gascity-webhook-allow-public-configuration
+   "Unset: every public webhook of a pack or fragment is capped to
+\"tenant\".")
+  (jwt-policies
+   maybe-list-of-gascity-webhook-jwt-policy-configuration
+   "Emitted as `[[webhooks.jwt_policy]]'.  Unset: no jwt-jwks webhook can
+verify a delivery.")
+  (rate-limit
+   maybe-gascity-webhook-rate-limit-configuration
+   "The `[rate_limit]' table.")
+  (prefix gascity-))
 
-(define (gascity-webhook-policy-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-webhook-policy-configuration>."
-  (match-record config <gascity-webhook-policy-configuration>
-    (allow-public jwt-policies rate-limit)
-    (append
-     (gascity-serialize-subtables
-      "allow_public" allow-public
-      gascity-webhook-allow-public-configuration->toml)
-     (gascity-serialize-subtables
-      "jwt_policy" jwt-policies
-      gascity-webhook-jwt-policy-configuration->toml)
-     (gascity-serialize-subtable
-      "rate_limit" rate-limit
-      gascity-webhook-rate-limit-configuration->toml))))
+(define-gascity-record gascity-webhook-policy-configuration)
+
 
 ;;; services.scm ends here

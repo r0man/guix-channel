@@ -561,6 +561,8 @@ and return its exit status."
         (delete-file (path "gc-is-stable"))
         (list new other stable)))))
 
+(test-rendered-documents)
+
 (test-end "gascity-lifecycle")
 
 (unless (getenv "GASCITY_TEST_KEEP")

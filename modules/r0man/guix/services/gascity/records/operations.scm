@@ -27,6 +27,7 @@
 ;;; Code:
 
 (define-module (r0man guix services gascity records operations)
+  #:use-module (gnu services configuration)
   #:use-module (guix diagnostics)
   #:use-module (guix i18n)
   #:use-module (guix records)
@@ -207,26 +208,17 @@
 ;;;
 
 ;; `[convergence]': the limits on active convergence loops.
-(define-record-type* <gascity-convergence-configuration>
-  gascity-convergence-configuration
-  make-gascity-convergence-configuration
-  gascity-convergence-configuration?
-  ;; Active convergence loops per agent in each bead store scope.  Unset (or
-  ;; 0): 2.
-  (max-per-agent gascity-convergence-configuration-max-per-agent
-                 (default 'unset))
-  ;; Active convergence loops in total.  Unset (or 0): 10.
-  (max-total     gascity-convergence-configuration-max-total
-                 (default 'unset)))
+(define-configuration gascity-convergence-configuration
+  (max-per-agent
+   maybe-integer
+   "Active convergence loops per agent in each bead store scope.  Unset (or
+0): 2.")
+  (max-total
+   maybe-integer
+   "Active convergence loops in total.  Unset (or 0): 10.")
+  (prefix gascity-))
 
-(define (gascity-convergence-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-convergence-configuration>."
-  (match-record config <gascity-convergence-configuration>
-    (max-per-agent max-total)
-    (append
-     (gascity-serialize-maybe-integer "max_per_agent" max-per-agent)
-     (gascity-serialize-maybe-integer "max_total" max-total))))
+(define-gascity-record gascity-convergence-configuration)
 
 
 ;;;
@@ -234,71 +226,45 @@
 ;;;
 
 ;; `[[doctor.check]]': a city-local `gc doctor' check.
-(define-record-type* <gascity-local-doctor-check-configuration>
-  gascity-local-doctor-check-configuration
-  make-gascity-local-doctor-check-configuration
-  gascity-local-doctor-check-configuration?
-  ;; String, required: the bare check name; gc adds the "local:" prefix.
-  (name        gascity-local-doctor-check-configuration-name)
-  ;; String or gexp, required: the check script, relative to the city root.
-  ;; gc refuses to run a script outside the city directory.
-  (script      gascity-local-doctor-check-configuration-script)
-  ;; String: text for the verbose output.  Unset: none.
-  (description gascity-local-doctor-check-configuration-description
-               (default 'unset))
-  ;; String or gexp: the remediation script `gc doctor --fix' runs, relative
-  ;; to the city root.  Unset: the check has no fix.
-  (fix         gascity-local-doctor-check-configuration-fix
-               (default 'unset)))
+(define-configuration gascity-local-doctor-check-configuration
+  (name
+   required-string
+   "The bare check name; gc adds the \"local:\" prefix.")
+  (script
+   required-string-or-gexp
+   "The check script, relative to the city root.  gc refuses to run a script
+outside the city directory.")
+  (description
+   maybe-string
+   "Text for the verbose output.  Unset: none.")
+  (fix
+   maybe-string-or-gexp
+   "The remediation script `gc doctor --fix' runs, relative to the city root.
+Unset: the check has no fix.")
+  (prefix gascity-))
 
-(define (gascity-local-doctor-check-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-local-doctor-check-configuration>."
-  (match-record config <gascity-local-doctor-check-configuration>
-    (name script description fix)
-    (append
-     (gascity-serialize-required-string "name" name)
-     (gascity-serialize-required-string-or-gexp "script" script)
-     (gascity-serialize-maybe-string "description" description)
-     (gascity-serialize-string-or-gexp "fix" fix))))
+(define-gascity-record gascity-local-doctor-check-configuration)
 
 ;; `[doctor]': the settings of `gc doctor'.
-(define-record-type* <gascity-doctor-configuration>
-  gascity-doctor-configuration
-  make-gascity-doctor-configuration
-  gascity-doctor-configuration?
-  ;; String: the size of one rig's worktrees at which doctor warns, as a
-  ;; human size ("10GB", "500MB").  Unset (or unparseable): "10GB".
-  (worktree-rig-warn-size  gascity-doctor-configuration-worktree-rig-warn-size
-                           (default 'unset))
-  ;; String: the size at which doctor reports an error instead.  Unset (or
-  ;; unparseable): "50GB".
-  (worktree-rig-error-size gascity-doctor-configuration-worktree-rig-error-size
-                           (default 'unset))
-  ;; Boolean: report safely prunable nested worktrees as an error instead of
-  ;; a warning; removal still needs `gc doctor --fix'.  Unset: #f.
-  (nested-worktree-prune?  gascity-doctor-configuration-nested-worktree-prune?
-                           (default 'unset))
-  ;; Emitted as `[[doctor.check]]'.
-  (checks                  gascity-doctor-configuration-checks
-                           (default 'unset)))
+(define-configuration gascity-doctor-configuration
+  (worktree-rig-warn-size
+   maybe-string
+   "The size of one rig's worktrees at which doctor warns, as a human size
+(\"10GB\", \"500MB\").  Unset (or unparseable): \"10GB\".")
+  (worktree-rig-error-size
+   maybe-string
+   "The size at which doctor reports an error instead.  Unset (or
+unparseable): \"50GB\".")
+  (nested-worktree-prune?
+   maybe-boolean
+   "Report safely prunable nested worktrees as an error instead of a warning;
+removal still needs `gc doctor --fix'.  Unset: #f.")
+  (checks
+   maybe-list-of-gascity-local-doctor-check-configuration
+   "The city-local checks, emitted as `[[doctor.check]]'.")
+  (prefix gascity-))
 
-(define (gascity-doctor-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-doctor-configuration>."
-  (match-record config <gascity-doctor-configuration>
-    (worktree-rig-warn-size worktree-rig-error-size nested-worktree-prune?
-                            checks)
-    (append
-     (gascity-serialize-maybe-string "worktree_rig_warn_size"
-                                     worktree-rig-warn-size)
-     (gascity-serialize-maybe-string "worktree_rig_error_size"
-                                     worktree-rig-error-size)
-     (gascity-serialize-maybe-boolean "nested_worktree_prune"
-                                      nested-worktree-prune?)
-     (gascity-serialize-subtables
-      "check" checks
-      gascity-local-doctor-check-configuration->toml))))
+(define-gascity-record gascity-doctor-configuration)
 
 
 ;;;
@@ -306,70 +272,47 @@
 ;;;
 
 ;; `[events.rotation]': rotation of the file-backed event log.
-(define-record-type* <gascity-events-rotation-configuration>
-  gascity-events-rotation-configuration
-  make-gascity-events-rotation-configuration
-  gascity-events-rotation-configuration?
-  ;; Tri-state boolean: rotate events.jsonl when it grows past the size
-  ;; threshold.  Unset: #t; an explicit #f turns rotation off.
-  (enabled?               gascity-events-rotation-configuration-enabled?
-                          (default 'unset))
-  ;; Integer: the size of events.jsonl, in bytes, that triggers a rotation.
-  ;; Unset: 268435456 (256 MiB).
-  (max-size-bytes         gascity-events-rotation-configuration-max-size-bytes
-                          (default 'unset))
-  ;; Integer: the number of records between size checks.  Unset: 1024.
+(define-configuration gascity-events-rotation-configuration
+  (enabled?
+   maybe-boolean
+   "Rotate events.jsonl when it grows past the size threshold.  Unset: #t; an
+explicit #f turns rotation off.")
+  (max-size-bytes
+   maybe-integer
+   "The size of events.jsonl, in bytes, that triggers a rotation.  Unset:
+268435456 (256 MiB).")
   (check-interval-records
-   gascity-events-rotation-configuration-check-interval-records
-   (default 'unset))
-  ;; Integer: the seconds between size checks, whatever the record count.
-  ;; Unset: 60.
+   maybe-integer
+   "The number of records between size checks.  Unset: 1024.")
   (check-interval-seconds
-   gascity-events-rotation-configuration-check-interval-seconds
-   (default 'unset))
-  ;; String: a Go duration ("720h") after which an archive is deleted.
-  ;; Unset: archives are kept forever.
+   maybe-integer
+   "The seconds between size checks, whatever the record count.  Unset: 60.")
   (archive-retain-age
-   gascity-events-rotation-configuration-archive-retain-age
-   (default 'unset)))
+   maybe-duration
+   "A Go duration (\"720h\") after which an archive is deleted.  Unset:
+archives are kept forever.")
+  (prefix gascity-))
 
-(define (gascity-events-rotation-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-events-rotation-configuration>."
-  (define record "gascity-events-rotation-configuration")
-  (match-record config <gascity-events-rotation-configuration>
-    (enabled? max-size-bytes check-interval-records check-interval-seconds
-              archive-retain-age)
-    (append
-     (gascity-serialize-maybe-boolean "enabled" enabled?)
-     (gascity-serialize-maybe-integer "max_size_bytes" max-size-bytes)
-     (gascity-serialize-maybe-integer "check_interval_records"
-                                      check-interval-records)
-     (gascity-serialize-maybe-integer "check_interval_seconds"
-                                      check-interval-seconds)
-     (gascity-serialize-duration
-      record "archive_retain_age" archive-retain-age))))
+(define-gascity-record gascity-events-rotation-configuration)
 
 ;; `[events.mirror]': a second copy of the event log outside `.gc', for a log
 ;; shipper that may not enter `.gc'.
-(define-record-type* <gascity-events-mirror-configuration>
-  gascity-events-mirror-configuration
-  make-gascity-events-mirror-configuration
-  gascity-events-mirror-configuration?
-  ;; String: the absolute file name of the mirror, outside the city's `.gc'.
-  ;; Its directory must exist and be writable only by the city's user; gc
-  ;; creates the file only.  Unset: nothing is mirrored.
-  (path           gascity-events-mirror-configuration-path
-                  (default 'unset))
-  ;; String: the octal permission of the mirror file, "0001" to "0777", as a
-  ;; string (a TOML integer does not load).  Unset: "0640".
-  (mode           gascity-events-mirror-configuration-mode
-                  (default 'unset))
-  ;; Integer: the size, in bytes, at which the mirror is renamed to PATH.1
-  ;; and started anew; 0 leaves rotation to an external logrotate.
-  ;; Unset: 104857600 (100 MiB).
-  (max-size-bytes gascity-events-mirror-configuration-max-size-bytes
-                  (default 'unset)))
+(define-configuration gascity-events-mirror-configuration
+  (path
+   maybe-string
+   "The absolute file name of the mirror, outside the city's `.gc'.  Its
+directory must exist and be writable only by the city's user; gc creates the
+file only.  Unset: nothing is mirrored.")
+  (mode
+   maybe-string
+   "The octal permission of the mirror file, \"0001\" to \"0777\", as a string
+(a TOML integer does not load).  Unset: \"0640\".")
+  (max-size-bytes
+   maybe-integer
+   "The size, in bytes, at which the mirror is renamed to PATH.1 and started
+anew; 0 leaves rotation to an external logrotate.  Unset: 104857600 (100 MiB)."
+   (serializer (gascity-integer-serializer #:minimum 0)))
+  (prefix gascity-))
 
 (define (events-mirror-mode? value)
   "Return #t if VALUE is a string gc accepts as the mode of the events mirror:
@@ -379,51 +322,34 @@ octal digits that denote a permission from 0001 to 0777."
        (string-every (string->char-set "01234567") value)
        (<= 1 (string->number value 8) #o777)))
 
-(define (gascity-events-mirror-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-events-mirror-configuration>.  Raise when `mode' is not an octal
-permission string or `max-size-bytes' is negative: gc would skip the mirror
-with a warning."
-  (define record "gascity-events-mirror-configuration")
-  (match-record config <gascity-events-mirror-configuration>
-    (path mode max-size-bytes)
-    (unless (or (eq? mode 'unset) (events-mirror-mode? mode))
+(define (validate-events-mirror config)
+  "Raise when the `mode' of CONFIG is not an octal permission string: gc would
+skip the mirror with a warning."
+  (let ((mode (gascity-events-mirror-configuration-mode config)))
+    (unless (or (toml-unset? mode) (events-mirror-mode? mode))
       (raise (formatted-message
               (G_ "gascity: ~a: field '~a' must be an octal permission \
 string between \"0001\" and \"0777\", got ~s")
-              record "mode" mode)))
-    (gascity-validate-integer
-     record "max_size_bytes" max-size-bytes #:minimum 0)
-    (append
-     (gascity-serialize-maybe-string "path" path)
-     (gascity-serialize-maybe-string "mode" mode)
-     (gascity-serialize-maybe-integer "max_size_bytes" max-size-bytes))))
+              "gascity-events-mirror-configuration" "mode" mode)))))
+
+(define-gascity-record gascity-events-mirror-configuration
+  (validate validate-events-mirror))
 
 ;; `[events]': the events backend.
-(define-record-type* <gascity-events-configuration>
-  gascity-events-configuration
-  make-gascity-events-configuration
-  gascity-events-configuration?
-  ;; String or gexp: the events backend, "fake", "fail" or "exec:SCRIPT".
-  ;; Unset: the file-backed JSONL log.
-  (provider gascity-events-configuration-provider
-            (default 'unset))
-  (rotation gascity-events-configuration-rotation
-            (default 'unset))
-  (mirror   gascity-events-configuration-mirror
-            (default 'unset)))
+(define-configuration gascity-events-configuration
+  (provider
+   maybe-string-or-gexp
+   "The events backend, \"fake\", \"fail\" or \"exec:SCRIPT\".  Unset: the
+file-backed JSONL log.")
+  (rotation
+   maybe-gascity-events-rotation-configuration
+   "The rotation of the file-backed event log, `[events.rotation]'.")
+  (mirror
+   maybe-gascity-events-mirror-configuration
+   "A second copy of the event log, `[events.mirror]'.")
+  (prefix gascity-))
 
-(define (gascity-events-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-events-configuration>."
-  (match-record config <gascity-events-configuration>
-    (provider rotation mirror)
-    (append
-     (gascity-serialize-string-or-gexp "provider" provider)
-     (gascity-serialize-subtable "rotation" rotation
-                                 gascity-events-rotation-configuration->toml)
-     (gascity-serialize-subtable "mirror" mirror
-                                 gascity-events-mirror-configuration->toml))))
+(define-gascity-record gascity-events-configuration)
 
 
 ;;;
@@ -432,15 +358,11 @@ string between \"0001\" and \"0777\", got ~s")
 
 ;; `[formulas]': a legacy table with no supported keys (gc rejects
 ;; `[formulas].dir'), kept so that every Gas City configuration type has a
-;; record.
-(define-record-type* <gascity-formulas-configuration>
-  gascity-formulas-configuration
-  make-gascity-formulas-configuration
-  gascity-formulas-configuration?)
+;; record.  It emits nothing.
+(define-configuration gascity-formulas-configuration
+  (prefix gascity-))
 
-(define (gascity-formulas-configuration->toml config)
-  "Return the empty list: `[formulas]' has no supported key."
-  '())
+(define-gascity-record gascity-formulas-configuration)
 
 
 ;;;
@@ -450,51 +372,33 @@ string between \"0001\" and \"0777\", got ~s")
 ;; `[maintenance.dolt]': the periodic Dolt store maintenance loop.  The loop
 ;; is observe-only: a cycle runs the disk-space pre-flight and records run
 ;; history; it takes no backup and runs no `CALL DOLT_GC()'.
-(define-record-type* <gascity-dolt-maintenance-configuration>
-  gascity-dolt-maintenance-configuration
-  make-gascity-dolt-maintenance-configuration
-  gascity-dolt-maintenance-configuration?
-  ;; Boolean: run the maintenance loop.  Unset: #f (opt-in).
-  (enabled?   gascity-dolt-maintenance-configuration-enabled?
-              (default 'unset))
-  ;; String: the Go duration between runs.  Unset: "168h" (weekly).
-  (interval   gascity-dolt-maintenance-configuration-interval
-              (default 'unset))
-  ;; String: the agent identity to mail on failure ("gascity/mayor").
-  ;; Unset: no alert mail.  Without effect while the loop is observe-only.
-  (alert-to   gascity-dolt-maintenance-configuration-alert-to
-              (default 'unset))
-  ;; String: the Go duration `CALL DOLT_GC()' may take.  Unset: "10m".
-  ;; Without effect while the loop is observe-only.
-  (gc-timeout gascity-dolt-maintenance-configuration-gc-timeout
-              (default 'unset)))
+(define-configuration gascity-dolt-maintenance-configuration
+  (enabled?
+   maybe-boolean
+   "Run the maintenance loop.  Unset: #f (opt-in).")
+  (interval
+   maybe-duration
+   "The Go duration between runs.  Unset: \"168h\" (weekly).")
+  (alert-to
+   maybe-string
+   "The agent identity to mail on failure (\"gascity/mayor\").  Unset: no
+alert mail.  Without effect while the loop is observe-only.")
+  (gc-timeout
+   maybe-duration
+   "The Go duration `CALL DOLT_GC()' may take.  Unset: \"10m\".  Without
+effect while the loop is observe-only.")
+  (prefix gascity-))
 
-(define (gascity-dolt-maintenance-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-dolt-maintenance-configuration>."
-  (define record "gascity-dolt-maintenance-configuration")
-  (match-record config <gascity-dolt-maintenance-configuration>
-    (enabled? interval alert-to gc-timeout)
-    (append
-     (gascity-serialize-maybe-boolean "enabled" enabled?)
-     (gascity-serialize-duration record "interval" interval)
-     (gascity-serialize-maybe-string "alert_to" alert-to)
-     (gascity-serialize-duration record "gc_timeout" gc-timeout))))
+(define-gascity-record gascity-dolt-maintenance-configuration)
 
 ;; `[maintenance]': the periodic store-maintenance sections.
-(define-record-type* <gascity-maintenance-configuration>
-  gascity-maintenance-configuration
-  make-gascity-maintenance-configuration
-  gascity-maintenance-configuration?
-  (dolt gascity-maintenance-configuration-dolt
-        (default 'unset)))
+(define-configuration gascity-maintenance-configuration
+  (dolt
+   maybe-gascity-dolt-maintenance-configuration
+   "The Dolt store maintenance loop, `[maintenance.dolt]'.")
+  (prefix gascity-))
 
-(define (gascity-maintenance-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-maintenance-configuration>."
-  (match-record config <gascity-maintenance-configuration> (dolt)
-    (gascity-serialize-subtable "dolt" dolt
-                                gascity-dolt-maintenance-configuration->toml)))
+(define-gascity-record gascity-maintenance-configuration)
 
 
 ;;;
@@ -504,121 +408,86 @@ string between \"0001\" and \"0777\", got ~s")
 ;; `[[orders.overrides]]': changes to the scheduling fields and the exec
 ;; environment of one scanned order.  Every field but `name' and `rig' is
 ;; presence-aware: unset leaves the order as it was written.
-(define-record-type* <gascity-order-override-configuration>
-  gascity-order-override-configuration
-  make-gascity-order-override-configuration
-  gascity-order-override-configuration?
-  ;; String, required: the name of the order to change.
-  (name          gascity-order-override-configuration-name)
-  ;; String: the rig whose order to change.  Unset: the city-level order.
-  (rig           gascity-order-override-configuration-rig
-                 (default 'unset))
-  ;; Tri-state boolean: whether the order is active.
-  (enabled?      gascity-order-override-configuration-enabled?
-                 (default 'unset))
-  ;; String: the trigger type ("cooldown", "cron", "condition", "event",
-  ;; ...).
-  (trigger       gascity-order-override-configuration-trigger
-                 (default 'unset))
-  ;; String: the deprecated alias of `trigger', read only when `trigger' is
-  ;; unset.  Prefer `trigger'.
-  (gate          gascity-order-override-configuration-gate
-                 (default 'unset))
-  ;; String: the cooldown interval, a Go duration.
-  (interval      gascity-order-override-configuration-interval
-                 (default 'unset))
-  ;; String: the cron expression.
-  (schedule      gascity-order-override-configuration-schedule
-                 (default 'unset))
-  ;; String or gexp: the check command of a condition trigger.
-  (check         gascity-order-override-configuration-check
-                 (default 'unset))
-  ;; String: the event type of an event trigger.
-  (on            gascity-order-override-configuration-on
-                 (default 'unset))
-  ;; String: the target session configuration.
-  (pool          gascity-order-override-configuration-pool
-                 (default 'unset))
-  ;; String: the per-order dispatch timeout, a Go duration.
-  (timeout       gascity-order-override-configuration-timeout
-                 (default 'unset))
-  ;; String: the deadline of the check command, a Go duration.
-  (check-timeout gascity-order-override-configuration-check-timeout
-                 (default 'unset))
-  ;; Tri-state boolean: whether the dispatch is safe to repeat (an
-  ;; idempotent order fails open when the open-work gate times out).
-  (idempotent?   gascity-order-override-configuration-idempotent?
-                 (default 'unset))
-  ;; Alist of strings: environment variables added to, or replaced in, the
-  ;; environment of an exec order.  Unset: none.
-  (env           gascity-order-override-configuration-env
-                 (default 'unset)))
+(define-configuration gascity-order-override-configuration
+  (name
+   required-string
+   "The name of the order to change.")
+  (rig
+   maybe-string
+   "The rig whose order to change.  Unset: the city-level order.")
+  (enabled?
+   maybe-boolean
+   "Whether the order is active.")
+  (trigger
+   maybe-string
+   "The trigger type (\"cooldown\", \"cron\", \"condition\", \"event\", ...).")
+  (gate
+   maybe-string
+   "The deprecated alias of `trigger', read only when `trigger' is unset.
+Prefer `trigger'.")
+  (interval
+   maybe-duration
+   "The cooldown interval, a Go duration.")
+  (schedule
+   maybe-string
+   "The cron expression.")
+  (check
+   maybe-string-or-gexp
+   "The check command of a condition trigger.")
+  (on
+   maybe-string
+   "The event type of an event trigger.")
+  (pool
+   maybe-string
+   "The target session configuration.")
+  (timeout
+   maybe-duration
+   "The per-order dispatch timeout, a Go duration.")
+  (check-timeout
+   maybe-duration
+   "The deadline of the check command, a Go duration.")
+  (idempotent?
+   maybe-boolean
+   "Whether the dispatch is safe to repeat (an idempotent order fails open
+when the open-work gate times out).")
+  (env
+   maybe-string-map
+   "Environment variables added to, or replaced in, the environment of an
+exec order.  Unset: none.")
+  (prefix gascity-))
 
-(define (gascity-order-override-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-order-override-configuration>."
-  (define record "gascity-order-override-configuration")
-  (match-record config <gascity-order-override-configuration>
-    (name rig enabled? trigger gate interval schedule check on pool timeout
-          check-timeout idempotent? env)
-    (append
-     (gascity-serialize-required-string "name" name)
-     (gascity-serialize-maybe-string "rig" rig)
-     (gascity-serialize-maybe-boolean "enabled" enabled?)
-     (gascity-serialize-maybe-string "trigger" trigger)
-     (gascity-serialize-maybe-string "gate" gate)
-     (gascity-serialize-duration record "interval" interval)
-     (gascity-serialize-maybe-string "schedule" schedule)
-     (gascity-serialize-string-or-gexp "check" check)
-     (gascity-serialize-maybe-string "on" on)
-     (gascity-serialize-maybe-string "pool" pool)
-     (gascity-serialize-duration record "timeout" timeout)
-     (gascity-serialize-duration record "check_timeout" check-timeout)
-     (gascity-serialize-maybe-boolean "idempotent" idempotent?)
-     (gascity-serialize-string-map "env" env))))
+(define-gascity-record gascity-order-override-configuration)
 
 ;; `[orders]': settings for the orders gc discovers in the `orders/'
 ;; directories of the packs, the city and the rigs.
-(define-record-type* <gascity-orders-configuration>
-  gascity-orders-configuration
-  make-gascity-orders-configuration
-  gascity-orders-configuration?
-  ;; List of strings: the names of orders to leave out of the scan.
-  ;; Unset: none.
-  (skip                    gascity-orders-configuration-skip
-                           (default 'unset))
-  ;; String: a hard cap on every order's dispatch timeout, a Go duration
-  ;; ("60s").  Unset: uncapped.
-  (max-timeout             gascity-orders-configuration-max-timeout
-                           (default 'unset))
-  ;; Integer: how many clock-driven orders (cooldown, cron, event) one pass
-  ;; dispatches.  Unset (or not positive): 4.
-  (max-dispatches-per-tick gascity-orders-configuration-max-dispatches-per-tick
-                           (default 'unset))
-  (overrides               gascity-orders-configuration-overrides
-                           (default 'unset)))
+(define-configuration gascity-orders-configuration
+  (skip
+   maybe-list-of-strings
+   "The names of orders to leave out of the scan.  Unset: none.")
+  (max-timeout
+   maybe-duration
+   "A hard cap on every order's dispatch timeout, a Go duration (\"60s\").
+Unset: uncapped.")
+  (max-dispatches-per-tick
+   maybe-integer
+   "How many clock-driven orders (cooldown, cron, event) one pass dispatches.
+Unset (or not positive): 4.")
+  (overrides
+   maybe-list-of-gascity-order-override-configuration
+   "Changes to scanned orders, emitted as `[[orders.overrides]]'.")
+  (prefix gascity-))
 
-(define (gascity-orders-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-orders-configuration>."
-  (define record "gascity-orders-configuration")
-  (match-record config <gascity-orders-configuration>
-    (skip max-timeout max-dispatches-per-tick overrides)
-    (append
-     (gascity-serialize-list-of-strings "skip" skip)
-     (gascity-serialize-duration record "max_timeout" max-timeout)
-     (gascity-serialize-maybe-integer "max_dispatches_per_tick"
-                                      max-dispatches-per-tick)
-     (gascity-serialize-subtables "overrides" overrides
-                                  gascity-order-override-configuration->toml))))
+(define-gascity-record gascity-orders-configuration)
 
 
 ;;;
 ;;; Ops.
 ;;;
 
-(define %ops-modes
-  '("off" "auto" "require"))
+;; An operation-journal gate: "off" (record nothing), "auto" (record where
+;; the sessions store can, warn where it cannot) or "require" (refuse a
+;; request that cannot be recorded).
+(define-gascity-enumeration gascity-ops-mode ("off" "auto" "require"))
 
 (define %ops-authoritative-kinds
   ;; The op kinds the conversation lane can execute.
@@ -626,161 +495,119 @@ string between \"0001\" and \"0777\", got ~s")
 
 ;; `[ops]': the operation-journal gates, which record the requests a session
 ;; receives as ops, and `authoritative', the conversation lane's switch.  A
-;; gate is "off" (record nothing), "auto" (record where the sessions store
-;; can, warn where it cannot) or "require" (refuse a request that cannot be
-;; recorded).  A change takes effect at the next process start.
-(define-record-type* <gascity-ops-configuration>
-  gascity-ops-configuration
-  make-gascity-ops-configuration
-  gascity-ops-configuration?
-  ;; String, "off", "auto" or "require": record message deliveries.  Unset:
-  ;; record only over a SQLite sessions store, quietly unrecorded elsewhere.
-  (content       gascity-ops-configuration-content
-                 (default 'unset))
-  ;; String, "off", "auto" or "require": record interrupt and respond
-  ;; requests.  Unset: as for `content'.
-  (control       gascity-ops-configuration-control
-                 (default 'unset))
-  ;; String, "off", "auto" or "require": record wake, suspend, reset, kill
-  ;; and close requests.  Unset: as for `content'.
-  (lifecycle     gascity-ops-configuration-lifecycle
-                 (default 'unset))
-  ;; List of strings among "message", "interrupt" and "respond": the op
-  ;; kinds the conversation lane executes instead of their legacy path.  An
-  ;; explicit empty list is emitted and keeps legacy delivery.  Unset: all
-  ;; three on a city whose SQLite sessions store applies guarded batches,
-  ;; none elsewhere.
-  (authoritative gascity-ops-configuration-authoritative
-                 (default 'unset)))
+;; change takes effect at the next process start.
+(define-configuration gascity-ops-configuration
+  (content
+   maybe-gascity-ops-mode
+   "\"off\", \"auto\" or \"require\": record message deliveries.  Unset:
+record only over a SQLite sessions store, quietly unrecorded elsewhere.")
+  (control
+   maybe-gascity-ops-mode
+   "\"off\", \"auto\" or \"require\": record interrupt and respond requests.
+Unset: as for `content'.")
+  (lifecycle
+   maybe-gascity-ops-mode
+   "\"off\", \"auto\" or \"require\": record wake, suspend, reset, kill and
+close requests.  Unset: as for `content'.")
+  (authoritative
+   maybe-list-of-strings
+   "The op kinds among \"message\", \"interrupt\" and \"respond\" that the
+conversation lane executes instead of their legacy path.  An explicit empty
+list is emitted and keeps legacy delivery.  Unset: all three on a city whose
+SQLite sessions store applies guarded batches, none elsewhere."
+   (serializer (gascity-enum-list-serializer %ops-authoritative-kinds)))
+  (prefix gascity-))
 
-(define (gascity-ops-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-ops-configuration>.  Raise when a gate is not \"off\", \"auto\" or
-\"require\", or when `authoritative' lists an unknown kind or a kind twice."
-  (define record "gascity-ops-configuration")
-  (match-record config <gascity-ops-configuration>
-    (content control lifecycle authoritative)
-    (gascity-validate-enum record "content" content %ops-modes)
-    (gascity-validate-enum record "control" control %ops-modes)
-    (gascity-validate-enum record "lifecycle" lifecycle %ops-modes)
-    (gascity-validate-enum-list record "authoritative" authoritative
-                                %ops-authoritative-kinds)
-    (append
-     (gascity-serialize-maybe-string "content" content)
-     (gascity-serialize-maybe-string "control" control)
-     (gascity-serialize-maybe-string "lifecycle" lifecycle)
-     (gascity-serialize-list-of-strings "authoritative" authoritative))))
+(define-gascity-record gascity-ops-configuration)
 
 
 ;;;
 ;;; GitHub.
 ;;;
 
-(define %github-merge-queue-policies
-  '("ignore" "observe" "repair"))
+;; What to do with merge-queue signals.
+(define-gascity-enumeration gascity-merge-queue-policy
+  ("ignore" "observe" "repair"))
 
 ;; `[[github.pr_monitor]]': how the pull requests of one repository and set
 ;; of base branches are monitored, and where repair work goes when a pull
 ;; request is not ready.
-(define-record-type* <gascity-github-pr-monitor-configuration>
-  gascity-github-pr-monitor-configuration
-  make-gascity-github-pr-monitor-configuration
-  gascity-github-pr-monitor-configuration?
-  ;; String, required: the monitor's stable identity, used by patches and
-  ;; diagnostics; unique in the city.
-  (name               gascity-github-pr-monitor-configuration-name)
-  ;; String, required: the GitHub repository owner or organization.
-  (owner              gascity-github-pr-monitor-configuration-owner)
-  ;; String, required: the GitHub repository name.
-  (repo               gascity-github-pr-monitor-configuration-repo)
-  ;; Non-empty list of strings, required: the base branches the monitor
-  ;; owns.
-  (base-branches      gascity-github-pr-monitor-configuration-base-branches)
-  ;; String, required: the name of the declared rig that owns repair work
-  ;; for the repository.
-  (rig                gascity-github-pr-monitor-configuration-rig)
-  ;; List of strings: the GitHub logins whose pull requests the monitor acts
-  ;; on, matched exactly.  Unset: every open pull request.
-  (authors            gascity-github-pr-monitor-configuration-authors
-                      (default 'unset))
-  ;; List of strings: the session or mail recipients of readiness
-  ;; notifications.  Unset: none.
-  (notify             gascity-github-pr-monitor-configuration-notify
-                      (default 'unset))
-  ;; String, required: the route target for repair work.
-  (repair-route       gascity-github-pr-monitor-configuration-repair-route)
-  ;; String: the formula attached to repair beads.
-  ;; Unset: "mol-polecat-work".
-  (repair-workflow    gascity-github-pr-monitor-configuration-repair-workflow
-                      (default 'unset))
-  ;; String: the NAME of the environment variable that holds the webhook
-  ;; HMAC secret, never the secret itself.  Unset: no webhook secret.
-  (webhook-secret-env gascity-github-pr-monitor-configuration-webhook-secret-env
-                      (default 'unset))
-  ;; String: a stable key that identifies the webhook secret across
-  ;; rotations.  Unset: the value of `webhook-secret-env'.
-  (webhook-secret-key gascity-github-pr-monitor-configuration-webhook-secret-key
-                      (default 'unset))
-  ;; String: a positive Go duration that turns on polling and backfill at
-  ;; that cadence.  Unset: no polling.
-  (poll-interval      gascity-github-pr-monitor-configuration-poll-interval
-                      (default 'unset))
-  ;; String, "ignore", "observe" or "repair": what to do with merge-queue
-  ;; signals.  Unset: "observe".
-  (merge-queue        gascity-github-pr-monitor-configuration-merge-queue
-                      (default 'unset)))
+(define-configuration gascity-github-pr-monitor-configuration
+  (name
+   required-string
+   "The monitor's stable identity, used by patches and diagnostics; unique in
+the city.")
+  (owner
+   required-string
+   "The GitHub repository owner or organization.")
+  (repo
+   required-string
+   "The GitHub repository name.")
+  (base-branches
+   list-of-strings
+   "The base branches the monitor owns; at least one.")
+  (rig
+   required-string
+   "The name of the declared rig that owns repair work for the repository.")
+  (authors
+   maybe-list-of-strings
+   "The GitHub logins whose pull requests the monitor acts on, matched
+exactly.  Unset: every open pull request.")
+  (notify
+   maybe-list-of-strings
+   "The session or mail recipients of readiness notifications.  Unset: none.")
+  (repair-route
+   required-string
+   "The route target for repair work.")
+  (repair-workflow
+   maybe-string
+   "The formula attached to repair beads.  Unset: \"mol-polecat-work\".")
+  (webhook-secret-env
+   maybe-string
+   "The NAME of the environment variable that holds the webhook HMAC secret,
+never the secret itself.  Unset: no webhook secret."
+   (serializer (gascity-environment-variable-name-serializer)))
+  (webhook-secret-key
+   maybe-string
+   "A stable key that identifies the webhook secret across rotations.  Unset:
+the value of `webhook-secret-env'.")
+  (poll-interval
+   maybe-string
+   "A positive Go duration that turns on polling and backfill at that
+cadence.  Unset: no polling."
+   (serializer (gascity-duration-serializer #:sign 'positive)))
+  (merge-queue
+   maybe-gascity-merge-queue-policy
+   "\"ignore\", \"observe\" or \"repair\": what to do with merge-queue
+signals.  Unset: \"observe\".")
+  (prefix gascity-))
 
-(define (gascity-github-pr-monitor-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-github-pr-monitor-configuration>.  Raise when `base-branches' is not
-a non-empty list, `webhook-secret-env' is not an environment variable name or
-`merge-queue' is not one of its values."
-  (define record "gascity-github-pr-monitor-configuration")
-  (match-record config <gascity-github-pr-monitor-configuration>
-    (name owner repo base-branches rig authors notify repair-route
-          repair-workflow webhook-secret-env webhook-secret-key poll-interval
-          merge-queue)
-    (unless (and (pair? base-branches) (list? base-branches))
+(define (validate-github-pr-monitor config)
+  "Raise when the `base-branches' of CONFIG is empty."
+  (let ((base-branches
+         (gascity-github-pr-monitor-configuration-base-branches config)))
+    (unless (pair? base-branches)
       (raise (formatted-message
               (G_ "gascity: ~a: field '~a' must be a non-empty list of \
 branch names, got ~s")
-              record "base_branches" base-branches)))
-    (gascity-validate-environment-variable-name
-     record "webhook_secret_env" webhook-secret-env)
-    (gascity-validate-enum record "merge_queue" merge-queue
-                          %github-merge-queue-policies)
-    (append
-     (gascity-serialize-required-string "name" name)
-     (gascity-serialize-required-string "owner" owner)
-     (gascity-serialize-required-string "repo" repo)
-     (gascity-serialize-list-of-strings "base_branches" base-branches)
-     (gascity-serialize-required-string "rig" rig)
-     (gascity-serialize-list-of-strings "authors" authors)
-     (gascity-serialize-list-of-strings "notify" notify)
-     (gascity-serialize-required-string "repair_route" repair-route)
-     (gascity-serialize-maybe-string "repair_workflow" repair-workflow)
-     (gascity-serialize-maybe-string "webhook_secret_env" webhook-secret-env)
-     (gascity-serialize-maybe-string "webhook_secret_key" webhook-secret-key)
-     (gascity-serialize-duration
-      record "poll_interval" poll-interval #:sign 'positive)
-     (gascity-serialize-maybe-string "merge_queue" merge-queue))))
+              "gascity-github-pr-monitor-configuration" "base_branches"
+              base-branches)))))
+
+(define-gascity-record gascity-github-pr-monitor-configuration
+  (validate validate-github-pr-monitor))
 
 ;; `[github]': the GitHub-facing repository monitors.
-(define-record-type* <gascity-github-configuration>
-  gascity-github-configuration
-  make-gascity-github-configuration
-  gascity-github-configuration?
-  ;; Emitted as `[[github.pr_monitor]]'.
-  (pr-monitors gascity-github-configuration-pr-monitors
-               (default 'unset)))
+(define-configuration gascity-github-configuration
+  (pr-monitors
+   maybe-list-of-gascity-github-pr-monitor-configuration
+   "The monitors, emitted as `[[github.pr_monitor]]'; their names are
+distinct.")
+  (prefix gascity-))
 
-(define (gascity-github-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-github-configuration>.  Raise when two monitors have the same
-name."
-  (define record "gascity-github-configuration")
-  (match-record config <gascity-github-configuration> (pr-monitors)
-    (unless (eq? pr-monitors 'unset)
+(define (validate-github config)
+  "Raise when two monitors of CONFIG have the same name."
+  (let ((pr-monitors (gascity-github-configuration-pr-monitors config)))
+    (when (gascity-set? pr-monitors)
       (let loop ((names (map gascity-github-pr-monitor-configuration-name
                              pr-monitors)))
         (unless (null? names)
@@ -788,99 +615,63 @@ name."
             (raise (formatted-message
                     (G_ "gascity: ~a: field ~a declares the monitor ~s \
 more than once")
-                    record (gascity-key-description "pr_monitor")
+                    "gascity-github-configuration"
+                    (gascity-key-description "pr_monitor")
                     (car names))))
-          (loop (cdr names)))))
-    (gascity-serialize-subtables
-     "pr_monitor" pr-monitors
-     gascity-github-pr-monitor-configuration->toml)))
+          (loop (cdr names)))))))
+
+(define-gascity-record gascity-github-configuration
+  (validate validate-github))
 
 ;; `[[patches.github_pr_monitor]]': changes to the monitor called `name'.
 ;; Every other field is presence-aware: unset leaves the monitor's value as it
 ;; is, and a list that is set, the empty list included, replaces it.
-(define-record-type* <gascity-github-pr-monitor-patch-configuration>
-  gascity-github-pr-monitor-patch-configuration
-  make-gascity-github-pr-monitor-patch-configuration
-  gascity-github-pr-monitor-patch-configuration?
-  ;; String, required: the name of the monitor to patch.
-  (name               gascity-github-pr-monitor-patch-configuration-name)
-  ;; String: the GitHub repository owner or organization.
-  (owner              gascity-github-pr-monitor-patch-configuration-owner
-                      (default 'unset))
-  ;; String: the GitHub repository name.
-  (repo               gascity-github-pr-monitor-patch-configuration-repo
-                      (default 'unset))
-  ;; List of strings: replaces the base branches.  An empty list clears them,
-  ;; which gc rejects unless another patch fills them.
+(define-configuration gascity-github-pr-monitor-patch-configuration
+  (name
+   required-string
+   "The name of the monitor to patch.")
+  (owner
+   maybe-string
+   "The GitHub repository owner or organization.")
+  (repo
+   maybe-string
+   "The GitHub repository name.")
   (base-branches
-   gascity-github-pr-monitor-patch-configuration-base-branches
-   (default 'unset))
-  ;; String: the owning rig.
-  (rig                gascity-github-pr-monitor-patch-configuration-rig
-                      (default 'unset))
-  ;; List of strings: replaces the notification recipients; an empty list
-  ;; clears them.
-  (notify             gascity-github-pr-monitor-patch-configuration-notify
-                      (default 'unset))
-  ;; List of strings: recipients appended after `notify' is applied.
-  ;; Unset: none.
+   maybe-list-of-strings
+   "Replaces the base branches.  An empty list clears them, which gc rejects
+unless another patch fills them.")
+  (rig
+   maybe-string
+   "The owning rig.")
+  (notify
+   maybe-list-of-strings
+   "Replaces the notification recipients; an empty list clears them.")
   (notify-append
-   gascity-github-pr-monitor-patch-configuration-notify-append
-   (default 'unset))
-  ;; String: the route target for repair work.
+   maybe-list-of-strings
+   "Recipients appended after `notify' is applied.  Unset: none.")
   (repair-route
-   gascity-github-pr-monitor-patch-configuration-repair-route
-   (default 'unset))
-  ;; String: the formula attached to repair beads.
+   maybe-string
+   "The route target for repair work.")
   (repair-workflow
-   gascity-github-pr-monitor-patch-configuration-repair-workflow
-   (default 'unset))
-  ;; String: the NAME of the environment variable that holds the webhook
-  ;; secret, never the secret itself.
+   maybe-string
+   "The formula attached to repair beads.")
   (webhook-secret-env
-   gascity-github-pr-monitor-patch-configuration-webhook-secret-env
-   (default 'unset))
-  ;; String: the stable webhook secret key.
+   maybe-string
+   "The NAME of the environment variable that holds the webhook secret, never
+the secret itself."
+   (serializer (gascity-environment-variable-name-serializer)))
   (webhook-secret-key
-   gascity-github-pr-monitor-patch-configuration-webhook-secret-key
-   (default 'unset))
-  ;; String: the polling cadence, a Go duration.
+   maybe-string
+   "The stable webhook secret key.")
   (poll-interval
-   gascity-github-pr-monitor-patch-configuration-poll-interval
-   (default 'unset))
-  ;; String, "ignore", "observe" or "repair": merge-queue signal handling.
+   maybe-string
+   "The polling cadence, a positive Go duration."
+   (serializer (gascity-duration-serializer #:sign 'positive)))
   (merge-queue
-   gascity-github-pr-monitor-patch-configuration-merge-queue
-   (default 'unset)))
+   maybe-gascity-merge-queue-policy
+   "\"ignore\", \"observe\" or \"repair\": merge-queue signal handling.")
+  (prefix gascity-))
 
-(define (gascity-github-pr-monitor-patch-configuration->toml config)
-  "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-github-pr-monitor-patch-configuration>.  Raise when
-`webhook-secret-env' is not an environment variable name or `merge-queue' is
-not one of its values."
-  (define record "gascity-github-pr-monitor-patch-configuration")
-  (match-record config <gascity-github-pr-monitor-patch-configuration>
-    (name owner repo base-branches rig notify notify-append repair-route
-          repair-workflow webhook-secret-env webhook-secret-key poll-interval
-          merge-queue)
-    (gascity-validate-environment-variable-name
-     record "webhook_secret_env" webhook-secret-env)
-    (gascity-validate-enum record "merge_queue" merge-queue
-                          %github-merge-queue-policies)
-    (append
-     (gascity-serialize-required-string "name" name)
-     (gascity-serialize-maybe-string "owner" owner)
-     (gascity-serialize-maybe-string "repo" repo)
-     (gascity-serialize-list-of-strings "base_branches" base-branches)
-     (gascity-serialize-maybe-string "rig" rig)
-     (gascity-serialize-list-of-strings "notify" notify)
-     (gascity-serialize-list-of-strings "notify_append" notify-append)
-     (gascity-serialize-maybe-string "repair_route" repair-route)
-     (gascity-serialize-maybe-string "repair_workflow" repair-workflow)
-     (gascity-serialize-maybe-string "webhook_secret_env" webhook-secret-env)
-     (gascity-serialize-maybe-string "webhook_secret_key" webhook-secret-key)
-     (gascity-serialize-duration
-      record "poll_interval" poll-interval #:sign 'positive)
-     (gascity-serialize-maybe-string "merge_queue" merge-queue))))
+(define-gascity-record gascity-github-pr-monitor-patch-configuration)
 
 ;;; operations.scm ends here

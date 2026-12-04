@@ -38,22 +38,27 @@ SUFFIXES = .scm .go
 # Gas City module also depends on the modules it imports.
 gascity_dir = modules/r0man/guix/services/gascity
 
-$(gascity_dir)/fields.go: modules/r0man/guix/toml.scm
+toml_sources = \
+  modules/r0man/guix/toml.scm modules/r0man/guix/toml/configuration.scm
+
+modules/r0man/guix/toml/configuration.go: modules/r0man/guix/toml.scm
+
+$(gascity_dir)/fields.go: $(toml_sources)
 
 $(gascity_dir)/records/operations.go $(gascity_dir)/records/services.go: \
-  modules/r0man/guix/toml.scm $(gascity_dir)/fields.scm
+  $(toml_sources) $(gascity_dir)/fields.scm
 
 $(gascity_dir)/records.go: \
-  modules/r0man/guix/toml.scm $(gascity_dir)/fields.scm \
+  $(toml_sources) $(gascity_dir)/fields.scm \
   $(gascity_dir)/records/operations.scm
 
 modules/r0man/guix/services/gascity.go: \
-  modules/r0man/guix/toml.scm $(gascity_dir)/fields.scm \
+  $(toml_sources) $(gascity_dir)/fields.scm \
   $(gascity_dir)/records.scm $(gascity_dir)/records/operations.scm \
   $(gascity_dir)/records/services.scm $(gascity_dir)/script.scm
 
 modules/r0man/guix/home/services/gascity.go: \
-  modules/r0man/guix/services/gascity.scm modules/r0man/guix/toml.scm \
+  modules/r0man/guix/services/gascity.scm $(toml_sources) \
   $(gascity_dir)/fields.scm $(gascity_dir)/records.scm \
   $(gascity_dir)/records/operations.scm $(gascity_dir)/records/services.scm \
   $(gascity_dir)/script.scm
@@ -99,7 +104,8 @@ SOURCES = \
   modules/r0man/guix/services/github-actions-vm-mint.scm \
   modules/r0man/guix/services/github-app-token.scm \
   modules/r0man/guix/services/github-token.scm \
-  modules/r0man/guix/toml.scm
+  modules/r0man/guix/toml.scm \
+  modules/r0man/guix/toml/configuration.scm
 
 # Regular, fast SRFI-64 tests — run by `make check`.
 UNIT_TESTS = \
@@ -119,8 +125,9 @@ UNIT_TESTS = \
   tests/r0man/guix/services/gascity/records.scm \
   tests/r0man/guix/services/gascity/records/operations.scm \
   tests/r0man/guix/services/gascity/records/services.scm \
-  tests/r0man/guix/services/gascity/toml.scm \
-  tests/r0man/guix/services/smoke.scm
+  tests/r0man/guix/services/smoke.scm \
+  tests/r0man/guix/toml.scm \
+  tests/r0man/guix/toml/configuration.scm
 
 # VM-based tests — run by `make check-system`.  Each file is loaded by
 # build-aux/run-system-tests.scm, and every `system-test' object it
@@ -163,11 +170,14 @@ EXTRA_DIST =					\
   tests/r0man/guix/services/gascity/home-system-container.scm	\
   tests/r0man/guix/services/gascity/parity-home.scm	\
   tests/r0man/guix/services/gascity/test-support.scm	\
+  tests/r0man/guix/toml/support.scm			\
   scripts/gascity/demo-lib.sh			\
   scripts/gascity/home-container			\
   scripts/gascity/system-container		\
   scripts/github-actions-vm-smoke-test		\
   docs/gascity-service.org				\
+  docs/toml.org						\
+  build-aux/update-gascity-field-reference.scm		\
   docs/reference/schema/city-schema.json		\
   docs/reference/schema/pack-schema.json		\
   pre-inst-env.in				\

@@ -19,28 +19,47 @@
 
 ;;; Commentary:
 ;;;
-;;; Field value conventions, serializer helpers and validators shared by the
-;;; Gas City configuration records, plus the `extra-config' merge and the
-;;; literal-secret guard.  Each record has a `->toml' procedure that returns
-;;; the ordered TOML IR nodes of its body (see `(r0man guix toml)'), built by
-;;; appending what the helpers here return.
+;;; What the Gas City configuration records share: the conventions of the
+;;; service, the serializers `define-configuration' looks for under the
+;;; `gascity-' prefix, validators, Go durations and the literal-secret guard.
+;;; The serializers and the `extra-config' merge are those of
+;;; `(r0man guix toml configuration)', called with these conventions.
+;;;
+;;; A record is declared with `define-configuration' and `(prefix gascity-)',
+;;; followed by `define-gascity-record', which defines its `->toml' procedure
+;;; (the ordered TOML nodes of its body, see `(r0man guix toml)') and the
+;;; field types that let another record hold it:
+;;;
+;;;   (define-configuration gascity-foo-configuration
+;;;     (name     required-string "The name.")
+;;;     (interval maybe-duration "How often, a Go duration.")
+;;;     (mode     maybe-string "\"a\" or \"b\"."
+;;;               (serializer (gascity-enum-serializer '("a" "b"))))
+;;;     (prefix gascity-))
+;;;
+;;;   (define-gascity-record gascity-foo-configuration
+;;;     (validate validate-foo))        ;optional: rules across fields
 ;;;
 ;;; Conventions:
 ;;;
 ;;;   - a field name is the TOML key with `_' replaced by `-'; an array of
 ;;;     tables spelled in the singular (`[[agent]]') is a plural field
-;;;     (`agents');
+;;;     (`agents'), see `%gascity-keys';
 ;;;   - fields are declared, and emitted, in the order of gc's Go structs;
-;;;   - an optional field defaults to `unset' and then emits nothing, so gc
-;;;     applies its own default; a field without a default is required;
+;;;   - an optional field has a `maybe-' type and no default: it is unset and
+;;;     emits nothing, so gc applies its own default.  The symbol `unset' is
+;;;     accepted for an unset value too.  A field of another type without a
+;;;     default is required;
 ;;;   - a boolean field ends in `?', except `formula-v2',
 ;;;     `emits-permission-warning' and `inject-assigned-skills';
-;;;   - a string that may embed a store path may also be a gexp;
+;;;   - a string that may embed a store path has a `-or-gexp' type and may
+;;;     also be a gexp or a file-like object;
 ;;;   - a string map is an alist `(("K" . "v") ...)', emitted as an inline
 ;;;     table;
 ;;;   - a nested table is a record, a list of records is an array of tables,
 ;;;     and an alist of `(NAME . record)' pairs is a table of named subtables;
-;;;   - `->toml' rejects what gc would reject (closed value sets, ranges,
+;;;   - a value of the wrong type is refused when the record is built; the
+;;;     serializers reject what gc would reject (closed value sets, ranges,
 ;;;     durations, required values) so that mistakes fail when the system or
 ;;;     home is built rather than when the city starts.
 ;;;
@@ -52,9 +71,40 @@
   #:use-module (guix gexp)
   #:use-module (guix i18n)
   #:use-module (r0man guix toml)
+  #:use-module (r0man guix toml configuration)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-34)
-  #:export (gascity-call-with-context
+  #:re-export (toml-unset?
+               list-of-strings?
+               required-string?
+               maybe-string?
+               string-or-gexp?
+               required-string-or-gexp?
+               maybe-string-or-gexp?
+               maybe-boolean?
+               maybe-integer?
+               maybe-real?
+               maybe-list-of-strings?
+               list-of-strings-or-gexps?
+               maybe-list-of-strings-or-gexps?
+               list-of-string-lists?
+               maybe-list-of-string-lists?
+               string-map?
+               maybe-string-map?
+               toml-extra-config?
+               serialize-toml-configuration)
+  #:export (gascity-conventions
+            define-gascity-record
+            define-gascity-enumeration
+            gascity-enum-serializer
+            gascity-enum-list-serializer
+            gascity-integer-serializer
+            gascity-duration-serializer
+            gascity-environment-variable-name-serializer
+            gascity-field-serializer
+            maybe-duration?
+            gascity-serialize-maybe-duration
+            gascity-call-with-context
             gascity-key-description
 
             gascity-serialize-string
@@ -62,6 +112,7 @@
             gascity-serialize-required-string-or-gexp
             gascity-serialize-maybe-string
             gascity-serialize-string-or-gexp
+            gascity-serialize-maybe-string-or-gexp
             gascity-serialize-boolean
             gascity-serialize-maybe-boolean
             gascity-serialize-integer
@@ -69,7 +120,13 @@
             gascity-serialize-real
             gascity-serialize-maybe-real
             gascity-serialize-list-of-strings
+            gascity-serialize-maybe-list-of-strings
+            gascity-serialize-list-of-strings-or-gexps
+            gascity-serialize-maybe-list-of-strings-or-gexps
             gascity-serialize-string-map
+            gascity-serialize-maybe-string-map
+            gascity-serialize-maybe-list-of-string-lists
+            gascity-serialize-toml-extra-config
             gascity-serialize-subtable
             gascity-serialize-subtables
             gascity-serialize-alist-subtables
@@ -91,9 +148,6 @@
             gascity-validate-environment-variable-name
             gascity-validate-duration
 
-            gascity-serialize-enum
-            gascity-serialize-bounded-integer
-            gascity-serialize-duration
 
             gascity-merge-extra-config
 
@@ -105,296 +159,60 @@
 ;;; Serializer helpers.
 ;;;
 
-;; Each helper returns the list of TOML nodes for one field, empty when the
-;; field is `unset'.
+;; The serializers, the error context and the `extra-config' merge are the
+;; generic ones of `(r0man guix toml configuration)', called with this
+;; service's conventions: its name in front of every error message, the
+;; record fields behind the keys that are not spelled like them, and the
+;; fields that name an element of an array of tables.
 
-(define (gascity-serialize-string key value)
-  "Return a field node for KEY with the string VALUE.  Raise unless VALUE is a
-string."
-  (unless (string? value)
-    (raise (formatted-message
-            (G_ "gascity: field '~a' must be a string, got ~s")
-            key value)))
-  (list (toml-field key value)))
+(define %gascity-keys
+  ;; The TOML keys that are not the name of their record field with `_' for
+  ;; `-' and without a trailing `?': an array of tables that gc spells in
+  ;; the singular is a plural field.
+  '((agents . "agent")
+    (named-sessions . "named_session")
+    (services . "service")
+    (webhooks . "webhook")
+    (rules . "rule")
+    (checks . "check")
+    (pr-monitors . "pr_monitor")
+    (github-pr-monitors . "github_pr_monitor")
+    (default-routes . "default_route")
+    (jwt-policies . "jwt_policy")
+    ((gascity-webhook-rate-limit-configuration . overrides) . "override")
+    ;; The city has both the `[[webhook]]' array and the `[webhooks]' policy.
+    ((gascity-city-configuration . webhook-policy) . "webhooks")
+    (replace? . "_replace")))
 
-(define (gascity-serialize-required-string key value)
-  "Return a field node for KEY with the string VALUE.  Raise unless VALUE is a
-string that is not blank: the key is one gc requires."
-  (unless (and (string? value)
-               (not (string-null? (string-trim-both value))))
-    (raise (formatted-message
-            (G_ "gascity: field '~a' is required and must be a non-empty \
-string, got ~s")
-            key value)))
-  (list (toml-field key value)))
+(define gascity-conventions
+  (toml-conventions
+   #:name "gascity"
+   #:keys %gascity-keys
+   ;; Fields that name an element of an array of tables in error messages.
+   #:identity-fields '(name agent key value template event provider)))
 
-(define (gascity-serialize-required-string-or-gexp key value)
-  "Return a field node for KEY with VALUE, a string that is not blank or a
-gexp.  Raise otherwise: the key is one gc requires."
-  (unless (or (gexp? value)
-              (and (string? value)
-                   (not (string-null? (string-trim-both value)))))
-    (raise (formatted-message
-            (G_ "gascity: field '~a' is required and must be a non-empty \
-string or a gexp, got ~s")
-            key value)))
-  (list (toml-field key value)))
+;; `gascity-serialize-string', `gascity-serialize-maybe-string', … for
+;; `define-configuration' with `(prefix gascity-)', and `gascity-validate-enum',
+;; `gascity-call-with-context', `gascity-merge-extra-config', …
+(define-toml-serializers gascity- gascity-conventions)
 
-(define (gascity-serialize-maybe-string key value)
-  "Return a field node for KEY with VALUE, or nothing when VALUE is `unset'."
-  (if (eq? value 'unset)
-      '()
-      (list (toml-field key value))))
+(define-syntax-rule (define-gascity-record stem option ...)
+  "Make STEM, a configuration defined with `define-configuration', a TOML
+record of Gas City (see `define-toml-record'): define `STEM->toml' and the
+field types that hold STEM records, and export them with `STEM-fields'."
+  (define-toml-record stem
+    (prefix gascity-)
+    (conventions gascity-conventions)
+    (export? #t)
+    option ...))
 
-(define (gascity-serialize-string-or-gexp key value)
-  "Return a field node for KEY with VALUE, a string or a gexp, or nothing when
-VALUE is `unset'."
-  (cond
-   ((eq? value 'unset) '())
-   ((or (string? value) (gexp? value)) (list (toml-field key value)))
-   (else
-    (raise (formatted-message
-            (G_ "gascity: field '~a' must be a string, a gexp or 'unset, \
-got ~s")
-            key value)))))
-
-(define (gascity-serialize-boolean key value)
-  "Return a boolean field node for KEY."
-  (list (toml-field key (if value #t #f))))
-
-(define (gascity-serialize-maybe-boolean key value)
-  "Return a boolean field node for KEY, or nothing when VALUE is `unset'."
-  (if (eq? value 'unset) '() (gascity-serialize-boolean key value)))
-
-(define (gascity-serialize-integer key value)
-  "Return an integer field node for KEY."
-  (list (toml-field key value)))
-
-(define (gascity-serialize-maybe-integer key value)
-  "Return an integer field node for KEY, or nothing when VALUE is `unset'."
-  (if (eq? value 'unset) '() (list (toml-field key value))))
-
-(define (gascity-serialize-real key value)
-  "Return a real field node for KEY with the number VALUE, as a TOML float: an
-exact number such as 3/10 or 15 is converted.  Raise unless VALUE is a real
-number."
-  (unless (real? value)
-    (raise (formatted-message
-            (G_ "gascity: field '~a' must be a number, got ~s")
-            key value)))
-  (list (toml-field key (exact->inexact value))))
-
-(define (gascity-serialize-maybe-real key value)
-  "Return a real field node for KEY (see `gascity-serialize-real'), or nothing
-when VALUE is `unset'."
-  (if (eq? value 'unset) '() (gascity-serialize-real key value)))
-
-(define (gascity-serialize-list-of-strings key value)
-  "Return an array field node for KEY with the list VALUE, or nothing when
-VALUE is `unset'."
-  (if (eq? value 'unset)
-      '()
-      (list (toml-field key (apply toml-array value)))))
-
-(define (gascity-serialize-string-map key value)
-  "Return an inline-table field node for KEY with the alist VALUE, or nothing
-when VALUE is `unset'.  Raise unless VALUE is an alist of strings (or symbols)
-to strings or gexps."
-  (cond
-   ((eq? value 'unset) '())
-   ((and (list? value)
-         (every (lambda (entry)
-                  (and (pair? entry)
-                       (or (string? (car entry)) (symbol? (car entry)))
-                       (or (string? (cdr entry)) (gexp? (cdr entry)))))
-                value))
-    (list (toml-field key (apply toml-inline-table value))))
-   (else
-    (raise (formatted-message
-            (G_ "gascity: field '~a' must be an alist of strings to strings, \
-such as ((\"KEY\" . \"value\")), got ~s")
-            key value)))))
-
-(define %gascity-field-names
-  ;; TOML keys whose record field is not simply the key with `-' for `_', so
-  ;; that an error message can name the field the user actually wrote.
-  '(("agent" . "agents")
-    ("named_session" . "named-sessions")
-    ("service" . "services")
-    ("webhook" . "webhooks")
-    ("rule" . "rules")
-    ("check" . "checks")
-    ("pr_monitor" . "pr-monitors")
-    ("github_pr_monitor" . "github-pr-monitors")
-    ("default_route" . "default-routes")
-    ("jwt_policy" . "jwt-policies")
-    ("override" . "overrides")
-    ("_replace" . "replace?")))
-
-(define (gascity-key-description key)
-  "Return KEY, a TOML key, quoted for an error message, followed by the record
-field that sets it when that is not simply KEY with `-' for `_'."
-  (let ((field (assoc-ref %gascity-field-names key)))
-    (if field
-        (format #f "'~a' (record field '~a')" key field)
-        (format #f "'~a'" key))))
-
-(define (gascity-call-with-context label thunk)
-  "Call THUNK and return its values.  When THUNK raises one of this service's
-`formatted-message' errors, raise it again with LABEL, a string that says
-where in the configuration THUNK was working, inserted after the `gascity:'
-prefix.  Nested calls build a path, outermost first, as in
-
-  gascity: city 'c': rigs[0] 'app': overrides[1] 'polecat': …: field …"
-  (guard (condition
-          ((and (formatted-message? condition)
-                (string-prefix? "gascity: "
-                                (formatted-message-string condition)))
-           (raise (formatted-message
-                   (G_ "gascity: ~a: ~a")
-                   label
-                   (apply format #f
-                          (string-drop (formatted-message-string condition)
-                                       (string-length "gascity: "))
-                          (formatted-message-arguments condition))))))
-    (thunk)))
-
-(define %gascity-identity-fields
-  ;; Fields that name an element of an array of tables in error messages.
-  '(name agent key value template event provider))
-
-(define (gascity-element-label key index element)
-  "Return the context label of ELEMENT, the element number INDEX of the array
-of tables KEY: `KEY[INDEX]', followed by the quoted name of ELEMENT when it is
-a record with a string in one of `%gascity-identity-fields'."
-  (let ((name (and (record? element)
-                   (let* ((type (record-type-descriptor element))
-                          (fields (record-type-fields type)))
-                     (any (lambda (field)
-                            (and (memq field fields)
-                                 (let ((value ((record-accessor type field)
-                                               element)))
-                                   (and (string? value) value))))
-                          %gascity-identity-fields)))))
-    (if name
-        (format #f "~a[~a] '~a'" key index name)
-        (format #f "~a[~a]" key index))))
-
-(define (gascity-expected-record-type proc)
-  "Return the name of the record type that PROC, a record serializer named
-`gascity-…-configuration->toml', takes, as a symbol such as
-`<gascity-agent-configuration>'; or #f when PROC is not named that way."
-  (let* ((name (and (procedure? proc) (procedure-name proc)))
-         (name (and name (symbol->string name)))
-         (arrow (and name (string-contains name "-configuration->"))))
-    (and arrow
-         (string-prefix? "gascity-" name)
-         (string->symbol
-          (string-append "<"
-                         (substring name 0
-                                    (+ arrow (string-length "-configuration")))
-                         ">")))))
-
-(define (gascity-validate-record key value proc)
-  "Raise unless VALUE is a record of the type PROC serializes (see
-`gascity-expected-record-type').  KEY is the TOML key VALUE is for."
-  (let ((expected (gascity-expected-record-type proc)))
-    (when (and expected
-               (not (and (record? value)
-                         (eq? expected
-                              (record-type-name
-                               (record-type-descriptor value))))))
-      (raise (formatted-message
-              (G_ "gascity: field ~a must be a ~a record, got ~s")
-              (gascity-key-description key) expected value)))))
-
-(define (gascity-serialize-subtable key value proc)
-  "Return a `[KEY]' table node whose body is (PROC VALUE), or nothing when
-VALUE is `unset' or has an empty body.  Raise when VALUE is not the record
-PROC serializes; an error PROC raises gets KEY as its context."
-  (if (eq? value 'unset)
-      '()
-      (let ((nodes (gascity-call-with-context
-                    key
-                    (lambda ()
-                      (gascity-validate-record key value proc)
-                      (proc value)))))
-        (if (null? nodes) '() (list (apply toml-table key nodes))))))
-
-(define (gascity-serialize-subtables key values proc)
-  "Return a `[[KEY]]' array-of-tables node with one element per element of
-VALUES, each element the body (PROC VALUE), or nothing when VALUES is `unset'
-or empty.  Raise when VALUES is not a list of the records PROC serializes; an
-error PROC raises gets the index and the name of the element as its context."
-  (cond
-   ((or (eq? values 'unset) (null? values)) '())
-   ((not (list? values))
-    (raise (formatted-message
-            (G_ "gascity: field ~a must be a list of records, got ~s")
-            (gascity-key-description key) values)))
-   (else
-    (list (apply toml-array-of-tables key
-                 (map (lambda (value index)
-                        (gascity-call-with-context
-                         (gascity-element-label key index value)
-                         (lambda ()
-                           (gascity-validate-record key value proc)
-                           (proc value))))
-                      values
-                      (iota (length values))))))))
-
-(define (gascity-serialize-alist-subtables key value proc)
-  "Return a `[KEY]' table node holding one `[KEY.NAME]' child table per
-`(NAME . ITEM)' pair of the alist VALUE, each child the body (PROC ITEM), or
-nothing when VALUE is `unset' or empty.  Raise when VALUE is not an alist of
-names to the records PROC serializes; an error PROC raises gets `KEY.NAME' as
-its context."
-  (cond
-   ((or (eq? value 'unset) (null? value)) '())
-   ((not (and (list? value)
-              (every (lambda (entry)
-                       (and (pair? entry)
-                            (or (string? (car entry)) (symbol? (car entry)))))
-                     value)))
-    (raise (formatted-message
-            (G_ "gascity: field '~a' must be an alist of names to records, \
-got ~s")
-            key value)))
-   ((let loop ((names (map (lambda (entry) (format #f "~a" (car entry)))
-                           value)))
-      (and (pair? names)
-           (or (and (member (car names) (cdr names)) (car names))
-               (loop (cdr names)))))
-    => (lambda (name)
-         (raise (formatted-message
-                 (G_ "gascity: field '~a' has the name ~s more than once")
-                 key name))))
-   (else
-    (list (apply toml-table key
-                 (map (lambda (entry)
-                        (gascity-call-with-context
-                         (format #f "~a.~a" key (car entry))
-                         (lambda ()
-                           (gascity-validate-record key (cdr entry) proc)
-                           (apply toml-table (car entry)
-                                  (proc (cdr entry))))))
-                      value))))))
-
-(define (gascity-empty-serializer . _)
-  "Return nothing; a serializer for fields that own no TOML key (a package, a
-directory)."
-  '())
-
-(define (gascity-serialize-list-of-string-lists key value)
-  "Return an array-of-arrays field node for KEY with VALUE, a list of lists of
-strings, or nothing when VALUE is `unset'."
-  (if (eq? value 'unset)
-      '()
-      (list (toml-field key
-                        (apply toml-array
-                               (map (lambda (strings)
-                                      (apply toml-array strings))
-                                    value))))))
+(define-syntax-rule (define-gascity-enumeration name (value ...) option ...)
+  "Define the field type NAME, a string among VALUES (see
+`define-toml-enumeration')."
+  (define-toml-enumeration name (value ...)
+    (prefix gascity-)
+    (conventions gascity-conventions)
+    option ...))
 
 
 ;;;
@@ -402,13 +220,14 @@ strings, or nothing when VALUE is `unset'."
 ;;;
 
 (define (gascity-set? value)
-  "Return #t unless VALUE is the absent marker `unset'."
-  (not (eq? value 'unset)))
+  "Return #t unless VALUE is an absent marker: the `%unset-value' of a `maybe-'
+field, or the symbol `unset'."
+  (not (toml-unset? value)))
 
 (define (gascity-blank? value)
   "Return #t if VALUE is `unset' or a string that is empty or whitespace
 only, which is what gc treats as absent."
-  (or (eq? value 'unset)
+  (or (toml-unset? value)
       (and (string? value) (string-null? (string-trim-both value)))))
 
 (define %gascity-identifier-start
@@ -588,73 +407,10 @@ string, got ~s")
             record key value)))
   value)
 
-(define (gascity-quoted-list strings)
-  "Return STRINGS as a text of quoted, comma-separated items."
-  (string-join (map (lambda (string) (format #f "~s" string)) strings) ", "))
-
-(define* (gascity-validate-enum record key value allowed
-                                #:key (allow-empty? #t))
-  "Raise unless VALUE is `unset' or one of ALLOWED, a list of strings.  Return
-VALUE.  The empty string is accepted too, since gc reads it as unset, unless
-ALLOW-EMPTY? is #f, for the few keys where gc does not."
-  (unless (or (eq? value 'unset)
-              (and allow-empty? (equal? value ""))
-              (member value allowed))
-    (raise (formatted-message
-            (G_ "gascity: ~a: field '~a' must be one of ~a, got ~s")
-            record key (gascity-quoted-list allowed) value)))
-  value)
-
-(define (gascity-validate-enum-list record key value allowed)
-  "Raise unless VALUE is `unset' or a list, without duplicates, of strings
-among ALLOWED.  Return VALUE."
-  (unless (eq? value 'unset)
-    (unless (and (list? value)
-                 (every (lambda (element) (member element allowed)) value))
-      (raise (formatted-message
-              (G_ "gascity: ~a: field '~a' must be a list of values among ~a, \
-got ~s")
-              record key (gascity-quoted-list allowed) value)))
-    (unless (= (length value) (length (delete-duplicates value)))
-      (raise (formatted-message
-              (G_ "gascity: ~a: field '~a' must not list a value twice, got ~s")
-              record key value))))
-  value)
-
-(define* (gascity-validate-integer record key value
-                                   #:key (minimum #f) (maximum #f))
-  "Raise unless VALUE is `unset' or an exact integer that is at least MINIMUM
-and at most MAXIMUM; a bound that is #f is not checked.  Return VALUE."
-  (unless (or (eq? value 'unset)
-              (and (exact-integer? value)
-                   (or (not minimum) (>= value minimum))
-                   (or (not maximum) (<= value maximum))))
-    (cond
-     ((and minimum maximum)
-      (raise (formatted-message
-              (G_ "gascity: ~a: field '~a' must be an integer from ~a to ~a, \
-got ~s")
-              record key minimum maximum value)))
-     (minimum
-      (raise (formatted-message
-              (G_ "gascity: ~a: field '~a' must be an integer of at least ~a, \
-got ~s")
-              record key minimum value)))
-     (maximum
-      (raise (formatted-message
-              (G_ "gascity: ~a: field '~a' must be an integer of at most ~a, \
-got ~s")
-              record key maximum value)))
-     (else
-      (raise (formatted-message
-              (G_ "gascity: ~a: field '~a' must be an integer, got ~s")
-              record key value)))))
-  value)
-
 (define (gascity-validate-environment-variable-name record key value)
   "Raise unless VALUE is `unset', the empty string or the name of an
 environment variable (see `gascity-identifier?').  Return VALUE."
-  (unless (or (eq? value 'unset)
+  (unless (or (toml-unset? value)
               (equal? value "")
               (gascity-identifier? value))
     (raise (formatted-message
@@ -683,7 +439,7 @@ whole days (\"7d\", \"1d12h\").  With OFF?, the field is one gc reads with
                'off
                (gascity-parse-duration trimmed)))
      (else (gascity-parse-duration value))))
-  (unless (or (eq? value 'unset) (equal? value ""))
+  (unless (or (toml-unset? value) (equal? value ""))
     (unless nanoseconds
       (cond
        (days?
@@ -719,97 +475,89 @@ got ~s")
 
 
 ;;;
-;;; Validating serializers.
+;;; Field serializers.
 ;;;
 
-(define (gascity-serialize-enum record key value allowed . options)
-  "Return a field node for KEY with the string VALUE, or nothing when VALUE is
-`unset'.  Raise unless VALUE is one of ALLOWED; OPTIONS are the keyword
-arguments of `gascity-validate-enum'."
-  (gascity-serialize-maybe-string
-   key (apply gascity-validate-enum record key value allowed options)))
+;; For a field of `define-configuration' whose value gc restricts, as in
+;;
+;;   (interval maybe-duration "…")
+;;   (mode maybe-string "…" (serializer (gascity-enum-serializer %modes)))
+;;
+;; Each returns a serializer: a procedure of the field name and the value
+;; that returns the TOML nodes of the field, or raises with the record being
+;; serialized in the message.
 
-(define (gascity-serialize-bounded-integer record key value minimum maximum)
-  "Return a field node for KEY with the integer VALUE, or nothing when VALUE
-is `unset'.  Raise unless VALUE is an exact integer from MINIMUM to MAXIMUM,
-either of which may be #f (see `gascity-validate-integer')."
-  (gascity-serialize-maybe-integer
-   key (gascity-validate-integer record key value
-                                 #:minimum minimum #:maximum maximum)))
+(define (gascity-enum-serializer allowed . options)
+  "Return the serializer of a field whose value is one of ALLOWED, a list of
+strings; OPTIONS are the keyword arguments of `gascity-validate-enum'."
+  (lambda (name value)
+    (call-with-toml-conventions
+     gascity-conventions
+     (lambda () (apply toml-serialize-enum name value allowed options)))))
 
-(define (gascity-serialize-duration record key value . options)
-  "Return a field node for KEY with the duration string VALUE, or nothing when
-VALUE is `unset'.  Raise unless gc accepts VALUE for the field; OPTIONS are
-the keyword arguments of `gascity-validate-duration'."
-  (gascity-serialize-maybe-string
-   key (apply gascity-validate-duration record key value options)))
+(define (gascity-enum-list-serializer allowed)
+  "Return the serializer of a field whose value is a list, without duplicates,
+of strings among ALLOWED."
+  (lambda (name value)
+    (call-with-toml-conventions
+     gascity-conventions
+     (lambda ()
+       (let ((key (toml-field-name->key name)))
+         (toml-serialize-maybe-list-of-strings
+          key (toml-validate-enum-list (%toml-record-name) key value
+                                       allowed)))))))
 
-
-;;;
-;;; The `extra-config' merge.
-;;;
+(define* (gascity-integer-serializer #:key (minimum #f) (maximum #f))
+  "Return the serializer of a field whose value is an integer of at least
+MINIMUM and at most MAXIMUM, either of which may be #f."
+  (lambda (name value)
+    (call-with-toml-conventions
+     gascity-conventions
+     (lambda ()
+       (toml-serialize-bounded-integer name value minimum maximum)))))
 
-(define (gascity-node-key node)
-  "Return the TOML key of NODE, a field, table or array-of-tables node."
-  (cond
-   ((toml-field? node) (toml-field-key node))
-   ((toml-table? node) (toml-table-key node))
-   ((toml-array-of-tables? node) (toml-array-of-tables-key node))
-   (else
-    (raise (formatted-message (G_ "gascity: not a TOML node: ~s") node)))))
+(define (gascity-duration-serializer . options)
+  "Return the serializer of a field whose value is a duration string; OPTIONS
+are the keyword arguments of `gascity-validate-duration'."
+  (lambda (name value)
+    (call-with-toml-conventions
+     gascity-conventions
+     (lambda ()
+       (let ((key (toml-field-name->key name)))
+         (toml-serialize-maybe-string
+          key (apply gascity-validate-duration (%toml-record-name) key value
+                     options)))))))
 
-(define (gascity-duplicate-keys nodes)
-  "Return, once each, the keys of NODES that appear more than once."
-  (let loop ((nodes nodes) (seen '()) (duplicates '()))
-    (if (null? nodes)
-        (reverse duplicates)
-        (let ((key (gascity-node-key (car nodes))))
-          (loop (cdr nodes)
-                (cons key seen)
-                (if (and (member key seen) (not (member key duplicates)))
-                    (cons key duplicates)
-                    duplicates))))))
+(define (gascity-environment-variable-name-serializer)
+  "Return the serializer of a field whose value is the name of an environment
+variable."
+  (lambda (name value)
+    (call-with-toml-conventions
+     gascity-conventions
+     (lambda ()
+       (let ((key (toml-field-name->key name)))
+         (toml-serialize-maybe-string
+          key (gascity-validate-environment-variable-name
+               (%toml-record-name) key value)))))))
 
-(define (gascity-merge-level base extra)
-  "Return BASE, a list of TOML nodes, with EXTRA layered over it: an EXTRA field
-replaces a BASE field with the same key, an EXTRA table merges recursively with
-a BASE table of the same key, and any other EXTRA node replaces the BASE node
-of the same key.  Raise when EXTRA declares the same key twice at one level."
-  (let ((duplicates (gascity-duplicate-keys extra)))
-    (unless (null? duplicates)
-      (raise (formatted-message
-              (G_ "gascity: extra-config declares key '~a' more than once at \
-the same level")
-              (car duplicates)))))
-  (append
-   (map (lambda (node)
-          (let ((match (find (lambda (candidate)
-                               (equal? (gascity-node-key candidate)
-                                       (gascity-node-key node)))
-                             extra)))
-            (cond
-             ((not match) node)
-             ((and (toml-table? node) (toml-table? match))
-              (apply toml-table (toml-table-key node)
-                     (gascity-merge-level (toml-table-nodes node)
-                                          (toml-table-nodes match))))
-             (else match))))
-        base)
-   (filter (lambda (node)
-             (not (any (lambda (candidate)
-                         (equal? (gascity-node-key candidate)
-                                 (gascity-node-key node)))
-                       base)))
-           extra)))
+(define (gascity-field-serializer proc)
+  "Return the serializer of a field that PROC serializes: a procedure of the
+name of the record, the TOML key and the value that returns the TOML nodes of
+the field."
+  (lambda (name value)
+    (call-with-toml-conventions
+     gascity-conventions
+     (lambda ()
+       (proc (%toml-record-name) (toml-field-name->key name) value)))))
 
-(define (gascity-merge-extra-config nodes extra)
-  "Return NODES, a generated list of TOML nodes, with EXTRA, the `extra-config'
-list of TOML nodes, layered over it (see `gascity-merge-level')."
-  (if (null? extra)
-      nodes
-      (gascity-merge-level nodes extra)))
+;; The field type `maybe-duration': a Go duration such as "30s" or "1h30m".
+(define (maybe-duration? value)
+  (maybe-string? value))
 
-
+(define gascity-serialize-maybe-duration
+  (gascity-duration-serializer))
+
+
 ;;;
 ;;; The literal-secret guard.
 ;;;
@@ -975,7 +723,19 @@ secrets-file instead")
                   (walk (cdr pair)
                         (and (string? (car pair))
                              (gascity-credential-name? (car pair)))))
-                (cdr thing)))
+                (toml-inline-table-pairs thing)))
+     ((toml-array? thing)
+      (walk (toml-array-values thing) credential?))
+     ((toml-raw? thing)
+      (walk (toml-raw-text thing) credential?))
+     ((toml-table? thing)
+      (walk (toml-table-key thing) #f)
+      (walk (toml-table-nodes thing) #f))
+     ((toml-array-of-tables? thing)
+      (walk (toml-array-of-tables-key thing) #f)
+      (walk (toml-array-of-tables-elements thing) #f))
+     ((toml-document? thing)
+      (walk (toml-document-nodes thing) #f))
      ((and (pair? thing)
            (string? (car thing))
            (string? (cdr thing)))

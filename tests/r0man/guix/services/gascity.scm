@@ -189,6 +189,107 @@
          (cons "swarm"
                (gascity-import-configuration (source "packs/swarm"))))))))))
 
+(test-group "the agents of a pack as agent.toml files"
+  (define pack
+    (gascity-pack-configuration
+     (name "swarm")
+     (schema 2)
+     (agents
+      (list (gascity-agent-configuration
+             (name "mayor")
+             (append-fragments '("rigs")))
+            (gascity-agent-configuration
+             (name "cto")
+             (dir "app")
+             (option-defaults '(("model" . "claude-fable-5-2")))
+             (wake-mode "fresh"))
+            (gascity-agent-configuration (name "plain"))))
+     (named-sessions
+      (list (gascity-named-session-configuration
+             (template "mayor") (mode "always"))))))
+
+  (define (with-schema schema)
+    (gascity-pack-configuration (inherit pack) (schema schema)))
+
+  (test-assert "a schema-2 pack with agents writes agent.toml files"
+    (gascity-pack-agent-files? pack))
+
+  (test-assert "a schema-1 pack keeps its agents in pack.toml"
+    (not (gascity-pack-agent-files? (with-schema 1))))
+
+  (test-assert "a pack without agents, and no pack, write none"
+    (not (or (gascity-pack-agent-files?
+              (gascity-pack-configuration (name "p") (schema 2)))
+             (gascity-pack-agent-files? 'unset))))
+
+  (test-equal "one agent.toml per agent, without the name"
+    '(("agents/mayor/agent.toml"
+       . "append_fragments = [\"rigs\"]\n")
+      ("agents/cto/agent.toml"
+       . "dir = \"app\"\noption_defaults = { model = \"claude-fable-5-2\" }\nwake_mode = \"fresh\"\n")
+      ("agents/plain/agent.toml" . ""))
+    (map (lambda (entry)
+           (cons (car entry) (eval-gexp (cdr entry))))
+         (gascity-pack-agent-documents pack)))
+
+  (test-equal "pack.toml is then written without its agents"
+    (string-append "[pack]\n"
+                   "name = \"swarm\"\n"
+                   "schema = 2\n"
+                   "\n"
+                   "[[named_session]]\n"
+                   "template = \"mayor\"\n"
+                   "mode = \"always\"\n")
+    (eval-gexp (gascity-pack->toml-string pack #:inline-agents? #f)))
+
+  (test-assert "by default the document has the agents, as before"
+    (string-contains (eval-gexp (gascity-pack->toml-string pack))
+                     "[[agent]]\nname = \"mayor\"\n"))
+
+  (test-equal "a schema-1 pack has no agent.toml"
+    '()
+    (gascity-pack-agent-documents (with-schema 1)))
+
+  (test-equal "the files of a city end with the agent.toml files of its pack"
+    '("prompts/x.md" "agents/mayor/agent.toml" "agents/cto/agent.toml"
+      "agents/plain/agent.toml")
+    (map car
+         (gascity-city-files
+          (gascity-city-configuration
+           (name "c")
+           (pack pack)
+           (files (list (cons "prompts/x.md" (plain-file "x.md" "x"))))))))
+
+  (test-equal "two agents of one name cannot share a directory"
+    "gascity: gascity-pack-configuration: two agents are named \"cto\"; a \
+schema-2 pack keeps each agent in agents/NAME/, so the names must be distinct"
+    (string-trim-right
+     (error-message
+     (lambda ()
+       (gascity-pack-agent-documents
+        (gascity-pack-configuration
+         (name "swarm")
+         (schema 2)
+         (agents (list (gascity-agent-configuration (name "cto") (dir "a"))
+                       (gascity-agent-configuration (name "cto")
+                                                    (dir "b"))))))))
+     #\newline))
+
+  (test-assert "an agent.toml given as a file too is refused"
+    (string-contains
+     (error-message
+      (lambda ()
+        (gascity-supervisor-configurations
+         (list (gascity-supervisor-configuration
+                (cities
+                 (list (gascity-city-configuration
+                        (name "c")
+                        (pack pack)
+                        (files
+                         (list (cons "agents/cto/agent.toml"
+                                     (plain-file "agent.toml" ""))))))))))))
+     "declares \"agents/cto/agent.toml\" more than once")))
+
 (test-group "the §11 agent example, on the typed core"
   (test-equal "an agent in pack.toml, in schema declaration order"
     ;; A pack.toml needs the name and the schema of its `[pack]' table: gc
@@ -1438,10 +1539,10 @@ inspection."
   (test-assert "the default dolt record declares nothing"
     (let ((dolt (gascity-supervisor-configuration-dolt
                         (gascity-supervisor-configuration))))
-      (and (eq? 'unset (gascity-supervisor-dolt-configuration-user-name
-                        dolt))
-           (eq? 'unset (gascity-supervisor-dolt-configuration-user-email
-                        dolt))
+      (and (toml-unset? (gascity-supervisor-dolt-configuration-user-name
+                         dolt))
+           (toml-unset? (gascity-supervisor-dolt-configuration-user-email
+                         dolt))
            (null? (gascity-supervisor-dolt-configuration-extra-settings
                    dolt)))))
 
@@ -1779,5 +1880,7 @@ inspection."
                   names)
         (rmdir directory)
         (append lacking-result complete-result broken-result)))))
+
+(test-rendered-documents)
 
 (test-end "gascity")

@@ -295,6 +295,8 @@ current user and return its exit status."
              (city-config #:files `(("prompts/a.md" . ,(path "src/a.md")))))
             (file-type (path "city/prompts/a.md"))))))
 
+(test-rendered-documents)
+
 (test-end "gascity-files")
 
 (unless (getenv "GASCITY_TEST_KEEP")

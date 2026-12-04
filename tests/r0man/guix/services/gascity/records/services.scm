@@ -826,4 +826,6 @@ required field is an error of the record macro's expansion, hence `eval'."
     (missing-field? (gascity-webhook-rate-limit-override-configuration
               (per-minute 10)))))
 
+(test-rendered-documents)
+
 (test-end "gascity-records-services")

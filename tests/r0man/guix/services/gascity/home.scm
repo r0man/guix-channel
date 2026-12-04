@@ -395,4 +395,6 @@ structure holding them, with every nested gexp and program file expanded."
   (map service-extension-target
        (service-type-extensions home-gascity-service-type)))
 
+(test-rendered-documents)
+
 (test-end "gascity-home")

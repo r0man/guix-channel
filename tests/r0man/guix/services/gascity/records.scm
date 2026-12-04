@@ -4,6 +4,10 @@
 ;;; validation, and an end-to-end check of a maximal city with the real gc.
 
 (define-module (tests r0man guix services gascity records)
+  #:use-module ((gnu services configuration)
+                #:select (configuration-field-name
+                          configuration-field-type
+                          configuration-field-default-value-thunk))
   #:use-module (guix diagnostics)
   #:use-module (guix gexp)
   #:use-module (ice-9 rdelim)
@@ -343,6 +347,11 @@ property schema."
 ;;; Fields and keys.
 ;;;
 
+(define (record-fields rtd)
+  "Return the fields of the record type RTD the user sets: all but the
+`%location' that `define-configuration' adds."
+  (delq '%location (record-type-fields rtd)))
+
 (define (field-key-candidates field)
   "Return the TOML keys the record field FIELD, a symbol, may stand for, most
 likely first: the name with a trailing `?' dropped and `-' turned into `_';
@@ -367,7 +376,7 @@ for, or #f."
   "Return the field of the record of the schema type TYPE that stands for KEY,
 or #f."
   (find (lambda (field) (equal? (field-key type field) key))
-        (record-type-fields (entry-rtd (assoc type %records)))))
+        (record-fields (entry-rtd (assoc type %records)))))
 
 (define (pending-keys type)
   (match (assoc-ref %pending type)
@@ -498,7 +507,7 @@ that the record does not refuse next to another (see `%probe-exclusions'), or
          (let ((rtd (entry-rtd entry)))
            (probe-record-with rtd
                               (lset-difference
-                               eq? (record-type-fields rtd)
+                               eq? (record-fields rtd)
                                (type-table %probe-exclusions rtd))
                               depth)))))
 
@@ -526,21 +535,50 @@ for RECORD in the table of the schema type of ENTRY.  A required field left
 `unset' is not a key."
   (filter-map (lambda (node)
                 (and (not (and (toml-field? node)
-                               (eq? 'unset (toml-field-value node))))
+                               (toml-unset? (toml-field-value node))))
                      (node-key node)))
               (nodes-at ((entry-serializer entry) record)
                         (entry-path entry))))
 
 (define %required-fields-cache (make-hash-table))
 
+(define (configuration-fields rtd)
+  "Return the `…-fields' list of the record type RTD when it is defined with
+`define-configuration', or #f."
+  (let* ((name (symbol->string (record-type-name rtd)))
+         (variable (module-variable
+                    (current-module)
+                    (string->symbol
+                     (string-append
+                      (substring name 1 (- (string-length name) 1))
+                      "-fields")))))
+    (and variable (variable-ref variable))))
+
 (define (required-fields rtd)
-  "Return the fields of the record type RTD that have no default, which is
-what the constructor of RTD says is missing when it is given no field."
+  "Return the fields of the record type RTD that have no default: for a
+record of `define-configuration', the fields without a default whose type is
+not a `maybe-' type; for one of `define-record-type*', what the constructor
+of RTD says is missing when it is given no field."
   (or (hashq-ref %required-fields-cache rtd)
       (let* ((name (symbol->string (record-type-name rtd)))
              (constructor (string->symbol
                            (substring name 1 (- (string-length name) 1))))
              (fields
+              (or
+               (and=> (configuration-fields rtd)
+                      (lambda (fields)
+                        (filter-map
+                         (lambda (field)
+                           (and (not (string-prefix?
+                                      "maybe-"
+                                      (symbol->string
+                                       (configuration-field-type field))))
+                                (guard (condition (#t #t))
+                                  ((configuration-field-default-value-thunk
+                                    field))
+                                  #f)
+                                (configuration-field-name field)))
+                         fields)))
               (catch 'syntax-error
                 (lambda ()
                   (eval (list constructor) (current-module))
@@ -552,7 +590,7 @@ what the constructor of RTD says is missing when it is given no field."
                                              message))
                         (call-with-input-string (substring message start)
                           read)
-                        '()))))))
+                        '())))))))
         (hashq-set! %required-fields-cache rtd fields)
         fields)))
 
@@ -642,7 +680,7 @@ enumerated strings, or #f."
   "Return the fields of the record of the schema type TYPE that stand for a
 key of TYPE."
   (filter (lambda (field) (field-key type field))
-          (record-type-fields (entry-rtd (assoc type %records)))))
+          (record-fields (entry-rtd (assoc type %records)))))
 
 (define (serialized-keys type)
   "Return the keys of the schema type TYPE that the serializer of its record
@@ -801,7 +839,7 @@ the full probe record emits it."
                                     (or (assoc-ref %service-only-fields type)
                                         '()))))
                         types))
-                 (record-type-fields rtd)))))
+                 (record-fields rtd)))))
    (delete-duplicates (map entry-rtd %records) eq?)))
 
 
@@ -2383,6 +2421,8 @@ return its exit status and its combined output."
                        (name "mayor") (scope "town")))))))
      "gascity: pack 'swarm': agent[0] 'mayor': " "scope")))
 
+;; A value of the wrong type is refused by `define-configuration' when the
+;; record is built, with the name of the record field.
 (test-group "values of the wrong kind"
   (test-assert "a non-record where a record is expected names the type"
     (message-names?
@@ -2393,8 +2433,7 @@ return its exit status and its combined output."
         (verify (gascity-webhook-verify-configuration
                  (scheme "jwt-jwks")))
         (rules (list "pull_request")))))
-     "rule[0]" "field 'rule' (record field 'rules') must be a"
-     "<gascity-webhook-rule-configuration> record" "\"pull_request\""))
+     "invalid value (\"pull_request\") for field 'rules'"))
 
   (test-assert "a record of another type is refused the same way"
     (message-names?
@@ -2402,7 +2441,7 @@ return its exit status and its combined output."
       (gascity-session-configuration->toml
        (gascity-session-configuration
         (k8s (gascity-acp-session-configuration)))))
-     "field 'k8s' must be a <gascity-k8s-configuration> record"))
+     "invalid value" "for field 'k8s'"))
 
   (test-assert "a single record where a list is expected is refused"
     (message-names?
@@ -2410,7 +2449,7 @@ return its exit status and its combined output."
       (gascity-patches-configuration->toml
        (gascity-patches-configuration
         (agents (gascity-agent-patch-configuration (name "a"))))))
-     "field 'agent' (record field 'agents') must be a list of records"))
+     "invalid value" "for field 'agents'"))
 
   (test-assert "a required string may not be empty"
     (and (message-names?
@@ -2430,7 +2469,7 @@ return its exit status and its combined output."
     (message-names?
      (error-message
       (gascity-rig-configuration->toml (gascity-rig-configuration (name 'app))))
-     "field 'name' is required" "app"))
+     "invalid value app for field 'name'"))
 
   (test-assert "a required script may not be empty"
     (message-names?
@@ -2783,7 +2822,7 @@ return its exit status and its combined output."
      (error-message
       (gascity-pricing-tier-configuration->toml
        (gascity-pricing-tier-configuration (prompt-usd-per-1m "15"))))
-     "gascity-pricing-tier-configuration" "prompt_usd_per_1m"))
+     "invalid value \"15\" for field 'prompt-usd-per-1m'"))
 
   (test-assert "last_verified is a date"
     (message-names?
@@ -3070,7 +3109,7 @@ return its exit status and its combined output."
         (verify (gascity-webhook-verify-configuration (scheme "jwt-jwks")))
         (rules (gascity-webhook-rule-configuration
                 (event "push") (order "triage"))))))
-     "field 'rule' (record field 'rules') must be a list of records"))
+     "invalid value" "for field 'rules'"))
 
   (test-equal "the field of a key"
     '("'rule' (record field 'rules')"
@@ -3086,6 +3125,8 @@ return its exit status and its combined output."
       (gascity-agent-configuration->toml
        (gascity-agent-configuration
         (name "a") (option-defaults '(("model" . opus))))))
-     "option_defaults" "alist of strings")))
+     "invalid value" "for field 'option-defaults'")))
+
+(test-rendered-documents)
 
 (test-end "gascity-records")

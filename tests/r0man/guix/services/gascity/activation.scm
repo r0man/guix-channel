@@ -175,6 +175,8 @@ which starts with a `status=N' line for the program's exit status."
     (and (string-contains output "status=1")
          (string-contains output "state-absent"))))
 
+(test-rendered-documents)
+
 (test-end "gascity-activation")
 
 (delete-file %program)

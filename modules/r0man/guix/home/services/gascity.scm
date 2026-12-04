@@ -70,16 +70,16 @@ environment has no system accounts."
    (inherit config)
    (state-directory
     (let ((directory (gascity-supervisor-configuration-state-directory config)))
-      (if (eq? directory 'unset) (home-gascity-state-directory) directory)))
+      (if (toml-unset? directory) (home-gascity-state-directory) directory)))
    (home-directory
     (let ((directory (gascity-supervisor-configuration-home-directory config)))
-      (if (eq? directory 'unset) (home-gascity-home-directory) directory)))
+      (if (toml-unset? directory) (home-gascity-home-directory) directory)))
    (log-directory
     (let ((directory (gascity-supervisor-configuration-log-directory config)))
-      (if (eq? directory 'unset) (home-gascity-log-directory) directory)))
+      (if (toml-unset? directory) (home-gascity-log-directory) directory)))
    (gc-home
     (let ((directory (gascity-supervisor-configuration-gc-home config)))
-      (if (eq? directory 'unset) (home-gascity-gc-home) directory)))))
+      (if (toml-unset? directory) (home-gascity-gc-home) directory)))))
 
 (define (home-gascity-supervisor-configurations value)
   "Return the supervisor configurations of the Home service VALUE with the

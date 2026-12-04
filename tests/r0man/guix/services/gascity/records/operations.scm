@@ -630,4 +630,6 @@ evaluates; #f if it is an error, as a form that omits a required field is."
                (name "backend-main")
                (webhook-secret-env "not a name"))))))
 
+(test-rendered-documents)
+
 (test-end "gascity-records-operations")
