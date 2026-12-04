@@ -6,14 +6,14 @@
 set -eu
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-root=$(CDPATH= cd -- "$script_dir/.." && pwd)
+root=$(CDPATH= cd -- "$script_dir/../.." && pwd)
 example="$root/examples/gascity/bright-lights-home.scm"
 
-. "$script_dir/gascity-demo-lib.sh"
+. "$script_dir/demo-lib.sh"
 
 usage() {
     cat <<'USAGE'
-Usage: scripts/gascity-home-container [-- CMD...]
+Usage: scripts/gascity/home-container [-- CMD...]
 
 Boot examples/gascity/bright-lights-home.scm in a fresh, ephemeral
 `guix home container' and drop into a login shell with the Gas City
@@ -33,10 +33,10 @@ USAGE
     cat <<'USAGE'
 
 Examples:
-  scripts/gascity-home-container
-  GASCITY_DEMO_PROVIDER=claude,pi scripts/gascity-home-container
-  scripts/gascity-home-container -- gc status
-  scripts/gascity-home-container -- sh -c 'gc status; command -v claude'
+  scripts/gascity/home-container
+  GASCITY_DEMO_PROVIDER=claude,pi scripts/gascity/home-container
+  scripts/gascity/home-container -- gc status
+  scripts/gascity/home-container -- sh -c 'gc status; command -v claude'
 
 The host ~/.claude, ~/.claude.json and ~/.pi (those of the chosen providers
 that exist) are mounted read-write, so an existing login works inside the

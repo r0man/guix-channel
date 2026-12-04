@@ -1,7 +1,7 @@
 ;;; An interactive Home Gas City demo: the "bright-lights" city with the
 ;;; agent CLIs of bright-lights-common.scm and a declared rig, ~/my-project,
 ;;; ready for `gc sling my-project/claude ...'.  Run it with
-;;; scripts/gascity-home-container, which shares your agent logins and drops
+;;; scripts/gascity/home-container, which shares your agent logins and drops
 ;;; you into a shell in an ephemeral `guix home container'.
 ;;;
 ;;;   guix home build -L modules examples/gascity/bright-lights-home.scm

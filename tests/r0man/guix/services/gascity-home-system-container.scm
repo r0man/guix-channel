@@ -1,4 +1,4 @@
-;;; Operating system for `scripts/gascity-container-smoke-test home-system':
+;;; Operating system for `scripts/gascity/container-smoke-test home-system':
 ;;; alice's home, with `home-gascity-service-type', is built through
 ;;; `guix-home-service-type' by another account.  The check program starts
 ;;; alice's user Shepherd as a login would and asserts that the supervisor
