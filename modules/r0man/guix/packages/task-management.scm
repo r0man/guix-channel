@@ -811,6 +811,11 @@ runtime backends including tmux, subprocess, exec, ACP, and Kubernetes.")
           (base32 "0nd1zxb3ddzckksfasydywv4k3apf582dwgcx8w0swl2il49kzqs"))))
       (arguments
        (substitute-keyword-arguments (package-arguments gascity)
+         ;; `package-arguments' evaluates gascity's `this-package', so
+         ;; stamp this package's version again.
+         ((#:build-flags _)
+          #~(list (string-append "-ldflags=-s -w -X main.version=v"
+                                 #$(package-version this-package))))
          ((#:phases phases)
           #~(modify-phases #$phases
               ;; On a split city, gc runs `gc bd' only through a bd whose Go
