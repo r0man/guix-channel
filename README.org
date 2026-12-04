@@ -31,8 +31,8 @@ leading =./=):
 #+end_src
 
 =make check= builds every module and runs the unit tests.  Tests that need
-unprivileged user namespaces, or the =gc= version the Gas City records model
-(=GASCITY_GC=, or =gc= on =PATH=), are skipped when those are unavailable.
+unprivileged user namespaces, or a =gc= on =PATH=, are skipped when those are
+unavailable.
 
 The JSON schemas in =docs/reference/schema/= are copies of the ones in the
 source of the Gas City service's default =gc= package.  After updating that
@@ -41,18 +41,15 @@ package (these targets need the Guix daemon):
 #+begin_src sh
   make check-gascity-schemas   # fail when the committed schemas have drifted
   make update-gascity-schemas  # copy the schemas of the packaged gc
-  make check-gascity-gc        # load a maximal city in the packaged gc
 #+end_src
 
-The targets build what they need unless =GASCITY_GC= (the =gc= binary) and
-=GASCITY_SOURCE= (the package source) are set.  The =guix= of the development
-shell may be another revision than yours, so resolve them outside it:
+The targets build the package source unless =GASCITY_SOURCE= is set.  The
+=guix= of the development shell may be another revision than yours, so resolve
+it outside it:
 
 #+begin_src sh
-  GASCITY_GC="$(guix build -L modules gascity-next)/bin/gc" \
   GASCITY_SOURCE="$(guix build -L modules -S gascity-next)" \
-    guix shell -D -f ./guix.scm -- \
-      sh -c 'make check-gascity-schemas && make check-gascity-gc'
+    guix shell -D -f ./guix.scm -- make check-gascity-schemas
 #+end_src
 
 =.github/workflows/check.yml= runs this on a runner with GNU Guix (manual

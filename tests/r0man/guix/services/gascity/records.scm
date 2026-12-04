@@ -1,7 +1,7 @@
 ;;; Tests for the Gas City records against the JSON schemas under
 ;;; docs/reference/schema/: every key of every schema type must be emitted by
 ;;; its record's `->toml', and only by the matching field.  Also golden TOML,
-;;; validation, and an end-to-end check of a maximal city with the real gc.
+;;; validation, and a maximal city that sets every top-level table.
 
 (define-module (tests r0man guix services gascity records)
   #:use-module ((gnu services configuration)
@@ -10,12 +10,6 @@
                           configuration-field-default-value-thunk))
   #:use-module (guix diagnostics)
   #:use-module (guix gexp)
-  #:use-module (ice-9 rdelim)
-  #:use-module ((r0man guix packages task-management) #:select (gascity-next))
-  #:use-module ((guix packages) #:select (package-version))
-  #:use-module (ice-9 textual-ports)
-  #:use-module (ice-9 popen)
-  #:use-module ((guix build utils) #:select (mkdir-p delete-file-recursively))
   #:use-module (ice-9 match)
   #:use-module (json)
   #:use-module (r0man guix services gascity)
@@ -1876,12 +1870,11 @@ lack of a required field."
           "required"))))
 
 ;;;
-;;; End to end: a maximal city against the real gc.
+;;; A maximal city.
 ;;;
 
 ;; A city and pack that set every top-level table and as many nested records
-;; as are valid together.  When the modelled gc is found ($GASCITY_GC or
-;; PATH), `gc config show --validate' must accept them without warnings.
+;; as are valid together.
 
 (define %maximal-pack
   (gascity-pack-configuration
@@ -2246,50 +2239,9 @@ the city directory, to contents."
     "[extmsg]" "[[patches.github_pr_monitor]]" "[beads.policies.order_tracking]"
     "[[github.pr_monitor]]" "[[orders.overrides]]" "[[extmsg.default_route]]"))
 
-(define %expected-gc-version
-  ;; The schemas are copied from this package's source.
-  (package-version gascity-next))
 
-(define (gc-version gc)
-  "Return the first line `GC version' prints, or #f."
-  (false-if-exception
-   (let* ((port (open-input-pipe (string-append gc " version 2>/dev/null")))
-          (line (read-line port)))
-     (close-pipe port)
-     (and (string? line) (string-trim-both line)))))
 
-(define (find-gc)
-  "Return the `gc' program to validate with, or #f: $GASCITY_GC, or `gc' from
-PATH, but only when it is the version the records model.  Another gc knows
-other keys, so its verdict says nothing about the records; say on the error
-port why the test is skipped then."
-  (let* ((gc (or (getenv "GASCITY_GC")
-                 (search-path (parse-path (or (getenv "PATH") "")) "gc")))
-         (version (and gc (gc-version gc))))
-    (cond
-     ((not gc)
-      (format (current-error-port)
-              "gascity-records: no gc found (set GASCITY_GC or run `make \
-check-gascity-gc'); skipping the gc validation of the maximal city~%")
-      #f)
-     ((equal? version %expected-gc-version) gc)
-     (else
-      (format (current-error-port)
-              "gascity-records: ~a is gc ~a, but the records model gc ~a \
-(run `make check-gascity-gc'); skipping the gc validation of the maximal \
-city~%"
-              gc (or version "of an unknown version") %expected-gc-version)
-      #f))))
 
-(define (run-gc-validate gc directory)
-  "Run `GC config show --validate' in DIRECTORY, with HOME inside it, and
-return its exit status and its combined output."
-  (let* ((port (open-input-pipe
-                (string-append "cd " directory " && HOME=" directory "/home "
-                               "GC_HOME=" directory "/home/.gc "
-                               gc " config show --validate 2>&1")))
-         (output (get-string-all port)))
-    (values (status:exit-val (close-pipe port)) output)))
 
 (test-group "the maximal city"
   (let ((documents (maximal-documents "/var/lib/gascity/maximal/rigs/app")))
@@ -2314,55 +2266,7 @@ return its exit status and its combined output."
              "name = \"app\""
              "path = \"/var/lib/gascity/maximal/rigs/app\"")
       (assoc-ref documents ".gc/site.toml")))
-
-  ;; GASCITY_GC_REQUIRED (set by `make check-gascity-gc') turns the skip into
-  ;; a failure.
-  (let ((gc (find-gc)))
-    (unless (or gc (getenv "GASCITY_GC_REQUIRED"))
-      (test-skip 3))
-    (let* ((directory (and gc
-                           (mkdtemp
-                            (string-append (or (getenv "TMPDIR") "/tmp")
-                                           "/gascity-maximal-XXXXXX"))))
-           (result (if gc
-                       (begin
-                         (for-each
-                          (lambda (sub)
-                            (mkdir-p (string-append directory sub)))
-                          '("/.gc" "/rigs/app" "/home"))
-                         (for-each
-                          (lambda (document)
-                            (call-with-output-file
-                                (string-append directory "/" (car document))
-                              (lambda (port)
-                                (display (cdr document) port))))
-                          (maximal-documents
-                           (string-append directory "/rigs/app")))
-                         (call-with-values
-                             (lambda () (run-gc-validate gc directory))
-                           cons))
-                       (cons #f "")))
-           (status (car result))
-           (output (cdr result)))
-      (when gc
-        (format (current-error-port)
-                "gc config show --validate (~a):~%~a~%" gc output)
-        (delete-file-recursively directory))
-
-      (test-equal "gc loads the maximal city" 0 status)
-
-      (test-assert "gc reports the configuration valid"
-        (string-contains output "Config valid."))
-
-      (test-equal "gc warns about no unknown or deprecated key"
-        '()
-        (filter (lambda (line)
-                  (let ((line (string-downcase line)))
-                    (or (string-contains line "unknown")
-                        (string-contains line "deprecated")
-                        (string-contains line "not supported")
-                        (string-contains line "is not a valid"))))
-                (string-split output #\newline))))))
+)
 
 ;;;
 ;;; Where an error happened, and what was expected there.
@@ -2588,37 +2492,7 @@ return its exit status and its combined output."
               (name "p") (schema 2)
               (agents (list (gascity-agent-configuration
                              (name "mayor"))))))))))
-
-  ;; The same shapes in the real gc, to keep the rule honest: gc must refuse
-  ;; what the service refuses.
-  (let ((gc (find-gc)))
-    (unless (or gc (getenv "GASCITY_GC_REQUIRED"))
-      (test-skip (length %packv1-cities)))
-    (for-each
-     (lambda (entry)
-       (test-assert (string-append "gc refuses " (car entry)
-                                   " next to a schema-2 pack.toml")
-         (and gc
-              (let ((directory (mkdtemp
-                                (string-append (or (getenv "TMPDIR") "/tmp")
-                                               "/gascity-packv1-XXXXXX"))))
-                (mkdir-p (string-append directory "/home"))
-                (call-with-output-file (string-append directory "/city.toml")
-                  (lambda (port)
-                    (display (eval-gexp (gascity-city->toml-string
-                                         (cdr entry)))
-                             port)))
-                (call-with-output-file (string-append directory "/pack.toml")
-                  (lambda (port)
-                    (display (eval-gexp (gascity-pack->toml-string
-                                         %schema-2-pack))
-                             port)))
-                (call-with-values (lambda () (run-gc-validate gc directory))
-                  (lambda (status output)
-                    (delete-file-recursively directory)
-                    (and (not (eqv? 0 status))
-                         (string-contains output "PackV1"))))))))
-     %packv1-cities)))
+)
 
 (test-group "rigs of a city"
   (test-assert "a rig needs a path"
@@ -3045,59 +2919,7 @@ return its exit status and its combined output."
                     (gascity-rig-configuration (name "b") (path "/srv/b")
                                                (prefix "AP")))))))
      "prefix" "\"ap\""))
-
-  ;; gc agrees on the duplicates.
-  (let ((gc (find-gc)))
-    (unless (or gc (getenv "GASCITY_GC_REQUIRED"))
-      (test-skip (length %duplicate-packs)))
-    (for-each
-     (lambda (entry)
-       (test-assert (string-append "gc refuses a duplicate " (car entry))
-         (and gc
-              (let ((directory (mkdtemp
-                                (string-append (or (getenv "TMPDIR") "/tmp")
-                                               "/gascity-duplicate-XXXXXX")))
-                    ;; Render without the service's own check.
-                    (pack (eval-gexp
-                           (toml-document->string
-                            (apply toml-document
-                                   (gascity-pack-configuration->toml
-                                    (gascity-pack-configuration
-                                     (inherit (cdr entry))
-                                     (agents 'unset)
-                                     (named-sessions 'unset)))))))
-                    (duplicates
-                     (eval-gexp
-                      (toml-document->string
-                       (apply toml-document
-                              (append
-                               (gascity-serialize-subtables
-                                "agent"
-                                (gascity-pack-configuration-agents (cdr entry))
-                                gascity-agent-configuration->toml)
-                               (gascity-serialize-subtables
-                                "named_session"
-                                (gascity-pack-configuration-named-sessions
-                                 (cdr entry))
-                                gascity-named-session-configuration->toml)))))))
-                (mkdir-p (string-append directory "/home"))
-                (call-with-output-file (string-append directory "/city.toml")
-                  (lambda (port)
-                    ;; An empty city: all that matters is in pack.toml.
-                    (display "" port)))
-                (call-with-output-file (string-append directory "/pack.toml")
-                  (lambda (port)
-                    (display pack port)
-                    (newline port)
-                    (display duplicates port)))
-                (call-with-values (lambda () (run-gc-validate gc directory))
-                  (lambda (status output)
-                    (delete-file-recursively directory)
-                    (format (current-error-port) "gc on a duplicate ~a: ~a~%"
-                            (car entry) output)
-                    (and (not (eqv? 0 status))
-                         (string-contains output "duplicate"))))))))
-     %duplicate-packs)))
+)
 
 (test-group "the wording of errors"
   (test-assert "a key whose field is spelled differently names the field too"

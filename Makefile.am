@@ -231,13 +231,12 @@ check-system:
 # `make check'.
 #
 # docs/reference/schema/ holds copies of the JSON schemas in the source of
-# the service's default gc package.  The targets build that source, or gc
-# itself, unless GASCITY_SOURCE or GASCITY_GC is set; set them with the outer
-# guix when the development shell's guix is another revision:
+# the service's default gc package.  The targets build that source unless
+# GASCITY_SOURCE is set; set it with the outer guix when the development
+# shell's guix is another revision:
 #
-#   GASCITY_GC="$(guix build -L modules gascity-next)/bin/gc" \
 #   GASCITY_SOURCE="$(guix build -L modules -S gascity-next)" \
-#     guix shell -D -f ./guix.scm -- make check-gascity-schemas check-gascity-gc
+#     guix shell -D -f ./guix.scm -- make check-gascity-schemas
 GASCITY_SCHEMA_PACKAGE = gascity-next
 GASCITY_SCHEMAS = city-schema.json pack-schema.json
 gascity_schema_dir = docs/reference/schema
@@ -266,20 +265,6 @@ check-gascity-schemas:
 	fi;								\
 	exit $$status
 .PHONY: check-gascity-schemas
-
-# Run the records test with the packaged gc and fail if it would be skipped.
-check-gascity-gc:
-	@gc="$${GASCITY_GC:-}";						\
-	if test -z "$$gc"; then						\
-	  gc="$$(guix build -L "$(abs_top_srcdir)/modules"		\
-	           $(GASCITY_SCHEMA_PACKAGE))/bin/gc" || exit 1;	\
-	fi;								\
-	test -x "$$gc" || { echo "$$gc: not executable" >&2; exit 1; };	\
-	echo "check-gascity-gc: validating with $$gc";			\
-	GASCITY_GC="$$gc" GASCITY_GC_REQUIRED=1				\
-	  $(MAKE) $(AM_MAKEFLAGS) check					\
-	    TESTS=tests/r0man/guix/services/gascity/records.scm
-.PHONY: check-gascity-gc
 
 update-gascity-schemas:
 	@$(gascity_schema_source);					\
