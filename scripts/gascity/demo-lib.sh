@@ -1,5 +1,5 @@
-# Sourced by scripts/gascity-home-container, scripts/gascity-system-container
-# and scripts/gascity-container-smoke-test: the agent CLIs of the bright-lights demo city and the host state they share
+# Sourced by scripts/gascity/home-container, scripts/gascity/system-container
+# and scripts/gascity/container-smoke-test: the agent CLIs of the bright-lights demo city and the host state they share
 # (~/.claude and ~/.claude.json for Claude Code, ~/.pi for pi).
 
 demo_share_warning='The agents run with --dangerously-skip-permissions and can read and modify the shared host ~/.claude, ~/.claude.json and ~/.pi.'

@@ -158,14 +158,14 @@ EXTRA_DIST =					\
   examples/gascity/home.scm			\
   examples/gascity/home-split.scm		\
   examples/gascity/system.scm			\
-  scripts/gascity-container-smoke-test		\
+  scripts/gascity/container-smoke-test		\
   tests/r0man/guix/services/gascity-container.scm	\
   tests/r0man/guix/services/gascity-home-system-container.scm	\
   tests/r0man/guix/services/gascity-parity-home.scm	\
   tests/r0man/guix/services/gascity-test-support.scm	\
-  scripts/gascity-demo-lib.sh			\
-  scripts/gascity-home-container			\
-  scripts/gascity-system-container		\
+  scripts/gascity/demo-lib.sh			\
+  scripts/gascity/home-container			\
+  scripts/gascity/system-container		\
   scripts/github-actions-vm-smoke-test		\
   docs/gascity-service.org				\
   docs/reference/schema/city-schema.json		\
@@ -261,32 +261,32 @@ update-gascity-schemas:
 
 check-gascity-home-container:
 	@echo "Running the Home Gas City container smoke test (needs the Guix daemon and user namespaces)..."
-	$(top_srcdir)/scripts/gascity-container-smoke-test home
+	$(top_srcdir)/scripts/gascity/container-smoke-test home
 .PHONY: check-gascity-home-container
 
 run-gascity-home-container:
 	@echo "Running the interactive bright-lights Home container demo..."
-	$(top_srcdir)/scripts/gascity-home-container
+	$(top_srcdir)/scripts/gascity/home-container
 .PHONY: run-gascity-home-container
 
 run-gascity-system-container:
 	@echo "Running the interactive bright-lights system demo..."
-	$(top_srcdir)/scripts/gascity-system-container
+	$(top_srcdir)/scripts/gascity/system-container
 .PHONY: run-gascity-system-container
 
 check-gascity-system-container:
 	@echo "Running the system Gas City container smoke test (needs the Guix daemon; falls back to a VM)..."
-	$(top_srcdir)/scripts/gascity-container-smoke-test system
+	$(top_srcdir)/scripts/gascity/container-smoke-test system
 .PHONY: check-gascity-system-container
 
 check-gascity-home-system-container:
 	@echo "Running the Home-in-system Gas City smoke test (needs the Guix daemon; falls back to a VM)..."
-	$(top_srcdir)/scripts/gascity-container-smoke-test home-system
+	$(top_srcdir)/scripts/gascity/container-smoke-test home-system
 .PHONY: check-gascity-home-system-container
 
 check-gascity-containers:
 	@echo "Running all Gas City container smoke tests (needs the Guix daemon; falls back to a VM)..."
-	$(top_srcdir)/scripts/gascity-container-smoke-test all
+	$(top_srcdir)/scripts/gascity/container-smoke-test all
 .PHONY: check-gascity-containers
 
 clean-go:

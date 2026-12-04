@@ -2280,13 +2280,13 @@ service defaults, so neither hardcodes the host's =$HOME= or a state path.
   guix system build -L modules examples/gascity/github-machine-user.scm
   #+end_src
 
-=scripts/gascity-container-smoke-test= wraps the image invocations:
+=scripts/gascity/container-smoke-test= wraps the image invocations:
 
 #+begin_src sh
-scripts/gascity-container-smoke-test home     # Home activation and generated TOML
-scripts/gascity-container-smoke-test split    # a split city's SQLite binding converges
-scripts/gascity-container-smoke-test system   # machine-wide lifecycle
-scripts/gascity-container-smoke-test all      # both, in that order
+scripts/gascity/container-smoke-test home     # Home activation and generated TOML
+scripts/gascity/container-smoke-test split    # a split city's SQLite binding converges
+scripts/gascity/container-smoke-test system   # machine-wide lifecycle
+scripts/gascity/container-smoke-test all      # both, in that order
 #+end_src
 
 The =home= check builds =examples/gascity/home.scm= with
@@ -2330,9 +2330,9 @@ NOT part of =make check=, as they need the Guix daemon and, for the VM
 fallback, QEMU:
 
 #+begin_src sh
-make check-gascity-home-container     # scripts/gascity-container-smoke-test home
-make check-gascity-system-container   # scripts/gascity-container-smoke-test system
-make check-gascity-containers         # scripts/gascity-container-smoke-test all
+make check-gascity-home-container     # scripts/gascity/container-smoke-test home
+make check-gascity-system-container   # scripts/gascity/container-smoke-test system
+make check-gascity-containers         # scripts/gascity/container-smoke-test all
 #+end_src
 
 * Interactive container demo
@@ -2345,13 +2345,13 @@ supervisor running a fresh city called =bright-lights= with the builtin
 (=claude-code=, =pi-coding-agent=) on both the supervisor's agent =PATH= (so
 =gc sling= can spawn an agent) and the interactive user's =PATH=.
 
-=scripts/gascity-home-container= wraps the invocation.  It builds and runs the
+=scripts/gascity/home-container= wraps the invocation.  It builds and runs the
 example with =guix home container=, waits (bounded) for
 =home-gascity-supervisor= to reach =Started=, prints a short banner and drops
 you into a login shell:
 
 #+begin_src sh
-scripts/gascity-home-container
+scripts/gascity/home-container
 #+end_src
 
 The banner tells you the city directory and =GC_HOME=, and the commands that
@@ -2381,15 +2381,15 @@ not call a model API itself.
 
 Both demos -- this one and [[*The system-service demo][the system one]], in
 its container and its VM form -- work the same way
-(=scripts/gascity-demo-lib.sh= and =examples/gascity/bright-lights-common.scm=
+(=scripts/gascity/demo-lib.sh= and =examples/gascity/bright-lights-common.scm=
 hold what they share).
 
 =GASCITY_DEMO_PROVIDER= chooses the agent CLIs: =claude= (the default), =pi=,
 or both, comma-separated; the first is the city's default provider.
 
 #+begin_src sh
-GASCITY_DEMO_PROVIDER=pi scripts/gascity-home-container
-GASCITY_DEMO_PROVIDER=claude,pi scripts/gascity-home-container
+GASCITY_DEMO_PROVIDER=pi scripts/gascity/home-container
+GASCITY_DEMO_PROVIDER=claude,pi scripts/gascity/home-container
 #+end_src
 
 Each provider is declared as =[providers.NAME] base = "builtin:NAME"=, and
@@ -2451,9 +2451,9 @@ same with a single command line.  Both are what the non-interactive checks
 use:
 
 #+begin_src sh
-scripts/gascity-home-container -- gc status
-scripts/gascity-home-container -- sh -c 'gc status; command -v claude'
-GASCITY_DEMO_CMD='gc status' scripts/gascity-home-container
+scripts/gascity/home-container -- gc status
+scripts/gascity/home-container -- sh -c 'gc status; command -v claude'
+GASCITY_DEMO_CMD='gc status' scripts/gascity/home-container
 #+end_src
 
 When a shared path is missing the script still boots the demo and prints a
@@ -2476,14 +2476,14 @@ The =bright-lights= example has a system counterpart,
 pinned builtin =core=/=bd= imports) and takes its providers and their CLIs
 from =GASCITY_DEMO_PROVIDER=, exactly like the Home demo ([[#demo-shares]]).
 
-=scripts/gascity-system-container= wraps the invocation.  By default it builds
+=scripts/gascity/system-container= wraps the invocation.  By default it builds
 and runs a *system container* with =sudo guix system container --network= (the
-counterpart of =scripts/gascity-home-container=); pass =--vm= for a rootless
+counterpart of =scripts/gascity/home-container=); pass =--vm= for a rootless
 =guix system vm --no-graphic=.
 
 #+begin_src sh
-scripts/gascity-system-container          # system container (sudo)
-scripts/gascity-system-container --vm     # rootless QEMU VM
+scripts/gascity/system-container          # system container (sudo)
+scripts/gascity/system-container --vm     # rootless QEMU VM
 #+end_src
 
 A system container needs root to map a 65536-uid/gid range into its user

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Smoke tests for the Gas City services in containers and VMs.
 #
-# Usage: scripts/gascity-container-smoke-test [MODE]
+# Usage: scripts/gascity/container-smoke-test [MODE]
 #
 #   home         examples/gascity/home.scm in `guix home container': the
 #                generated files, `gc config show --validate', and a running
@@ -20,9 +20,9 @@
 #                booted like `system': a user's Home service, built by
 #                another account, uses that user's own paths.
 #   all          home, parity, split, system and home-system (the default).
-#   demo-home    scripts/gascity-home-container, driven through its login
+#   demo-home    scripts/gascity/home-container, driven through its login
 #                shell.
-#   demo-vm      scripts/gascity-system-container --vm, driven through its
+#   demo-vm      scripts/gascity/system-container --vm, driven through its
 #                serial console.
 #   demos        demo-home, then demo-vm.
 #
@@ -32,9 +32,9 @@
 set -eu
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-root=$(CDPATH= cd -- "$script_dir/.." && pwd)
+root=$(CDPATH= cd -- "$script_dir/../.." && pwd)
 
-. "$script_dir/gascity-demo-lib.sh"
+. "$script_dir/demo-lib.sh"
 
 usage() {
     echo "usage: $0 [home|parity|split|system|home-system|all|demo-home|demo-vm|demos]" >&2
@@ -473,9 +473,9 @@ run_system() {
 
 # Type commands into the Home demo's login shell.
 run_demo_home() {
-    echo "running scripts/gascity-home-container with a typed command..."
+    echo "running scripts/gascity/home-container with a typed command..."
     marker="DEMO-SHELL-OK-$$"
-    out=$(cat <<TYPED | GASCITY_DEMO_NO_SHARE=1 "$root/scripts/gascity-home-container" 2>&1 || true
+    out=$(cat <<TYPED | GASCITY_DEMO_NO_SHARE=1 "$root/scripts/gascity/home-container" 2>&1 || true
 gc status >/dev/null 2>&1 && echo $marker-STATUS
 shopt -oq posix && echo DEMO-SHELL-IS-POSIX
 cd ~/my-project && echo $marker-PREFIX-\$(bd config get issue_prefix 2>/dev/null)
@@ -500,7 +500,7 @@ TYPED
 # Log in on the system demo VM's serial console and run the banner's
 # commands.
 run_demo_vm() {
-    echo "running scripts/gascity-system-container --vm with typed commands..."
+    echo "running scripts/gascity/system-container --vm with typed commands..."
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/gascity-demo-vm-smoke.XXXXXX")
     marker="DEMO-SHELL-OK-$$"
     mkfifo "$tmp/in"
@@ -510,7 +510,7 @@ run_demo_vm() {
         exit 1
     }
     GASCITY_DEMO_NO_SHARE=1 \
-        script -qfec "'$root/scripts/gascity-system-container' --vm" /dev/null \
+        script -qfec "'$root/scripts/gascity/system-container' --vm" /dev/null \
         < "$tmp/in" > "$tmp/console.log" 2>&1 &
     demo_pid=$!
     exec 3> "$tmp/in"

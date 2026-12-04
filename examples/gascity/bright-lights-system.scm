@@ -1,7 +1,7 @@
 ;;; An interactive system Gas City demo: the "bright-lights" city with the
 ;;; agent CLIs of bright-lights-common.scm and a declared rig,
 ;;; /var/lib/gascity/my-project, ready for `gc sling my-project/claude ...'.
-;;; Run it with scripts/gascity-system-container, which shares your agent
+;;; Run it with scripts/gascity/system-container, which shares your agent
 ;;; logins with the "gascity" account and boots a container or a VM.
 ;;;
 ;;; GASCITY_DEMO_UID and GASCITY_DEMO_GID, set by that script, give the
