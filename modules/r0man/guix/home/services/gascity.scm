@@ -156,7 +156,9 @@ CONFIG, which runs `gc supervisor run' as the current user."
                              (gascity-supervisor-log-file config))
                #:environment-variables
                #$(gascity-supervisor-environment config)))
-     (stop #~(make-kill-destructor))
+     (stop (gascity-supervisor-stop config))
+     (actions (list (gascity-supervisor-stop-all-action
+                     (home-gascity-supervisor-shepherd-service-name config))))
      (respawn? #t))))
 
 (define (home-gascity-supervisor-shepherd-services value)

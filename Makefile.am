@@ -190,6 +190,7 @@ EXTRA_DIST =					\
   tests/r0man/guix/services/gascity/container.scm	\
   tests/r0man/guix/services/gascity/home-system-container.scm	\
   tests/r0man/guix/services/gascity/parity-home.scm	\
+  tests/r0man/guix/services/gascity/stop-home.scm	\
   tests/r0man/guix/services/gascity/test-support.scm	\
   tests/r0man/guix/toml/support.scm			\
   scripts/gascity/demo-lib.sh			\

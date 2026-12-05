@@ -19,7 +19,14 @@
 #   home-system  tests/r0man/guix/services/gascity/home-system-container.scm,
 #                booted like `system': a user's Home service, built by
 #                another account, uses that user's own paths.
-#   all          home, parity, split, system and home-system (the default).
+#   stop         tests/r0man/guix/services/gascity/stop-home.scm in `guix
+#                home container': `herd stop' stops the city's agent session,
+#                its tmux server and Dolt, without SIGKILL.
+#   stop-preserve  the same with `preserve-sessions-on-stop?': the session
+#                survives `herd stop', the next supervisor adopts it, and
+#                `herd stop-all' stops it.
+#   all          home, parity, split, system, home-system, stop and
+#                stop-preserve (the default).
 #   demo-home    scripts/gascity/home-container, driven through its login
 #                shell.
 #   demo-vm      scripts/gascity/system-container --vm, driven through its
@@ -37,7 +44,7 @@ root=$(CDPATH= cd -- "$script_dir/../.." && pwd)
 . "$script_dir/demo-lib.sh"
 
 usage() {
-    echo "usage: $0 [home|parity|split|system|home-system|all|demo-home|demo-vm|demos]" >&2
+    echo "usage: $0 [home|parity|split|system|home-system|stop|stop-preserve|all|demo-home|demo-vm|demos]" >&2
 }
 
 # The check programs run in the container's login shell, which has no grep.
@@ -348,6 +355,188 @@ echo "PASS: split"
 CHECK
 }
 
+# stop_check_body PRESERVE: the check of stop-home.scm; PRESERVE is 0 or 1.
+stop_check_body() {
+    printf 'preserve=%s\n' "$1"
+    cat <<'CHECK'
+set -eu
+
+# gc's bead shim is `#!/bin/sh'.
+PATH="$PATH:/bin"
+export PATH
+
+state="$HOME/.local/state"
+city="$state/gascity/stopper"
+service=home-gascity-supervisor
+shepherd_log="$state/shepherd/shepherd.log"
+fail() {
+    printf 'FAIL: %s\n' "$1" >&2
+    echo "----- $state/gascity/supervisor-provision.log (tail) -----" >&2
+    tail -n 20 "$state/gascity/supervisor-provision.log" >&2 2>/dev/null || true
+    echo "----- $state/gascity/supervisor.log (tail) -----" >&2
+    tail -n 60 "$state/gascity/supervisor.log" >&2 2>/dev/null || true
+    echo "----- $shepherd_log (tail) -----" >&2
+    tail -n 30 "$shepherd_log" >&2 2>/dev/null || true
+    echo "----- processes -----" >&2
+    for p in /proc/[0-9]*; do
+        c=$(tr '\0' ' ' 2>/dev/null < "$p/cmdline") || continue
+        [ -n "$c" ] && echo "${p#/proc/} $c" >&2
+    done
+    exit 1
+}
+
+# `guix home container' mounts /dev/pts with ptmxmode=000, so tmux cannot
+# allocate a PTY.  The container user owns the node and can chmod it.
+[ -e /dev/pts/ptmx ] && chmod 666 /dev/pts/ptmx 2>/dev/null || true
+
+# pids PATTERN: the PIDs whose command line matches the case PATTERN.
+pids() {
+    for p in /proc/[0-9]*; do
+        c=$(tr '\0' ' ' 2>/dev/null < "$p/cmdline") || continue
+        # Skip the shell running this check, whose command line holds the
+        # patterns too (stop_check_marker).
+        case "$c" in
+            *stop_check_marker*) ;;
+            $1) echo "${p#/proc/}" ;;
+        esac
+    done
+}
+
+# The PIDs on one line.  The core pack's agents use the city's provider too,
+# so there can be several sleeps.
+tmux_servers() { echo $(pids 'tmux *start-server*'); }
+dolt_servers() { echo $(pids '*dolt sql-server*'); }
+sleepers() { echo $(pids '/*/bin/sleep 100000 '); }
+
+wait_running() {
+    i=0
+    while [ "$i" -lt 240 ]; do
+        case "$(herd status "$service" 2>&1 || true)" in
+            *"It is running since"*|*"It is started"*) return 0 ;;
+        esac
+        sleep 1
+        i=$((i + 1))
+    done
+    fail "$service did not reach running"
+}
+
+# wait_for_agent: wait until the agent's sleep runs in a tmux server and gc
+# has finished starting it (the same sleep for 20s); print its PID.
+wait_for_agent() {
+    i=0
+    while [ "$i" -lt 240 ]; do
+        agent=$(sleepers)
+        if [ -n "$agent" ] && [ -n "$(tmux_servers)" ]; then
+            sleep 20
+            if [ "$(sleepers)" = "$agent" ]; then
+                echo "$agent"
+                return 0
+            fi
+        fi
+        sleep 1
+        i=$((i + 1))
+    done
+    fail "the agent session did not start"
+}
+
+alive() { [ -n "$1" ] && kill -0 $1 2>/dev/null; }
+
+wait_running
+agent=$(wait_for_agent)
+servers=$(tmux_servers)
+dolts=$(dolt_servers)
+[ -n "$servers" ] || fail "no tmux server runs the agent"
+[ -n "$dolts" ] || fail "no Dolt server runs"
+echo "agent session: sleep $agent, tmux $servers, dolt $dolts"
+
+# log_count PATTERN: the number of lines of the Shepherd log matching PATTERN.
+log_count() {
+    n=0
+    if [ -f "$shepherd_log" ]; then
+        while IFS= read -r line; do
+            case "$line" in $1) n=$((n + 1)) ;; esac
+        done < "$shepherd_log"
+    fi
+    echo "$n"
+}
+grace_messages() { log_count '*Grace period*'; }
+# The output of `gc supervisor stop --wait', which Shepherd logs as "[gc] ...".
+socket_stops() { log_count '*] Supervisor stopped.'; }
+
+grace_before=$(grace_messages)
+socket_before=$(socket_stops)
+start=$(date +%s)
+herd stop "$service" || fail "herd stop failed"
+echo "herd stop took $(( $(date +%s) - start ))s"
+case "$(herd status "$service" 2>&1 || true)" in
+    *"It is stopped"*) ;;
+    *) fail "$service is not stopped after herd stop" ;;
+esac
+[ "$(grace_messages)" = "$grace_before" ] \
+    || fail "Shepherd sent SIGKILL: $(tail -n 5 "$shepherd_log")"
+echo "no SIGKILL after the grace period"
+[ -z "$(pids '*gc supervisor run*')" ] || fail "gc supervisor run survived"
+
+if [ "$preserve" = 0 ]; then
+    [ "$(socket_stops)" -gt "$socket_before" ] \
+        || fail "herd stop did not stop the supervisor with gc supervisor stop"
+    echo "herd stop: gc supervisor stop --wait stopped the supervisor"
+    # Give the processes gc signalled a moment to be reaped.
+    sleep 2
+    [ -z "$(sleepers)" ] || fail "the agents' sleep $(sleepers) survived herd stop"
+    [ -z "$(tmux_servers)" ] || fail "a tmux server survived herd stop"
+    [ -z "$(dolt_servers)" ] || fail "Dolt survived herd stop"
+    echo "herd stop: no agent, tmux server or Dolt left"
+    echo "PASS: stop"
+    exit 0
+fi
+
+[ "$(socket_stops)" = "$socket_before" ] \
+    || fail "herd stop ran gc supervisor stop although sessions are preserved"
+alive "$agent" || fail "the agent's sleep $agent did not survive herd stop"
+alive "$servers" || fail "the tmux server $servers did not survive herd stop"
+echo "herd stop: the session survived"
+
+herd start "$service" || fail "herd start failed"
+wait_running
+# Let the new controller reconcile its sessions a few times.
+sleep 45
+alive "$agent" || fail "the new supervisor replaced the agent's sleep $agent"
+[ "$(sleepers)" = "$agent" ] \
+    || fail "the agents' sleeps changed after herd start: $(sleepers)"
+echo "herd start: the new supervisor adopted the session (sleep $agent)"
+
+grace_before=$(grace_messages)
+socket_before=$(socket_stops)
+herd stop-all "$service" || fail "herd stop-all failed"
+case "$(herd status "$service" 2>&1 || true)" in
+    *"It is stopped"*) ;;
+    *) fail "$service is not stopped after herd stop-all" ;;
+esac
+[ "$(grace_messages)" = "$grace_before" ] \
+    || fail "Shepherd sent SIGKILL on stop-all: $(tail -n 5 "$shepherd_log")"
+[ "$(socket_stops)" -gt "$socket_before" ] \
+    || fail "herd stop-all did not stop the supervisor with gc supervisor stop"
+sleep 2
+[ -z "$(sleepers)" ] || fail "the agents' sleep $(sleepers) survived herd stop-all"
+[ -z "$(tmux_servers)" ] || fail "a tmux server survived herd stop-all"
+[ -z "$(dolt_servers)" ] || fail "Dolt survived herd stop-all"
+echo "herd stop-all: no agent, tmux server or Dolt left"
+echo "PASS: stop-preserve"
+CHECK
+}
+
+run_stop() {
+    preserve=$1
+    file="$root/tests/r0man/guix/services/gascity/stop-home.scm"
+    check=$(stop_check_body "$preserve")
+
+    echo "building and running the stop Home container (preserve=$preserve)..."
+    GASCITY_SMOKE_PRESERVE=$preserve \
+        guix home container -L "$root/modules" --expose=/bin=/bin \
+        "$file" -- "$check"
+}
+
 run_split() {
     file="$root/examples/gascity/home-split.scm"
     check=$(split_check_body)
@@ -625,8 +814,11 @@ case "$action" in
     system) require_guix; run_system ;;
     home-system)
             require_guix; run_system home-system-container.scm ;;
+    stop)   require_guix; run_stop 0 ;;
+    stop-preserve)
+            require_guix; run_stop 1 ;;
     all)    require_guix; run_home; run_parity; run_split; run_system
-            run_system home-system-container.scm ;;
+            run_system home-system-container.scm; run_stop 0; run_stop 1 ;;
     -h|--help) usage; exit 0 ;;
     *) usage; exit 2 ;;
 esac

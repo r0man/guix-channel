@@ -1124,6 +1124,121 @@ without extra-config"
 
 
 ;;;
+;;; Stopping the supervisor.
+;;;
+
+(test-group "supervisor stop"
+  (define shepherd-service-actions
+    ;; Not exported by (gnu services shepherd).
+    (@@ (gnu services shepherd) shepherd-service-actions))
+
+  (define (supervisor-service config)
+    (find (lambda (service)
+            (not (shepherd-service-one-shot? service)))
+          (gascity-supervisor-shepherd-services (list config))))
+
+  (define (stop-source config)
+    (format #f "~s" (gexp->approximate-sexp
+                     (shepherd-service-stop (supervisor-service config)))))
+
+  (define (rejected-field config)
+    (error-message
+     (lambda () (gascity-supervisor-configurations (list config)))))
+
+  (test-equal "preserve-sessions-on-stop? defaults to #f and stop-timeout to 120"
+    '(#f 120)
+    (let ((config (gascity-supervisor-configuration)))
+      (list (gascity-supervisor-configuration-preserve-sessions-on-stop? config)
+            (gascity-supervisor-configuration-stop-timeout config))))
+
+  (test-assert "both values of preserve-sessions-on-stop? are accepted"
+    (and (pair? (gascity-supervisor-configurations
+                 (list (gascity-supervisor-configuration
+                        (preserve-sessions-on-stop? #t) (stop-timeout 300)))))
+         (pair? (gascity-supervisor-configurations
+                 (list (gascity-supervisor-configuration
+                        (preserve-sessions-on-stop? #f) (stop-timeout 1)))))))
+
+  (test-assert "a preserve-sessions-on-stop? that is not a boolean is rejected"
+    (let ((message (rejected-field (gascity-supervisor-configuration
+                                    (preserve-sessions-on-stop? 'yes)))))
+      (and message
+           (string-contains message "preserve-sessions-on-stop?")
+           (string-contains message "a boolean"))))
+
+  (test-equal "a stop-timeout that is not a positive integer is rejected"
+    '(#t #t #t #t #t)
+    (map (lambda (timeout)
+           (let ((message (rejected-field (gascity-supervisor-configuration
+                                           (stop-timeout timeout)))))
+             (and message
+                  (string-contains message "stop-timeout")
+                  (string-contains message "positive integer")
+                  #t)))
+         (list 0 -5 1.5 "120" 'unset)))
+
+  (let ((source (stop-source (gascity-supervisor-configuration
+                              (stop-timeout 300)))))
+    (test-assert "by default, stop runs gc supervisor stop --wait"
+      (string-contains
+       source
+       "\"supervisor\" \"stop\" \"--wait\" \"--wait-timeout\" \"300s\""))
+    (test-assert "the stop command runs as the service user and group"
+      (string-contains source "#:user \"gascity\" #:group \"gascity\""))
+    (test-assert "the stop command gets the supervisor's GC_HOME"
+      (and (string-contains source "\"GC_HOME=/var/lib/gascity/.gc\"")
+           (string-contains source
+                            "\"XDG_RUNTIME_DIR=/var/lib/gascity/.gc\"")))
+    (test-assert "a supervisor still running afterwards is killed after 10s"
+      (string-contains source "(make-kill-destructor #:grace-period 10)"))
+    (test-assert "the destructive stop does not preserve sessions on SIGTERM"
+      (not (string-contains source "PRESERVE_SESSIONS"))))
+
+  (let ((source (stop-source (gascity-supervisor-configuration
+                              (user "agent") (group "agents")
+                              (gc-home "/srv/gc")))))
+    (test-assert "the stop command follows user, group and gc-home"
+      (and (string-contains source "#:user \"agent\" #:group \"agents\"")
+           (string-contains source "\"GC_HOME=/srv/gc\""))))
+
+  (let ((source (stop-source (gascity-supervisor-configuration
+                              (preserve-sessions-on-stop? #t)
+                              (stop-timeout 200)))))
+    (test-assert "preserving sessions, stop sends SIGTERM with a stop-timeout grace"
+      (string-contains source "(make-kill-destructor #:grace-period 200)"))
+    (test-assert "preserving sessions, stop-all still runs gc supervisor stop"
+      (and (string-contains source "(memq (quote stop-all) args)")
+           (string-contains source "\"--wait-timeout\" \"200s\""))))
+
+  (test-equal "the environment preserves sessions on SIGTERM only when asked"
+    '(#f "1")
+    (map (lambda (preserve?)
+           (assoc-ref (gascity-supervisor-static-environment
+                       (gascity-supervisor-configuration
+                        (preserve-sessions-on-stop? preserve?)))
+                      "GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL"))
+         '(#f #t)))
+
+  (test-equal "the supervisor has a stop-all action"
+    '(stop-all)
+    (map shepherd-action-name
+         (shepherd-service-actions
+          (supervisor-service (gascity-supervisor-configuration)))))
+
+  (test-assert "stop-all stops its own service with the stop-all argument"
+    (let ((source (format #f "~s"
+                          (gexp->approximate-sexp
+                           (shepherd-action-procedure
+                            (car (shepherd-service-actions
+                                  (supervisor-service
+                                   (gascity-supervisor-configuration
+                                    (id "a") (port 8372))))))))))
+      (string-contains
+       source
+       "(stop-service (lookup-service (quote gascity-supervisor-a)) (quote stop-all))"))))
+
+
+;;;
 ;;; Hardening hooks: requirements, environment, git config, groups.
 ;;;
 
@@ -1220,7 +1335,9 @@ without extra-config"
     '(("HOME" "home-directory") ("GC_HOME" "gc-home")
       ("XDG_RUNTIME_DIR" "gc-home") ("DOLT_ROOT_PATH" "state-directory")
       ("TMPDIR" "state-directory") ("PATH" "path-directories")
-      ("GIT_CONFIG_GLOBAL" "git-config"))
+      ("GIT_CONFIG_GLOBAL" "git-config")
+      ("GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL"
+       "preserve-sessions-on-stop?"))
     (filter-map
      (lambda (expected)
        (let ((message (error-message
@@ -1238,7 +1355,9 @@ without extra-config"
      '(("HOME" "home-directory") ("GC_HOME" "gc-home")
        ("XDG_RUNTIME_DIR" "gc-home") ("DOLT_ROOT_PATH" "state-directory")
        ("TMPDIR" "state-directory") ("PATH" "path-directories")
-       ("GIT_CONFIG_GLOBAL" "git-config"))))
+       ("GIT_CONFIG_GLOBAL" "git-config")
+       ("GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL"
+        "preserve-sessions-on-stop?"))))
 
   (test-assert "the variables without a field stay overridable"
     (pair? (gascity-supervisor-configurations
@@ -1247,7 +1366,6 @@ without extra-config"
                     '("USER=gascity" "LOGNAME=gascity" "GIT_TERMINAL_PROMPT=1"
                       "SSL_CERT_FILE=/etc/own.pem" "SSL_CERT_DIR=/etc/own"
                       "GIT_SSL_CAINFO=/etc/own.pem" "GUIX_LOCPATH=/l"
-                      "GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL=0"
                       "ANYTHING_ELSE=1")))))))
 
   (test-assert "a name set twice in environment-variables is an error"
