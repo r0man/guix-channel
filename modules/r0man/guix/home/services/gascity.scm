@@ -176,22 +176,14 @@ requires it."
 
 (define (home-gascity-supervisor-activation value)
   "Return the Home activation gexp of VALUE: create each instance's state
-directory and write its generated files, without the chown of the system
-activation."
-  (let* ((configs (home-gascity-supervisor-configurations value))
-         (directories
-          (map (lambda (config)
-                 (gascity-file-name->gexp
-                  (gascity-supervisor-state-directory config)))
-               configs)))
-    #~(begin
-        (use-modules (guix build utils))
-        (for-each mkdir-p (list #$@directories))
-        #$@(map (lambda (config)
-                  #~(invoke
-                     #$(gascity-supervisor-activation-program
-                        config #:chown? #f)))
-                configs))))
+directory and run its activation program, without the chown of the system
+activation.  A failing instance is handled as on the system: reported,
+recorded and skipped, so it cannot abort the rest of the Home activation."
+  (gascity-supervisor-activation-gexp
+   (home-gascity-supervisor-configurations value)
+   #:chown? #f
+   #:service-name home-gascity-supervisor-shepherd-service-name
+   #:create-state-directory? #t))
 
 (define (home-gascity-supervisor-profile value)
   "Return the packages of the supervisor instances of VALUE."

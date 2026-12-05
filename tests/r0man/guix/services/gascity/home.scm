@@ -365,9 +365,91 @@ structure holding them, with every nested gexp and program file expanded."
 
 (test-assert "the home activation creates the state directory"
   (let ((source (deep-string (home-activation (list (supervisor))))))
-    (and (string-contains source "(for-each mkdir-p (list")
+    (and (string-contains source "(mkdir-p state-directory)")
          (string-contains source "XDG_STATE_HOME")
          (string-contains source "\"/gascity\""))))
+
+;;;
+;;; A failing activation.
+;;;
+;;; The activation gexps are run with plain `guile'.  Their activation
+;;; programs are store items, which `write-program-source' replaces by a file
+;;; that does not exist (so the program fails), or, with %SUCCEED, by `true'.
+
+(define system-activation
+  (@@ (r0man guix services gascity) gascity-supervisor-activation))
+
+(define %succeed
+  (lambda (thing)
+    (and (equal? thing '(*approximate*)) "true")))
+
+(define (activation-directory name)
+  (let ((directory (string-append (or (getenv "TMPDIR") "/tmp")
+                                  "/gascity-activation-failure-" name "-"
+                                  (number->string (getpid)))))
+    (system* "rm" "-rf" directory)
+    (mkdir directory)
+    directory))
+
+(define (instance directory id state-directory port)
+  (gascity-supervisor-configuration
+   (id id)
+   (port port)
+   (state-directory state-directory)
+   (home-directory state-directory)
+   (gc-home (string-append state-directory "/.gc"))
+   (log-directory (string-append directory "/log"))))
+
+(define (failure-file directory id)
+  (string-append directory "/log/supervisor-" id "-activation-failed"))
+
+(define (run-activation gexp directory . rewrite)
+  (apply run-program (program-file "activation" gexp)
+         (string-append directory "/activation.scm")
+         (if (null? rewrite) '() (list #:rewrite (car rewrite)))))
+
+(test-group "a home instance whose activation fails"
+  ;; `bad' cannot create its state directory below a plain file; `good'
+  ;; succeeds and has a failure recorded by an earlier activation.
+  (define directory (activation-directory "home"))
+  (call-with-output-file (string-append directory "/file") (const #t))
+  (mkdir (string-append directory "/log"))
+  (call-with-output-file (failure-file directory "good") (const #t))
+  (define status
+    (run-activation
+     (home-activation
+      (list (instance directory "bad" (string-append directory "/file/state")
+                      8372)
+            (instance directory "good" (string-append directory "/good")
+                      8373)))
+     directory %succeed))
+  (test-eqv "does not abort the Home activation" 0 status)
+  (test-assert "is recorded"
+    (file-exists? (failure-file directory "bad")))
+  (test-assert "does not stop the next instance"
+    (file-exists? (string-append directory "/good")))
+  (test-assert "a successful activation clears an earlier failure"
+    (not (file-exists? (failure-file directory "good")))))
+
+(test-group "system instances whose activation programs fail"
+  (define directory (activation-directory "system"))
+  (define status
+    (run-activation
+     (system-activation
+      (list (instance directory "a" (string-append directory "/a") 8372)
+            (instance directory "b" (string-append directory "/b") 8373)))
+     directory))
+  (test-eqv "do not abort the system activation" 0 status)
+  (test-assert "are each recorded"
+    (and (file-exists? (failure-file directory "a"))
+         (file-exists? (failure-file directory "b")))))
+
+(test-assert "the provision refuses to run after a failed activation"
+  (let* ((config (instance "/srv" "a" "/srv/a" 8372))
+         (source (deep-string
+                  (gascity-supervisor-provision-program config))))
+    (and (string-contains source (failure-file "/srv" "a"))
+         (string-contains source "the last activation failed"))))
 
 ;;;
 ;;; System to Home service mapping.

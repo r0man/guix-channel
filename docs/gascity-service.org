@@ -3094,8 +3094,15 @@ every derived path is keyed off it.  Two phases:
   The log directory stays root's because Shepherd opens the supervisor's
   =#:log-file= as root and follows symbolic links.  An instance whose
   activation refuses a path or fails is reported and skipped; it does not
-  abort the activation of the rest of the system.  The Home service runs as
-  the user already and writes everything in-process.
+  abort the activation of the other instances or of the rest of the system.
+  The failure is recorded in =<log-directory>/supervisor[-ID]-activation-failed=
+  (root's on the system, so the service user cannot forge or remove it), and
+  the next successful activation removes it.  While it exists the provision
+  one-shot fails, so =herd status= shows the instance as failed and the
+  supervisor does not start on files the activation left half written; a
+  supervisor that is already running keeps running.  The Home service runs
+  as the user already and writes everything in-process, and handles a
+  failing instance the same way.
 - Provision one-shot (runs as the service user, and the supervisor =requires=
   it) does the *stateful* work per instance: writes =.gc/site.toml=, runs
   =gc init --file <city>/city.toml --preserve-existing --no-start
