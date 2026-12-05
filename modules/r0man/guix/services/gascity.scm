@@ -102,6 +102,8 @@
             gascity-city-directory
             gascity-city-site->toml-string
             gascity-supervisor-activation-program
+            gascity-supervisor-activation-failure-file
+            gascity-supervisor-activation-gexp
             gascity-supervisor-provision-program
             gascity-supervisor-provision-stamp-file
             gascity-supervisor-program
@@ -1946,6 +1948,16 @@ of `gc init' counts as success."
              (apply log fmt args)
              (exit 1))
 
+           ;; The last activation of this instance failed: its files may be
+           ;; half written, so do not provision or start on them.
+           (let ((failure-file
+                  #$(gascity-file-name->gexp
+                     (gascity-supervisor-activation-failure-file config))))
+             (when (file-exists? failure-file)
+               (fail "the last activation failed (~a); fix it and \
+reconfigure, then start the supervisor again"
+                     failure-file)))
+
            (define (install-file file content mode)
              (let ((same? (and (file-exists? file)
                                (let ((old (call-with-input-file file
@@ -2399,23 +2411,100 @@ user ~s and share its credentials~%")
          (shell (file-append bash "/bin/bash")))))
     created-users)))
 
+(define (gascity-supervisor-activation-failure-file config)
+  "Return the file that records a failed activation of the supervisor
+instance CONFIG.  The activation writes it when the instance's activation
+program fails and removes it when the program succeeds; while it exists the
+provision one-shot fails, so the supervisor does not start on files the
+activation left half written.  It lives in the log directory, which stays
+root's on the system, so the service user cannot forge or remove it."
+  (gascity-file-name-append (gascity-supervisor-log-directory config)
+                            "/supervisor"
+                            (gascity-supervisor-id-suffix config)
+                            "-activation-failed"))
+
+(define* (gascity-supervisor-activation-gexp configs
+                                             #:key
+                                             (chown? #t)
+                                             (service-name
+                                              gascity-supervisor-shepherd-service-name)
+                                             (create-state-directory? #f))
+  "Return a gexp that runs the activation program of each supervisor
+instance in CONFIGS, passing CHOWN? to `gascity-supervisor-activation-program'.
+The system and the Home activation share it, so a failing instance is
+handled the same way in both: it is reported on the error port, recorded in
+its `gascity-supervisor-activation-failure-file', and skipped, so it cannot
+abort the other instances or the rest of the activation.  SERVICE-NAME
+returns the Shepherd service name the messages use.  With
+CREATE-STATE-DIRECTORY?, each instance's state directory is created first."
+  (with-imported-modules '((guix build utils))
+    #~(begin
+        (use-modules (guix build utils))
+
+        (define (activate-gascity-instance name program state-directory
+                                           failure-file)
+          ;; Run PROGRAM and return its status, or #f when it could not be
+          ;; run at all.  Never raise.
+          (define status
+            (catch #t
+              (lambda ()
+                (when state-directory
+                  (mkdir-p state-directory))
+                (system* program))
+              (lambda args
+                (format (current-error-port)
+                        "gascity: activation of ~a failed: ~s~%" name args)
+                #f)))
+          (define code
+            ;; The exit code for the messages, or the raw status when the
+            ;; program was killed by a signal.
+            (and status (or (status:exit-val status) status)))
+          (catch #t
+            (lambda ()
+              (if (and status (zero? status))
+                  (when (file-exists? failure-file)
+                    (delete-file failure-file))
+                  (let ((directory (dirname failure-file)))
+                    (format (current-error-port)
+                            "gascity: activation of ~a failed~@[ (status ~a)~]; \
+see the messages above.  ~a will not start until an activation succeeds.~%"
+                            name code name)
+                    (mkdir-p directory)
+                    ;; Never follow a symbolic link here: this may run as
+                    ;; root.
+                    (if (eq? 'directory (stat:type (lstat directory)))
+                        (call-with-output-file failure-file
+                          (lambda (port)
+                            (format port "activation of ~a failed at ~a~@[ \
+with status ~a~]~%"
+                                    name (current-time) code)))
+                        (format (current-error-port)
+                                "gascity: ~a is not a directory; the failure \
+of ~a is not recorded~%"
+                                directory name)))))
+            (lambda args
+              (format (current-error-port)
+                      "gascity: cannot record the activation result of ~a: ~s~%"
+                      name args))))
+
+        #$@(map (lambda (config)
+                  #~(activate-gascity-instance
+                     '#$(service-name config)
+                     #$(gascity-supervisor-activation-program
+                        config #:chown? chown?)
+                     #$(and create-state-directory?
+                            (gascity-file-name->gexp
+                             (gascity-supervisor-state-directory config)))
+                     #$(gascity-file-name->gexp
+                        (gascity-supervisor-activation-failure-file config))))
+                configs))))
+
 (define (gascity-supervisor-activation value)
   "Return the activation gexp of VALUE: run each instance's activation
-program as root.  A failing instance is reported and skipped, so it cannot
-abort the activation of the rest of the system."
-  (define configs
-    (gascity-supervisor-configurations value))
-  #~(begin
-      #$@(map (lambda (config)
-                #~(unless (zero? (system*
-                                  #$(gascity-supervisor-activation-program
-                                     config)))
-                    (format (current-error-port)
-                            "gascity: activation of ~a failed; see the \
-messages above~%"
-                            '#$(gascity-supervisor-shepherd-service-name
-                                config))))
-              configs)))
+program as root.  A failing instance is reported, recorded and skipped, so
+it cannot abort the activation of the rest of the system."
+  (gascity-supervisor-activation-gexp
+   (gascity-supervisor-configurations value)))
 
 (define (gascity-supervisor-profile value)
   "Return the packages of the supervisor instances of VALUE."
