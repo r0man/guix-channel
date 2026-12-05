@@ -22,6 +22,10 @@
  (guix utils)
  (srfi srfi-1))
 
+;; The gc release that the Gas City records model, for the records test.
+(add-to-load-path (string-append (dirname (current-filename)) "/modules"))
+(use-modules ((r0man guix packages task-management) #:select (gascity)))
+
 (define-public guile-r0man-channel
   (package
     (name "guile-r0man-channel")
@@ -41,6 +45,8 @@
            automake
            ;; coreutils, git and util-linux (unshare) are used by the tests.
            coreutils
+           ;; The records test loads a maximal city into this gc.
+           gascity
            git
            gnu-gettext
            guile-next

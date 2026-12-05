@@ -51,7 +51,6 @@
             gascity-rig-configuration-path
             gascity-rig-configuration-prefix
             gascity-rig-configuration-default-branch
-            gascity-rig-configuration-default-merge-strategy
             gascity-rig-configuration-suspended?
             gascity-rig-configuration-suspended-on-start?
             gascity-rig-configuration-formulas-dir
@@ -62,24 +61,19 @@
             gascity-rig-configuration-patches
             gascity-rig-configuration-default-sling-target
             gascity-rig-configuration-default-sling-targets
-            gascity-rig-configuration-federation
-            gascity-rig-configuration-namespace
             gascity-rig-configuration-session-sleep
             gascity-rig-configuration-dolt-host
             gascity-rig-configuration-dolt-port
             gascity-rig-configuration-formula-vars
-            gascity-rig-configuration-beads-proxied-idle-timeout
             gascity-rig-patch-configuration
             gascity-rig-patch-configuration?
             gascity-rig-patch-configuration-name
             gascity-rig-patch-configuration-path
             gascity-rig-patch-configuration-prefix
             gascity-rig-patch-configuration-default-branch
-            gascity-rig-patch-configuration-default-merge-strategy
             gascity-rig-patch-configuration-suspended?
             gascity-rig-patch-configuration-suspended-on-start?
             gascity-rig-patch-configuration-formula-vars
-            gascity-rig-patch-configuration-beads-proxied-idle-timeout
             gascity-patches-configuration
             gascity-patches-configuration?
             gascity-patches-configuration-agents
@@ -109,11 +103,6 @@
   (default-branch
    maybe-string
    "The `default_branch' key.")
-  (default-merge-strategy
-   maybe-string
-   "The merge strategy `gc sling' stamps on beads routed into the rig,
-\"direct\", \"mr\" or \"local\"."
-   (serializer (gascity-enum-serializer %gascity-merge-strategies)))
   (suspended?
    maybe-boolean
    "The `suspended' key.")
@@ -144,16 +133,6 @@
   (default-sling-targets
    maybe-list-of-strings
    "The `default_sling_targets' key.")
-  (federation
-   maybe-string
-   "Which agents may act on the rig's bead store, \"city\" (the default) or
-\"rig\"."
-   (serializer (gascity-enum-serializer '("city" "rig"))))
-  (namespace
-   maybe-string
-   "Whether another city may serve this rig's namespace, \"shared\" (the
-default) or \"exclusive\" (which requires federation \"rig\")."
-   (serializer (gascity-enum-serializer '("shared" "exclusive"))))
   (session-sleep
    maybe-gascity-session-sleep-configuration
    "The `[session_sleep]' table.")
@@ -166,10 +145,6 @@ default) or \"exclusive\" (which requires federation \"rig\")."
   (formula-vars
    maybe-string-map
    "The `formula_vars' key.")
-  (beads-proxied-idle-timeout
-   maybe-string
-   "Overrides `[beads] proxied_idle_timeout' for this rig."
-   (serializer (gascity-field-serializer gascity-serialize-proxied-idle-timeout)))
   (prefix gascity-))
 
 (define (validate-rig config)
@@ -177,23 +152,16 @@ default) or \"exclusive\" (which requires federation \"rig\")."
 rule gc enforces."
   (define record "gascity-rig-configuration")
   (match-record config <gascity-rig-configuration>
-    (name path prefix default-branch default-merge-strategy suspended?
-          suspended-on-start? formulas-dir includes imports
-          max-active-sessions overrides patches default-sling-target
-          default-sling-targets federation namespace session-sleep dolt-host
-          dolt-port formula-vars beads-proxied-idle-timeout)
+    (name path prefix default-branch suspended? suspended-on-start?
+          formulas-dir includes imports max-active-sessions overrides patches
+          default-sling-target default-sling-targets session-sleep dolt-host
+          dolt-port formula-vars)
     (when (equal? name "*")
       (raise (formatted-message
               (G_ "gascity: ~a: field 'name' may not be \"*\", which gc \
 reserves as the wildcard of [[orders.overrides]]")
               record)))
-    (gascity-validate-default-branch record default-branch)
-    (when (and (equal? namespace "exclusive")
-               (not (equal? federation "rig")))
-      (raise (formatted-message
-              (G_ "gascity: gascity-rig-configuration: field 'namespace' set \
-to \"exclusive\" requires field 'federation' set to \"rig\", got ~s")
-              federation)))))
+    (gascity-validate-default-branch record default-branch)))
 
 (define-gascity-record gascity-rig-configuration
   (validate validate-rig))
@@ -222,10 +190,6 @@ makes `gc init' reject the whole city as a pre-1.0 site binding."
   (default-branch
    maybe-string
    "The `default_branch' key.")
-  (default-merge-strategy
-   maybe-string
-   "\"direct\", \"mr\" or \"local\"; \"\" clears the rig's merge strategy."
-   (serializer (gascity-enum-serializer %gascity-merge-strategies)))
   (suspended?
    maybe-boolean
    "The `suspended' key.")
@@ -235,10 +199,6 @@ makes `gc init' reject the whole city as a pre-1.0 site binding."
   (formula-vars
    maybe-string-map
    "The `formula_vars' key.")
-  (beads-proxied-idle-timeout
-   maybe-string
-   "The `beads_proxied_idle_timeout' key."
-   (serializer (gascity-field-serializer gascity-serialize-proxied-idle-timeout)))
   (prefix gascity-))
 
 (define (validate-rig-patch config)
@@ -246,8 +206,8 @@ makes `gc init' reject the whole city as a pre-1.0 site binding."
 a rule gc enforces."
   (define record "gascity-rig-patch-configuration")
   (match-record config <gascity-rig-patch-configuration>
-    (name path prefix default-branch default-merge-strategy suspended?
-          suspended-on-start? formula-vars beads-proxied-idle-timeout)
+    (name path prefix default-branch suspended? suspended-on-start?
+          formula-vars)
     (gascity-validate-default-branch record default-branch)))
 
 (define-gascity-record gascity-rig-patch-configuration

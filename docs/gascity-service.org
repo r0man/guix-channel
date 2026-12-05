@@ -256,18 +256,15 @@ struct, which is the emission order of the generated TOML.
   =$VAR= reference; see [[#secrets]].
 - *Enums.*  A key with a closed value set is checked against it exactly:
   write the canonical lower-case value.  gc itself trims and folds case for
-  some of these keys (=session_reconciler=, =work_ladder=, the =[beads]= and
-  =[ops]= modes, =visibility=, =scope=, =target=); the records do not, so that
-  one spelling is in use.
+  some of these keys (the =[beads]= modes, =visibility=, =scope=,
+  =target=); the records do not, so that one spelling is in use.
 - *The empty string.*  For most string keys gc reads =""= as unset, and the
   records then accept it and emit it.  Where gc does not, neither do the
-  records: =scope= of a pack requirement must be ="city"= or ="rig"=, and
-  =beads_proxied_idle_timeout= of a rig is an unparseable timeout when empty.
+  records: =scope= of a pack requirement must be ="city"= or ="rig"=.
   Prefer leaving a field unset.
 - *Stricter than gc, on purpose.*  For a number of keys gc only warns about a
   value it does not know and falls back to its default (an unparseable
-  duration, an unknown =work_ladder=, =nudge_dispatcher= or bead policy
-  =storage=).  The records refuse such a value when the configuration is
+  duration, an unknown =nudge_dispatcher= or bead policy =storage=).  The records refuse such a value when the configuration is
   built: a typo should not quietly become a default.  They do not refuse a
   value gc honours as a distinct setting.
 - *Deprecated keys.*  A key gc still loads but warns about is kept and marked
@@ -279,9 +276,7 @@ struct, which is the emission order of the generated TOML.
   - =delete_after_close= of a bead policy also takes whole days: ="2d"=,
     ="1d12h"=;
   - =sleep_after_idle= and the =[session_sleep]= keys take a Go duration or
-    ="off"=;
-  - =proxied_idle_timeout= and =beads_proxied_idle_timeout= take ="0"=
-    (never) or at least ="1m"=.
+    ="off"=.
 - *Validation.*  A record checks what gc itself rejects or misreads and what
   is cheap and certain to check, when the system or home is built.  An error
   says where it is and what is wrong: the city or pack, the path of tables
@@ -321,7 +316,7 @@ account, the directories and the paths.  Its =settings= field owns the
 | Field | Accessor | Role |
 |-------+----------+------|
 | =id= | =gascity-supervisor-configuration-id= | unique; suffixes the Shepherd service, log file and socket |
-| =package= | =gascity-supervisor-configuration-package= | the =gc= package (default =gascity-next=, which the records model; see [[*Which gc]]) |
+| =package= | =gascity-supervisor-configuration-package= | the =gc= package (default =gascity=, the release the records model; see [[*Which gc]]) |
 | =user= | =gascity-supervisor-configuration-user= | account (system only; default =gascity=) |
 | =group= | =gascity-supervisor-configuration-group= | group (system only; default =gascity=) |
 | =create-account?= | =gascity-supervisor-configuration-create-account?= | declare the user and its groups (system only; default =#t=); see below |
@@ -428,7 +423,6 @@ fields (emitted):
 | =dolt= | =gascity-city-configuration-dolt= | =[dolt]= |
 | =storage= | =gascity-city-configuration-storage= | =[storage]= |
 | =beads= | =gascity-city-configuration-beads= | =[beads]= |
-| =ops= | =gascity-city-configuration-ops= | =[ops]= |
 | =session= | =gascity-city-configuration-session= | =[session]= |
 | =mail= | =gascity-city-configuration-mail= | =[mail]= |
 | =events= | =gascity-city-configuration-events= | =[events]= |
@@ -560,7 +554,6 @@ Module =(r0man guix services gascity records providers)=; schema type =ProviderS
 | =prompt_flag= | =prompt-flag= | string |  | The =prompt_flag= key. |
 | =ready_delay_ms= | =ready-delay-ms= | integer | at least 0 | The =ready_delay_ms= key. |
 | =ready_prompt_prefix= | =ready-prompt-prefix= | string |  | The =ready_prompt_prefix= key. |
-| =not_ready_markers= | =not-ready-markers= | list of strings |  | Text the provider prints when it discards a prompt submitted before it was ready; seeing one after the startup prompt makes gc resend it. |
 | =process_names= | =process-names= | list of strings or gexps |  | The =process_names= key. |
 | =emits_permission_warning= | =emits-permission-warning= | boolean |  | The =emits_permission_warning= key. |
 | =accept_startup_dialogs= | =accept-startup-dialogs?= | boolean |  | The =accept_startup_dialogs= key. |
@@ -578,7 +571,6 @@ Module =(r0man guix services gascity records providers)=; schema type =ProviderS
 | =option_defaults= | =option-defaults= | alist of strings |  | The =option_defaults= key. |
 | =options_schema= | =options-schema= | list of =<gascity-provider-option-configuration>= |  | The options this provider supports; unset inherits those of =base=. |
 | =upstream_env= | =upstream-env= | =<gascity-upstream-env-binding-configuration>= |  | The environment variables the harness reads for its upstream; unset inherits those of =base=. |
-| =program_status= | =program-status= | =<gascity-program-status-binding-configuration>= |  | How the harness reports its state over OSC 7501; unset inherits that of =base=. |
 | =print_args= | =print-args= | list of strings or gexps |  | The =print_args= key. |
 | =title_model= | =title-model= | string |  | The =title_model= key. |
 | =acp_command= | =acp-command= | string or gexp |  | The =acp_command= key. |
@@ -619,20 +611,6 @@ Module =(r0man guix services gascity records providers)=; schema type =UpstreamE
 | =api_key= | =api-key= | string |  | The =api_key= key. |
 | =auth_token= | =auth-token= | string |  | The =auth_token= key. |
 
-*** =gascity-program-status-binding-configuration= --- =[providers.NAME.program_status]=
-
-Module =(r0man guix services gascity records providers)=; schema type =ProgramStatusBinding=.
-
-| TOML key | Field | Type | Validation | Description |
-|----------+-------+------+------------+-------------|
-| =protocol= | =protocol= | string | one of "osc7501", "none" | "osc7501" declares the protocol, "none" undeclares an inherited one. |
-| =app= | =app= | string | at most 32 of letters, digits, =.=, =_=, =+=, =-= | The program name reports are accepted from; unset accepts any. |
-| =relay= | =relay?= | boolean |  | Wrap the agent in the relay that answers the program's support probe. |
-| =hold_mid_turn= | =hold-mid-turn?= | boolean |  | Whether the program aborts its running turn when input is typed. |
-| =decide_startup= | =decide-startup?= | boolean |  | Let the program's reports decide the startup ladder. |
-| =decide_settle= | =decide-settle?= | boolean |  | Let the program's reports decide the interrupt settle. |
-| =env= | =env= | alist of strings | keys are variable names other than GC_*, BEADS_*, BD_*, GT_ROOT | Variables forced into the session environment when capture is armed; gc rejects GC_*, BEADS_*, BD_* and GT_ROOT, which it sets itself. |
-
 *** =gascity-upstream-configuration= --- =[upstreams.NAME]=
 
 Module =(r0man guix services gascity records providers)=; schema type =UpstreamSpec=.
@@ -656,7 +634,6 @@ Module =(r0man guix services gascity records providers)=; schema type =Import=.
 |----------+-------+------+------------+-------------|
 | =source= | =source= | string, required | required; not blank | The =source= key. |
 | =version= | =version= | string |  | The =version= key. |
-| =agents_exclude= | =agents-exclude= | list of strings |  | Local names of agent templates to leave out of this import. |
 
 *** =gascity-agent-configuration= --- =[[agent]]=
 
@@ -692,7 +669,6 @@ Module =(r0man guix services gascity records agents)=; schema type =Agent=.
 | =max_active_sessions= | =max-active-sessions= | integer | at least -1 | The =max_active_sessions= key. |
 | =min_active_sessions= | =min-active-sessions= | integer | not above =max-active-sessions=; at least 0 | The =min_active_sessions= key. |
 | =scale_check= | =scale-check= | string or gexp |  | The =scale_check= key. |
-| =scale_check_authoritative= | =scale-check-authoritative?= | boolean |  | #t makes =scale-check= authoritative for new demand (zeros included) instead of combining it with gc's own count of routed work. |
 | =drain_timeout= | =drain-timeout= | string (Go duration) | Go duration | The =drain_timeout= key. |
 | =on_boot= | =on-boot= | string or gexp |  | The =on_boot= key. |
 | =on_death= | =on-death= | string or gexp |  | The =on_death= key. |
@@ -775,7 +751,7 @@ Module =(r0man guix services gascity records agents)=; schema type =NamedSession
 
 *** =gascity-rig-configuration= --- =[[rigs]]=
 
-Module =(r0man guix services gascity records rigs)=; schema type =Rig=. The namespace "exclusive" requires the federation "rig".  =path= is not written to =city.toml= but to =.gc/site.toml=.
+Module =(r0man guix services gascity records rigs)=; schema type =Rig=.  =path= is not written to =city.toml= but to =.gc/site.toml=.
 
 | TOML key | Field | Type | Validation | Description |
 |----------+-------+------+------------+-------------|
@@ -783,7 +759,6 @@ Module =(r0man guix services gascity records rigs)=; schema type =Rig=. The name
 | =path= | =path= | string or gexp |  | The =path= key. |
 | =prefix= | =prefix= | string |  | The =prefix= key. |
 | =default_branch= | =default-branch= | string | only =[A-Za-z0-9._/@+=-]= | The =default_branch= key. |
-| =default_merge_strategy= | =default-merge-strategy= | string | one of "direct", "mr", "local" | The merge strategy =gc sling= stamps on beads routed into the rig, "direct", "mr" or "local". |
 | =suspended= | =suspended?= | boolean |  | The =suspended= key. |
 | =suspended_on_start= | =suspended-on-start?= | boolean |  | The =suspended_on_start= key. |
 | =formulas_dir= | =formulas-dir= | string |  | The =formulas_dir= key. |
@@ -794,13 +769,10 @@ Module =(r0man guix services gascity records rigs)=; schema type =Rig=. The name
 | =patches= | =patches= | list of =<gascity-agent-override-configuration>= |  | Emitted as =[[patches]]=. |
 | =default_sling_target= | =default-sling-target= | string |  | The =default_sling_target= key. |
 | =default_sling_targets= | =default-sling-targets= | list of strings |  | The =default_sling_targets= key. |
-| =federation= | =federation= | string | one of "city", "rig" | Which agents may act on the rig's bead store, "city" (the default) or "rig". |
-| =namespace= | =namespace= | string | one of "shared", "exclusive" | Whether another city may serve this rig's namespace, "shared" (the default) or "exclusive" (which requires federation "rig"). |
 | =session_sleep= | =session-sleep= | =<gascity-session-sleep-configuration>= |  | The =[session_sleep]= table. |
 | =dolt_host= | =dolt-host= | string |  | The =dolt_host= key. |
 | =dolt_port= | =dolt-port= | string |  | The =dolt_port= key. |
 | =formula_vars= | =formula-vars= | alist of strings |  | The =formula_vars= key. |
-| =beads_proxied_idle_timeout= | =beads-proxied-idle-timeout= | string | Go duration, "0" or at least "1m"; "" is refused: leave unset to inherit | Overrides =[beads] proxied_idle_timeout= for this rig. |
 
 *** =gascity-agent-override-configuration= --- =[[rigs.overrides]]=, =[[rigs.patches]]=
 
@@ -860,7 +832,6 @@ Module =(r0man guix services gascity records agents)=; schema type =AgentOverrid
 | =max_active_sessions= | =max-active-sessions= | integer | at least -1 | The =max_active_sessions= key. |
 | =min_active_sessions= | =min-active-sessions= | integer | at least 0 | The =min_active_sessions= key. |
 | =scale_check= | =scale-check= | string or gexp |  | The =scale_check= key. |
-| =scale_check_authoritative= | =scale-check-authoritative?= | boolean |  | #t makes =scale-check= authoritative for new demand (zeros included) instead of combining it with gc's own count of routed work. |
 | =option_defaults= | =option-defaults= | alist of strings |  | The =option_defaults= key. |
 
 *** =gascity-pool-override-configuration= --- =[rigs.overrides.pool]=, =[patches.agent.pool]=
@@ -947,7 +918,6 @@ Module =(r0man guix services gascity records agents)=; schema type =AgentPatch=.
 | =max_active_sessions= | =max-active-sessions= | integer | at least -1 | The =max_active_sessions= key. |
 | =min_active_sessions= | =min-active-sessions= | integer | at least 0 | The =min_active_sessions= key. |
 | =scale_check= | =scale-check= | string or gexp |  | The =scale_check= key. |
-| =scale_check_authoritative= | =scale-check-authoritative?= | boolean |  | #t makes =scale-check= authoritative for new demand (zeros included) instead of combining it with gc's own count of routed work. |
 | =option_defaults= | =option-defaults= | alist of strings |  | The =option_defaults= key. |
 
 *** =gascity-named-session-patch-configuration= --- =[[patches.named_session]]=
@@ -971,11 +941,9 @@ Module =(r0man guix services gascity records rigs)=; schema type =RigPatch=.
 | =path= | =path= | string or gexp |  | The =path= key. |
 | =prefix= | =prefix= | string |  | The =prefix= key. |
 | =default_branch= | =default-branch= | string | only =[A-Za-z0-9._/@+=-]= | The =default_branch= key. |
-| =default_merge_strategy= | =default-merge-strategy= | string | one of "direct", "mr", "local" | "direct", "mr" or "local"; "" clears the rig's merge strategy. |
 | =suspended= | =suspended?= | boolean |  | The =suspended= key. |
 | =suspended_on_start= | =suspended-on-start?= | boolean |  | The =suspended_on_start= key. |
 | =formula_vars= | =formula-vars= | alist of strings |  | The =formula_vars= key. |
-| =beads_proxied_idle_timeout= | =beads-proxied-idle-timeout= | string | Go duration, "0" or at least "1m"; "" is refused: leave unset | The =beads_proxied_idle_timeout= key. |
 
 *** =gascity-provider-patch-configuration= --- =[[patches.providers]]=
 
@@ -1040,13 +1008,10 @@ Module =(r0man guix services gascity records storage)=; schema type =DaemonConfi
 | =wisp_gc_interval= | =wisp-gc-interval= | string (Go duration) | Go duration | The =wisp_gc_interval= key. |
 | =wisp_ttl= | =wisp-ttl= | string (Go duration) | Go duration | The =wisp_ttl= key. |
 | =drift_drain_timeout= | =drift-drain-timeout= | string (Go duration) | Go duration | The =drift_drain_timeout= key. |
-| =drift_deferral_escalate_after= | =drift-deferral-escalate-after= | string (Go duration) | Go duration | How long a config-drift restart may stay deferred before the controller escalates; unset means "1h". |
 | =observe_paths= | =observe-paths= | list of strings |  | The =observe_paths= key. |
 | =probe_concurrency= | =probe-concurrency= | integer |  | The =probe_concurrency= key. |
 | =max_wakes_per_tick= | =max-wakes-per-tick= | integer |  | The =max_wakes_per_tick= key. |
 | =nudge_dispatcher= | =nudge-dispatcher= | string | one of "legacy", "supervisor" | The =nudge_dispatcher= key. |
-| =session_reconciler= | =session-reconciler= | string | "off", "auto" and "require" are deprecated aliases of "legacy"; one of "legacy", "v2", "off", "auto", "require" | The session reconciler, "legacy" or "v2" ("off", "auto" and "require" are deprecated aliases of "legacy"); unset prefers "v2". |
-| =work_ladder= | =work-ladder= | string | one of "on", "off" | Whether the v2 reconciler paces outstanding work on pool seats, "on" (the default) or "off". |
 | =auto_restart_on_drift= | =auto-restart-on-drift?= | boolean |  | The =auto_restart_on_drift= key. |
 | =auto_reap_closed_bead_worktrees= | =auto-reap-closed-bead-worktrees?= | boolean |  | The =auto_reap_closed_bead_worktrees= key. |
 | =auto_reap_closed_bead_worktrees_dry_run= | =auto-reap-closed-bead-worktrees-dry-run?= | boolean |  | The =auto_reap_closed_bead_worktrees_dry_run= key. |
@@ -1117,11 +1082,6 @@ Module =(r0man guix services gascity records storage)=; schema type =BeadsConfig
 | =bd_compatibility= | =bd-compatibility= | string | one of "bd-1.0.4", "bd-1.0.5" | The =bd_compatibility= key. |
 | =conditional_writes= | =conditional-writes= | string | one of "off", "auto", "require" | The =conditional_writes= key. |
 | =guarded_release= | =guarded-release= | string | one of "off", "auto", "require" | The =guarded_release= key. |
-| =allow_schema_behind_migrate= | =allow-schema-behind-migrate?= | boolean |  | #t lets the beads library migrate a database whose schema is behind; otherwise such a database fails the preflight. |
-| =migrate_command= | =migrate-command= | string or gexp |  | The migration command gc's notices suggest for a bd database whose schema is behind, a one-line Go template; gc never runs it. |
-| =proxied_idle_timeout= | =proxied-idle-timeout= | string | Go duration, "0" or at least "1m" | How long an idle bd-owned proxy and its Dolt child stay up: "0" (never stop) or at least "1m"; unset means "30m". |
-| =native_transport= | =native-transport= | string | one of "auto", "off" | Whether bead stores may open the native Dolt store, "auto" (the default) or "off". |
-| =ledger_feed= | =ledger-feed= | string | one of "off", "auto" | Whether the controller tails each bead scope's mutation journal, "off" (the default) or "auto". |
 | =policies= | =policies= | alist of names to =<gascity-bead-policy-configuration>= |  | Alist of policy name to <gascity-bead-policy-configuration>. |
 
 *** =gascity-bead-policy-configuration= --- =[beads.policies.NAME]=
@@ -1132,17 +1092,6 @@ Module =(r0man guix services gascity records storage)=; schema type =BeadPolicyC
 |----------+-------+------+------------+-------------|
 | =storage= | =storage= | string | one of "history", "no_history", "ephemeral" | The persistence tier, "history", "no_history" or "ephemeral". |
 | =delete_after_close= | =delete-after-close= | string | duration, whole days allowed ("7d"), positive | Delete gc-owned beads this long after they closed; a duration that may use whole days ("7d", "1d12h"). |
-
-*** =gascity-ops-configuration= --- =[ops]=
-
-Module =(r0man guix services gascity records operations)=; schema type =OpsConfig=.
-
-| TOML key | Field | Type | Validation | Description |
-|----------+-------+------+------------+-------------|
-| =content= | =content= | string | one of "off", "auto", "require" | "off", "auto" or "require": record message deliveries. Unset: record only over a SQLite sessions store, quietly unrecorded elsewhere. |
-| =control= | =control= | string | one of "off", "auto", "require" | "off", "auto" or "require": record interrupt and respond requests. Unset: as for =content=. |
-| =lifecycle= | =lifecycle= | string | one of "off", "auto", "require" | "off", "auto" or "require": record wake, suspend, reset, kill and close requests. Unset: as for =content=. |
-| =authoritative= | =authoritative= | list of strings | no duplicates; one of "message", "interrupt", "respond" | The op kinds among "message", "interrupt" and "respond" that the conversation lane executes instead of their legacy path. An explicit empty list is emitted and keeps legacy delivery. Unset: all three on a city whose SQLite sessions store applies guarded batches, none elsewhere. |
 
 *** =gascity-session-configuration= --- =[session]=
 
@@ -1166,7 +1115,6 @@ Module =(r0man guix services gascity records storage)=; schema type =SessionConf
 | =claim_holder_stall_timeout= | =claim-holder-stall-timeout= | string (Go duration) | Go duration | The =claim_holder_stall_timeout= key. |
 | =socket= | =socket= | string |  | The =socket= key. |
 | =remote_match= | =remote-match= | string |  | The =remote_match= key. |
-| =program_status= | =program-status= | string | one of "off", "shadow", "on" | The city switch for OSC 7501 program status, "off" (the default), "shadow" or "on". |
 
 *** =gascity-k8s-configuration= --- =[session.k8s]=
 
@@ -1192,8 +1140,6 @@ Module =(r0man guix services gascity records storage)=; schema type =ACPSessionC
 | =handshake_timeout= | =handshake-timeout= | string (Go duration) | Go duration | Unset means "30s". |
 | =nudge_busy_timeout= | =nudge-busy-timeout= | string (Go duration) | Go duration | How long to wait for an agent to become idle before sending a new prompt; unset means "60s". |
 | =output_buffer_lines= | =output-buffer-lines= | integer |  | Output lines kept for peeking; unset means 1000. |
-| =stop_grace= | =stop-grace= | string (Go duration) | Go duration | Delay between SIGTERM and SIGKILL; unset means "5s". |
-| =cancel_timeout= | =cancel-timeout= | string (Go duration) | Go duration | How long an interrupt waits for the turn to end before sending SIGINT; unset means "10s". |
 
 *** =gascity-session-sleep-configuration= --- =[session_sleep]=, =[rigs.session_sleep]=
 
@@ -1213,7 +1159,6 @@ Module =(r0man guix services gascity records services)=; schema type =MailConfig
 |----------+-------+------+------------+-------------|
 | =provider= | =provider= | string or gexp |  | "fake", "fail" or "exec:SCRIPT". Unset: mail stored as beads. |
 | =retention_ttl= | =retention-ttl= | string (Go duration) | Go duration | How long a read message is kept before it is purged and its bead closed. Unset: nothing is purged and read mail beads close after 60 minutes; "0": neither happens. |
-| =unread_retention_ttl= | =unread-retention-ttl= | string (Go duration) | Go duration | How long a never-read mail bead stays open. Unset or "0": forever. |
 
 *** =gascity-events-configuration= --- =[events]=
 
@@ -1223,7 +1168,6 @@ Module =(r0man guix services gascity records operations)=; schema type =EventsCo
 |----------+-------+------+------------+-------------|
 | =provider= | =provider= | string or gexp |  | The events backend, "fake", "fail" or "exec:SCRIPT". Unset: the file-backed JSONL log. |
 | =rotation= | =rotation= | =<gascity-events-rotation-configuration>= |  | The rotation of the file-backed event log, =[events.rotation]=. |
-| =mirror= | =mirror= | =<gascity-events-mirror-configuration>= |  | A second copy of the event log, =[events.mirror]=. |
 
 *** =gascity-events-rotation-configuration= --- =[events.rotation]=
 
@@ -1236,16 +1180,6 @@ Module =(r0man guix services gascity records operations)=; schema type =EventsRo
 | =check_interval_records= | =check-interval-records= | integer |  | The number of records between size checks. Unset: 1024. |
 | =check_interval_seconds= | =check-interval-seconds= | integer |  | The seconds between size checks, whatever the record count. Unset: 60. |
 | =archive_retain_age= | =archive-retain-age= | string (Go duration) | Go duration | A Go duration ("720h") after which an archive is deleted. Unset: archives are kept forever. |
-
-*** =gascity-events-mirror-configuration= --- =[events.mirror]=
-
-Module =(r0man guix services gascity records operations)=; schema type =EventsMirrorConfig=.
-
-| TOML key | Field | Type | Validation | Description |
-|----------+-------+------+------------+-------------|
-| =path= | =path= | string |  | The absolute file name of the mirror, outside the city's =.gc=. Its directory must exist and be writable only by the city's user; gc creates the file only. Unset: nothing is mirrored. |
-| =mode= | =mode= | string | octal permission string, "0001" to "0777" | The octal permission of the mirror file, "0001" to "0777", as a string (a TOML integer does not load). Unset: "0640". |
-| =max_size_bytes= | =max-size-bytes= | integer | at least 0 | The size, in bytes, at which the mirror is renamed to PATH.1 and started anew; 0 leaves rotation to an external logrotate. Unset: 104857600 (100 MiB). |
 
 *** =gascity-usage-configuration= --- =[usage]=
 
@@ -1525,7 +1459,6 @@ Module =(r0man guix services gascity records operations)=; schema type =GitHubPR
 | =repo= | =repo= | string, required | required; not blank | The GitHub repository name. |
 | =base_branches= | =base-branches= | list of strings | required; not empty | The base branches the monitor owns; at least one. |
 | =rig= | =rig= | string, required | required; not blank | The name of the declared rig that owns repair work for the repository. |
-| =authors= | =authors= | list of strings |  | The GitHub logins whose pull requests the monitor acts on, matched exactly. Unset: every open pull request. |
 | =notify= | =notify= | list of strings |  | The session or mail recipients of readiness notifications. Unset: none. |
 | =repair_route= | =repair-route= | string, required | required; not blank | The route target for repair work. |
 | =repair_workflow= | =repair-workflow= | string |  | The formula attached to repair beads. Unset: "mol-polecat-work". |
@@ -1664,7 +1597,7 @@ All records are written by hand, as =define-configuration= records, one module p
 | =(r0man guix services gascity records storage)= | =[daemon]=, =[dolt]=, =[storage]=, =[beads]=, =[session]=, =[session_sleep]= |
 | =(r0man guix services gascity records rigs)= | rigs, rig patches, =[patches]=, =[defaults]= |
 | =(r0man guix services gascity records pack)= | the tables only a =pack.toml= has |
-| =(r0man guix services gascity records operations)= | =[convergence]=, =[doctor]=, =[events]=, =[formulas]=, =[maintenance]=, =[orders]=, =[ops]=, =[github]= |
+| =(r0man guix services gascity records operations)= | =[convergence]=, =[doctor]=, =[events]=, =[formulas]=, =[maintenance]=, =[orders]=, =[github]= |
 | =(r0man guix services gascity records services)= | =[[service]]=, =[api]=, =[chat_sessions]=, =[extmsg]=, =[mail]=, =[usage]=, =[[webhook]]=, =[webhooks]= |
 | =(r0man guix services gascity records)= | re-exports the five subject modules above it |
 | =(r0man guix services gascity fields)= | the conventions, the =gascity-serialize-…= serializers =define-configuration= looks for, and the validators |
@@ -1906,10 +1839,7 @@ resolves from its =secrets-file=.
         (retention-ttl "168h")))
  (events (gascity-events-configuration
           (rotation (gascity-events-rotation-configuration
-                     (archive-retain-age "720h")))
-          (mirror (gascity-events-mirror-configuration
-                   (path "/var/log/gascity/events.jsonl")
-                   (mode "0640")))))
+                     (archive-retain-age "720h")))))
  (orders (gascity-orders-configuration
           (overrides
            (list (gascity-order-override-configuration
@@ -1966,10 +1896,6 @@ retention_ttl = "168h"
 
 [events.rotation]
 archive_retain_age = "720h"
-
-[events.mirror]
-path = "/var/log/gascity/events.jsonl"
-mode = "0640"
 
 [orders]
 
@@ -3235,11 +3161,17 @@ know.
 
 *** Which gc
 
-The records model =gascity-next= at the commit the channel pins, and
-=package= defaults to it.  =(package gascity)= (stable) keeps working as long
-as the configuration sets nothing that =gc= does not know: a newer field ends
-up as a key in =city.toml= or =pack.toml=, and the older =gc= rejects the file
-with =unknown field=.  The service's own command lines are the same for both.
+The records model the =gascity= release the channel pins, and =package=
+defaults to it.  =docs/reference/schema/= holds the schemas of that release
+(=make check-gascity-schemas= fails when they drift), and the records test
+loads a city that sets every table into its =gc= with =gc config show
+--validate=, which must accept it without a warning.
+
+=(package gascity-next)= runs a snapshot of the main branch with the same
+records.  A key added on main since the release has no field; write it with
+=extra-toml= or =extra-config=.  The service's own command lines are the same
+for both.  A key that =gc= does not know is not an error: =gc= warns
+=unknown field= and ignores it.
 
 =gc init --file= does not take =--storage=: a city generated by the service
 is single-store unless its =storage= record says otherwise.

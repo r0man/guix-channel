@@ -125,7 +125,6 @@
             gascity-city-configuration-dolt
             gascity-city-configuration-storage
             gascity-city-configuration-beads
-            gascity-city-configuration-ops
             gascity-city-configuration-session
             gascity-city-configuration-mail
             gascity-city-configuration-events
@@ -237,7 +236,7 @@ contain `user.name' or `user.email'."))
 the Shepherd service, the log file and the socket.  Unset: none, for a lone
 supervisor.")
   (package
-   (file-like gascity-next)
+   (file-like gascity)
    "The `gc' package.  It and everything it propagates come first on the
 supervisor's PATH.")
   (user
@@ -705,9 +704,6 @@ declare agents in the city's `pack' instead.")
   (beads
    maybe-gascity-beads-configuration
    "The `[beads]' table.")
-  (ops
-   maybe-gascity-ops-configuration
-   "The `[ops]' table.")
   (session
    maybe-gascity-session-configuration
    "The `[session]' table.")
