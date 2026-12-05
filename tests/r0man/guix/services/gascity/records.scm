@@ -1,7 +1,8 @@
 ;;; Tests for the Gas City records against the JSON schemas under
 ;;; docs/reference/schema/: every key of every schema type must be emitted by
 ;;; its record's `->toml', and only by the matching field.  Also golden TOML,
-;;; validation, and a maximal city that sets every top-level table.
+;;; validation, and a maximal city that sets every top-level table, which the
+;;; gc the records model must load without warnings.
 
 (define-module (tests r0man guix services gascity records)
   #:use-module ((gnu services configuration)
@@ -10,7 +11,12 @@
                           configuration-field-default-value-thunk))
   #:use-module (guix diagnostics)
   #:use-module (guix gexp)
+  #:use-module ((guix build utils) #:select (mkdir-p delete-file-recursively))
+  #:use-module ((guix packages) #:select (package-version))
   #:use-module (ice-9 match)
+  #:use-module (ice-9 popen)
+  #:use-module (ice-9 rdelim)
+  #:use-module (ice-9 textual-ports)
   #:use-module (json)
   #:use-module (r0man guix services gascity)
   #:use-module (r0man guix services gascity fields)
@@ -122,8 +128,6 @@
      ,gascity-option-choice-configuration->toml)
     ("UpstreamEnvBinding" ,<gascity-upstream-env-binding-configuration>
      ,gascity-upstream-env-binding-configuration->toml)
-    ("ProgramStatusBinding" ,<gascity-program-status-binding-configuration>
-     ,gascity-program-status-binding-configuration->toml)
     ("ContextAdvisory" ,<gascity-context-advisory-configuration>
      ,gascity-context-advisory-configuration->toml)
     ("ContextAdvisoryTier" ,<gascity-context-advisory-tier-configuration>
@@ -152,8 +156,6 @@
      ,gascity-events-configuration->toml)
     ("EventsRotationConfig" ,<gascity-events-rotation-configuration>
      ,gascity-events-rotation-configuration->toml)
-    ("EventsMirrorConfig" ,<gascity-events-mirror-configuration>
-     ,gascity-events-mirror-configuration->toml)
     ("FormulasConfig" ,<gascity-formulas-configuration>
      ,gascity-formulas-configuration->toml)
     ("MaintenanceConfig" ,<gascity-maintenance-configuration>
@@ -164,8 +166,6 @@
      ,gascity-orders-configuration->toml)
     ("OrderOverride" ,<gascity-order-override-configuration>
      ,gascity-order-override-configuration->toml)
-    ("OpsConfig" ,<gascity-ops-configuration>
-     ,gascity-ops-configuration->toml)
     ("GitHubConfig" ,<gascity-github-configuration>
      ,gascity-github-configuration->toml)
     ("GitHubPRMonitor" ,<gascity-github-pr-monitor-configuration>
@@ -227,9 +227,7 @@
 ;; keys whose record validates the value against a rule that is not an `enum'
 ;; or a `default' of the schema, or against the value of another key.
 (define %probe-values
-  '(("Rig" ("default_merge_strategy" . "direct"))
-    ("RigPatch" ("default_merge_strategy" . "direct"))
-    ("StorageBindingConfig" ("auth" . "gasworks")
+  '(("StorageBindingConfig" ("auth" . "gasworks")
      ("provider" . "beads-workspace")
      ("url" . "https://beads.example.org"))
     ("ServiceWorkflowConfig" ("contract" . "gc.healthz.v1"))
@@ -627,8 +625,7 @@ yields the pseudo key `error'."
 ;; as (SCHEMA-TYPE (KEY VALUE (FIELD . FIELD-VALUE) ...) ...).  FIELD-VALUE
 ;; is a value, `unset', or `probe' for the probe value of FIELD.
 (define %enum-value-contexts
-  '(("Rig" ("namespace" "exclusive" (federation . "rig")))
-    ("Agent" ("prompt_mode" "flag" (prompt-flag . "--prompt")))
+  '(("Agent" ("prompt_mode" "flag" (prompt-flag . "--prompt")))
     ("Service" ("kind" "proxy_process" (process . probe)))
     ("Webhook" ("scope" "city" (rig . unset)))))
 
@@ -962,9 +959,6 @@ lack of a required field."
      ("upstream env binding"
       . ,(gascity-upstream-env-binding-configuration->toml
           (gascity-upstream-env-binding-configuration)))
-     ("program status binding"
-      . ,(gascity-program-status-binding-configuration->toml
-          (gascity-program-status-binding-configuration)))
      ("bead policy"
       . ,(gascity-bead-policy-configuration->toml
           (gascity-bead-policy-configuration)))
@@ -1140,7 +1134,7 @@ lack of a required field."
        (gascity-pool-override-configuration (min -1))))
      "gascity-pool-override-configuration" "min" "at least 0")))
 
-(test-group "provider options, upstream binding and program status"
+(test-group "provider options and upstream binding"
   (test-equal "a provider with every nested table"
     (lines "command = \"claude\""
            "permission_modes = { plan = \"--permission-mode plan\" }"
@@ -1151,15 +1145,6 @@ lack of a required field."
            "base_url = \"ANTHROPIC_BASE_URL\""
            "api_key = \"ANTHROPIC_API_KEY\""
            "auth_token = \"ANTHROPIC_AUTH_TOKEN\""
-           ""
-           "[program_status]"
-           "protocol = \"osc7501\""
-           "app = \"pi\""
-           "relay = true"
-           "hold_mid_turn = false"
-           "decide_startup = true"
-           "decide_settle = false"
-           "env = { PI_PROGRAM_STATUS = \"1\" }"
            ""
            "[[options_schema]]"
            "key = \"model\""
@@ -1209,15 +1194,6 @@ lack of a required field."
          (base-url "ANTHROPIC_BASE_URL")
          (api-key "ANTHROPIC_API_KEY")
          (auth-token "ANTHROPIC_AUTH_TOKEN")))
-       (program-status
-        (gascity-program-status-binding-configuration
-         (protocol "osc7501")
-         (app "pi")
-         (relay? #t)
-         (hold-mid-turn? #f)
-         (decide-startup? #t)
-         (decide-settle? #f)
-         (env '(("PI_PROGRAM_STATUS" . "1")))))
        (title-model "haiku")))))
 
   (test-assert "an option requires a key"
@@ -1231,30 +1207,6 @@ lack of a required field."
      (gascity-upstream-env-binding-configuration->toml
       (gascity-upstream-env-binding-configuration
        (api-key "ANTHROPIC_API_KEY")))))
-
-  (test-assert "an unknown protocol is rejected"
-    (message-names?
-     (error-message
-      (gascity-program-status-binding-configuration->toml
-       (gascity-program-status-binding-configuration (protocol "osc7500"))))
-     "gascity-program-status-binding-configuration" "protocol"
-     "\"osc7501\", \"none\""))
-
-  (test-assert "an env key gc reserves is rejected"
-    (message-names?
-     (error-message
-      (gascity-program-status-binding-configuration->toml
-       (gascity-program-status-binding-configuration
-        (env '(("GC_HOME" . "/tmp"))))))
-     "gascity-program-status-binding-configuration" "env" "GC_HOME"))
-
-  (test-assert "an env key that is not a variable name is rejected"
-    (message-names?
-     (error-message
-      (gascity-program-status-binding-configuration->toml
-       (gascity-program-status-binding-configuration
-        (env '(("1ST-VAR" . "x"))))))
-     "gascity-program-status-binding-configuration" "env" "1ST-VAR"))
 
   (test-assert "an unknown options_schema_merge is rejected"
     (message-names?
@@ -1295,8 +1247,7 @@ lack of a required field."
            ""
            "[[rigs]]"
            "name = \"app\""
-           "default_merge_strategy = \"\""
-           "beads_proxied_idle_timeout = \"2h\"")
+           "suspended = true")
     (render-nodes
      (gascity-patches-configuration->toml
       (gascity-patches-configuration
@@ -1320,8 +1271,7 @@ lack of a required field."
        (rigs
         (list (gascity-rig-patch-configuration
                (name "app")
-               (default-merge-strategy "")
-               (beads-proxied-idle-timeout "2h"))))))))
+               (suspended? #t))))))))
 
   (test-assert "a named-session patch needs a name or a template"
     (message-names?
@@ -1337,100 +1287,42 @@ lack of a required field."
        (gascity-named-session-patch-configuration
         (name "mayor") (mode "sometimes"))))
      "gascity-named-session-patch-configuration" "mode"
-     "\"on_demand\", \"always\""))
-
-  (test-assert "an unknown merge strategy of a rig patch is rejected"
-    (message-names?
-     (error-message
-      (gascity-rig-patch-configuration->toml
-       (gascity-rig-patch-configuration
-        (name "app") (default-merge-strategy "squash"))))
-     "gascity-rig-patch-configuration" "default_merge_strategy"
-     "\"direct\", \"mr\", \"local\"")))
+     "\"on_demand\", \"always\"")))
 
 (test-group "rig"
-  (test-equal "the merge strategy, federation and proxy timeout of a rig"
+  (test-equal "the keys of a rig"
     (lines "name = \"app\""
            "default_branch = \"main\""
-           "default_merge_strategy = \"mr\""
            "suspended = false"
-           "federation = \"rig\""
-           "namespace = \"exclusive\""
-           "dolt_port = \"3307\""
-           "beads_proxied_idle_timeout = \"0\"")
+           "dolt_port = \"3307\"")
     (render-nodes
      (gascity-rig-configuration->toml
       (gascity-rig-configuration
        (name "app")
        (default-branch "main")
-       (default-merge-strategy "mr")
        (suspended? #f)
-       (federation "rig")
-       (namespace "exclusive")
-       (dolt-port "3307")
-       (beads-proxied-idle-timeout "0")))))
-
-  (test-assert "an unknown federation is rejected"
-    (message-names?
-     (error-message
-      (gascity-rig-configuration->toml
-       (gascity-rig-configuration (name "app") (federation "town"))))
-     "gascity-rig-configuration" "federation" "\"city\", \"rig\""))
-
-  (test-assert "an unknown namespace is rejected"
-    (message-names?
-     (error-message
-      (gascity-rig-configuration->toml
-       (gascity-rig-configuration
-        (name "app") (federation "rig") (namespace "private"))))
-     "gascity-rig-configuration" "namespace" "\"shared\", \"exclusive\""))
-
-  (test-assert "an exclusive namespace requires rig federation"
-    (message-names?
-     (error-message
-      (gascity-rig-configuration->toml
-       (gascity-rig-configuration (name "app") (namespace "exclusive"))))
-     "gascity-rig-configuration" "namespace" "federation"))
-
-  (test-assert "an unknown merge strategy is rejected"
-    (message-names?
-     (error-message
-      (gascity-rig-configuration->toml
-       (gascity-rig-configuration
-        (name "app") (default-merge-strategy "squash"))))
-     "gascity-rig-configuration" "default_merge_strategy")))
+       (dolt-port "3307"))))))
 
 (test-group "daemon"
-  (test-equal "the reconciler, work ladder and drift escalation keys"
+  (test-equal "the drift and dispatch keys"
     (lines "drift_drain_timeout = \"2m\""
-           "drift_deferral_escalate_after = \"1h\""
            "observe_paths = [\"/srv\"]"
            "nudge_dispatcher = \"supervisor\""
-           "session_reconciler = \"v2\""
-           "work_ladder = \"off\""
            "auto_restart_on_drift = true")
     (render-nodes
      (gascity-daemon-configuration->toml
       (gascity-daemon-configuration
        (drift-drain-timeout "2m")
-       (drift-deferral-escalate-after "1h")
        (observe-paths '("/srv"))
        (nudge-dispatcher "supervisor")
-       (session-reconciler "v2")
-       (work-ladder "off")
        (auto-restart-on-drift? #t)))))
 
-  (for-each
-   (lambda (entry)
-     (test-assert (string-append "an unknown " (car entry) " is rejected")
-       (message-names? (error-message
-                        (gascity-daemon-configuration->toml (cdr entry)))
-                       "gascity-daemon-configuration" (car entry))))
-   `(("session_reconciler"
-      . ,(gascity-daemon-configuration (session-reconciler "v3")))
-     ("work_ladder" . ,(gascity-daemon-configuration (work-ladder "false")))
-     ("nudge_dispatcher"
-      . ,(gascity-daemon-configuration (nudge-dispatcher "daemon"))))))
+  (test-assert "an unknown nudge_dispatcher is rejected"
+    (message-names? (error-message
+                     (gascity-daemon-configuration->toml
+                      (gascity-daemon-configuration
+                       (nudge-dispatcher "daemon"))))
+                    "gascity-daemon-configuration" "nudge_dispatcher")))
 
 (test-group "storage bindings"
   (test-equal "classes and named bindings"
@@ -1512,12 +1404,9 @@ lack of a required field."
           "hunter2"))))
 
 (test-group "beads"
-  (test-equal "the migration, proxy, transport and feed keys and the policies"
+  (test-equal "the provider and the policies"
     (lines "provider = \"bd\""
-           "allow_schema_behind_migrate = false"
-           "proxied_idle_timeout = \"1h\""
-           "native_transport = \"off\""
-           "ledger_feed = \"auto\""
+           "conditional_writes = \"auto\""
            ""
            "[policies]"
            ""
@@ -1528,10 +1417,7 @@ lack of a required field."
      (gascity-beads-configuration->toml
       (gascity-beads-configuration
        (provider "bd")
-       (allow-schema-behind-migrate? #f)
-       (proxied-idle-timeout "1h")
-       (native-transport "off")
-       (ledger-feed "auto")
+       (conditional-writes "auto")
        (policies
         `(("order_tracking" . ,(gascity-bead-policy-configuration
                                 (storage "no_history")
@@ -1543,10 +1429,7 @@ lack of a required field."
        (message-names? (error-message
                         (gascity-beads-configuration->toml (cdr entry)))
                        "gascity-beads-configuration" (car entry))))
-   `(("native_transport"
-      . ,(gascity-beads-configuration (native-transport "require")))
-     ("ledger_feed" . ,(gascity-beads-configuration (ledger-feed "on")))
-     ("conditional_writes"
+   `(("conditional_writes"
       . ,(gascity-beads-configuration (conditional-writes "requre")))
      ("guarded_release"
       . ,(gascity-beads-configuration (guarded-release "always")))
@@ -1562,10 +1445,9 @@ lack of a required field."
      "\"history\", \"no_history\", \"ephemeral\"")))
 
 (test-group "session providers"
-  (test-equal "the k8s and acp tables and the program status switch"
+  (test-equal "the k8s and acp tables"
     (lines "provider = \"k8s\""
            "setup_timeout = \"10s\""
-           "program_status = \"shadow\""
            ""
            "[k8s]"
            "namespace = \"gc\""
@@ -1580,9 +1462,7 @@ lack of a required field."
            "[acp]"
            "handshake_timeout = \"30s\""
            "nudge_busy_timeout = \"60s\""
-           "output_buffer_lines = 1000"
-           "stop_grace = \"5s\""
-           "cancel_timeout = \"10s\"")
+           "output_buffer_lines = 1000")
     (render-nodes
      (gascity-session-configuration->toml
       (gascity-session-configuration
@@ -1599,19 +1479,8 @@ lack of a required field."
        (acp (gascity-acp-session-configuration
              (handshake-timeout "30s")
              (nudge-busy-timeout "60s")
-             (output-buffer-lines 1000)
-             (stop-grace "5s")
-             (cancel-timeout "10s")))
-       (setup-timeout "10s")
-       (program-status "shadow")))))
-
-  (test-assert "an unknown program status switch is rejected"
-    (message-names?
-     (error-message
-      (gascity-session-configuration->toml
-       (gascity-session-configuration (program-status "shadwo"))))
-     "gascity-session-configuration" "program_status"
-     "\"off\", \"shadow\", \"on\"")))
+             (output-buffer-lines 1000)))
+       (setup-timeout "10s"))))))
 
 (test-group "enums of the agent, named-session and pack records"
   (for-each
@@ -1786,23 +1655,6 @@ lack of a required field."
        (gascity-daemon-configuration (dolt-stop-timeout "-1s"))))
      "gascity-daemon-configuration" "dolt_stop_timeout" "negative"))
 
-  (test-equal "the proxied idle timeout takes \"0\" and a minute or more"
-    #f
-    (or (error-message
-         (gascity-beads-configuration->toml
-          (gascity-beads-configuration (proxied-idle-timeout "0"))))
-        (error-message
-         (gascity-rig-configuration->toml
-          (gascity-rig-configuration
-           (name "app") (beads-proxied-idle-timeout "1m"))))))
-
-  (test-assert "a proxied idle timeout below a minute is rejected"
-    (message-names?
-     (error-message
-      (gascity-beads-configuration->toml
-       (gascity-beads-configuration (proxied-idle-timeout "30s"))))
-     "gascity-beads-configuration" "proxied_idle_timeout" "\"1m\""))
-
   (test-equal "the empty string, which gc reads as unset, is a duration"
     #f
     (error-message
@@ -1906,7 +1758,6 @@ lack of a required field."
            (prompt-mode "arg")
            (idle-timeout "30m")
            (scale-check "echo 1")
-           (scale-check-authoritative? #t)
            (max-active-sessions 1)
            (min-active-sessions 0)
            (wake-mode "fresh")
@@ -1959,7 +1810,6 @@ lack of a required field."
     `(("claude" . ,(gascity-provider-configuration
                     (base "builtin:claude")
                     (options-schema-merge "by_key")
-                    (not-ready-markers '("still loading"))
                     (permission-modes '(("plan" . "--permission-mode plan")))
                     (options-schema
                      (list (gascity-provider-option-configuration
@@ -1978,16 +1828,7 @@ lack of a required field."
                      (gascity-upstream-env-binding-configuration
                       (base-url "ANTHROPIC_BASE_URL")
                       (api-key "ANTHROPIC_API_KEY")
-                      (auth-token "ANTHROPIC_AUTH_TOKEN")))
-                    (program-status
-                     (gascity-program-status-binding-configuration
-                      (protocol "osc7501")
-                      (app "claude")
-                      (relay? #f)
-                      (hold-mid-turn? #t)
-                      (decide-startup? #f)
-                      (decide-settle? #f)
-                      (env '(("PROGRAM_STATUS" . "1")))))))))
+                      (auth-token "ANTHROPIC_AUTH_TOKEN")))))))
    (upstreams
     `(("bedrock" . ,(gascity-upstream-configuration
                      (description "Bedrock gateway")
@@ -2037,17 +1878,12 @@ lack of a required field."
            (path rig-path)
            (prefix "ap")
            (default-branch "main")
-           (default-merge-strategy "mr")
-           (federation "city")
-           (namespace "shared")
            (session-sleep (gascity-session-sleep-configuration
                            (noninteractive "5m")))
-           (beads-proxied-idle-timeout "1h")
            (overrides
             (list (gascity-agent-override-configuration
                    (agent "polecat")
                    (idle-timeout "45m")
-                   (scale-check-authoritative? #f)
                    (pool (gascity-pool-override-configuration (max 2)))))))))
    (patches
     (gascity-patches-configuration
@@ -2057,7 +1893,7 @@ lack of a required field."
       (list (gascity-named-session-patch-configuration
              (template "mayor") (mode "on_demand"))))
      (rigs (list (gascity-rig-patch-configuration
-                  (name "app") (default-merge-strategy "direct"))))
+                  (name "app") (suspended? #f))))
      (providers (list (gascity-provider-patch-configuration
                        (name "claude") (ready-delay-ms 500))))
      (github-pr-monitors
@@ -2072,10 +1908,7 @@ lack of a required field."
             (wisp-gc-interval "5m")
             (wisp-ttl "24h")
             (drift-drain-timeout "2m")
-            (drift-deferral-escalate-after "1h")
             (nudge-dispatcher "legacy")
-            (session-reconciler "v2")
-            (work-ladder "on")
             (auto-restart-on-drift? #t)
             (tick-debounce "500ms")))
    (dolt (gascity-dolt-configuration
@@ -2087,46 +1920,31 @@ lack of a required field."
            (bd-compatibility "bd-1.0.5")
            (conditional-writes "auto")
            (guarded-release "off")
-           (allow-schema-behind-migrate? #f)
-           (migrate-command "bd migrate --db {{.Database}}")
-           (proxied-idle-timeout "30m")
-           (native-transport "auto")
-           (ledger-feed "off")
            (policies
             `(("order_tracking" . ,(gascity-bead-policy-configuration
                                     (storage "no_history")
                                     (delete-after-close "2d")))))))
-   (ops (gascity-ops-configuration
-         (content "auto") (control "auto") (lifecycle "off")
-         (authoritative '("message"))))
    (session (gascity-session-configuration
              (acp (gascity-acp-session-configuration
                    (handshake-timeout "30s")
                    (nudge-busy-timeout "60s")
-                   (output-buffer-lines 2000)
-                   (stop-grace "5s")
-                   (cancel-timeout "10s")))
+                   (output-buffer-lines 2000)))
              (k8s (gascity-k8s-configuration
                    (namespace "gc") (image "example.org/gc:1")
                    (prebaked? #f)))
              (setup-timeout "10s")
              (startup-timeout "2m")
              (nudge-ready-timeout "10s")
-             (debounce-ms 200)
-             (program-status "off")))
+             (debounce-ms 200)))
    (mail (gascity-mail-configuration
-          (retention-ttl "168h") (unread-retention-ttl "720h")))
+          (retention-ttl "168h")))
    (events (gascity-events-configuration
             (rotation (gascity-events-rotation-configuration
                        (enabled? #t)
                        (max-size-bytes 268435456)
                        (check-interval-records 1024)
                        (check-interval-seconds 60)
-                       (archive-retain-age "720h")))
-            (mirror (gascity-events-mirror-configuration
-                     (path "/var/log/gascity/events.jsonl")
-                     (mode "0640")
-                     (max-size-bytes 104857600)))))
+                       (archive-retain-age "720h")))))
    (usage (gascity-usage-configuration (provider "local")))
    (formulas (gascity-formulas-configuration))
    (orders (gascity-orders-configuration
@@ -2207,7 +2025,6 @@ lack of a required field."
                     (repo "app")
                     (base-branches '("main"))
                     (rig "app")
-                    (authors '("octocat"))
                     (notify '("mayor"))
                     (repair-route "app/polecat")
                     (webhook-secret-env "GC_WEBHOOK_GITHUB_SECRET")
@@ -2232,16 +2049,63 @@ the city directory, to contents."
 
 (define %city-tables
   ;; Every top-level key of the City schema that the city, not its pack, sets.
-  '("[[rigs]]" "[patches]" "[daemon]" "[dolt]" "[beads]" "[ops]" "[session]"
+  '("[[rigs]]" "[patches]" "[daemon]" "[dolt]" "[beads]" "[session]"
     "[mail]" "[events]" "[usage]" "[formulas]" "[orders]" "[api]"
     "[chat_sessions]" "[session_sleep]" "[convergence]" "[doctor]"
     "[maintenance]" "[[service]]" "[[webhook]]" "[webhooks]" "[github]"
     "[extmsg]" "[[patches.github_pr_monitor]]" "[beads.policies.order_tracking]"
     "[[github.pr_monitor]]" "[[orders.overrides]]" "[[extmsg.default_route]]"))
 
+(define %gc-version
+  ;; The version of the supervisor's default gc package, which the records
+  ;; and the schemas under docs/reference/schema/ model.
+  (package-version
+   (gascity-supervisor-configuration-package
+    (gascity-supervisor-configuration))))
 
+(define %gc
+  ;; The gc to validate with: $GASCITY_GC, or `gc' on PATH, which the
+  ;; development environment (guix.scm) provides.
+  (or (getenv "GASCITY_GC")
+      (search-path (parse-path (or (getenv "PATH") "")) "gc")))
 
+(define (gc-version gc)
+  "Return the first line `GC version' prints, or #f."
+  (false-if-exception
+   (let* ((port (open-pipe* OPEN_READ gc "version"))
+          (line (read-line port)))
+     (close-pipe port)
+     (and (string? line) (string-trim-both line)))))
 
+(define (run-gc-validate gc directory)
+  "Run `GC config show --validate' in DIRECTORY, with HOME inside it, and
+return its exit status and its combined output."
+  (let* ((port (open-input-pipe
+                (string-append "cd " directory " && HOME=" directory "/home "
+                               "GC_HOME=" directory "/home/.gc "
+                               gc " config show --validate 2>&1")))
+         (output (get-string-all port)))
+    (values (status:exit-val (close-pipe port)) output)))
+
+(define (validate-maximal-city gc)
+  "Write the maximal city to a temporary directory and return the exit status
+and the output of `GC config show --validate' there, as a pair."
+  (let ((directory (mkdtemp
+                    (string-append (or (getenv "TMPDIR") "/tmp")
+                                   "/gascity-maximal-XXXXXX"))))
+    (for-each (lambda (sub)
+                (mkdir-p (string-append directory sub)))
+              '("/.gc" "/rigs/app" "/home"))
+    (for-each (lambda (document)
+                (call-with-output-file
+                    (string-append directory "/" (car document))
+                  (lambda (port)
+                    (display (cdr document) port))))
+              (maximal-documents (string-append directory "/rigs/app")))
+    (call-with-values (lambda () (run-gc-validate gc directory))
+      (lambda (status output)
+        (delete-file-recursively directory)
+        (cons status output)))))
 
 (test-group "the maximal city"
   (let ((documents (maximal-documents "/var/lib/gascity/maximal/rigs/app")))
@@ -2265,8 +2129,38 @@ the city directory, to contents."
              "[[rig]]"
              "name = \"app\""
              "path = \"/var/lib/gascity/maximal/rigs/app\"")
-      (assoc-ref documents ".gc/site.toml")))
-)
+      (assoc-ref documents ".gc/site.toml"))))
+
+;; The maximal city against the gc the records model.  Without that gc these
+;; tests fail rather than skip: run them in the development environment.
+(test-group "the maximal city in gc"
+  (test-equal "gc is the release the records model"
+    %gc-version
+    (and %gc (gc-version %gc)))
+
+  (let* ((result (if %gc
+                     (validate-maximal-city %gc)
+                     (cons #f "no gc found: set GASCITY_GC or run the \
+tests in the development environment (guix shell -D -f ./guix.scm)")))
+         (status (car result))
+         (output (cdr result)))
+    (format (current-error-port) "gc config show --validate (~a):~%~a~%"
+            %gc output)
+
+    (test-equal "gc loads the maximal city" 0 status)
+
+    (test-assert "gc reports the configuration valid"
+      (string-contains output "Config valid."))
+
+    (test-equal "gc warns about no unknown or deprecated key"
+      '()
+      (filter (lambda (line)
+                (let ((line (string-downcase line)))
+                  (or (string-contains line "unknown")
+                      (string-contains line "deprecated")
+                      (string-contains line "not supported")
+                      (string-contains line "is not a valid"))))
+              (string-split output #\newline)))))
 
 ;;;
 ;;; Where an error happened, and what was expected there.
@@ -2492,7 +2386,33 @@ the city directory, to contents."
               (name "p") (schema 2)
               (agents (list (gascity-agent-configuration
                              (name "mayor"))))))))))
-)
+
+  ;; The same shapes in the real gc, to keep the rule honest: gc must refuse
+  ;; what the service refuses.
+  (for-each
+   (lambda (entry)
+     (test-assert (string-append "gc refuses " (car entry)
+                                 " next to a schema-2 pack.toml")
+       (and %gc
+            (let ((directory (mkdtemp
+                              (string-append (or (getenv "TMPDIR") "/tmp")
+                                             "/gascity-packv1-XXXXXX"))))
+              (mkdir-p (string-append directory "/home"))
+              (call-with-output-file (string-append directory "/city.toml")
+                (lambda (port)
+                  (display (eval-gexp (gascity-city->toml-string (cdr entry)))
+                           port)))
+              (call-with-output-file (string-append directory "/pack.toml")
+                (lambda (port)
+                  (display (eval-gexp (gascity-pack->toml-string
+                                       %schema-2-pack))
+                           port)))
+              (call-with-values (lambda () (run-gc-validate %gc directory))
+                (lambda (status output)
+                  (delete-file-recursively directory)
+                  (and (not (eqv? 0 status))
+                       (string-contains output "PackV1"))))))))
+   %packv1-cities))
 
 (test-group "rigs of a city"
   (test-assert "a rig needs a path"
@@ -2526,22 +2446,7 @@ the city directory, to contents."
      (error-message
       (gascity-rig-configuration->toml
        (gascity-rig-configuration (name "app") (default-branch "main; rm"))))
-     "gascity-rig-configuration" "default_branch"))
-
-  (test-assert "an empty beads_proxied_idle_timeout is not unset"
-    (and (message-names?
-          (error-message
-           (gascity-rig-configuration->toml
-            (gascity-rig-configuration
-             (name "app") (beads-proxied-idle-timeout ""))))
-          "gascity-rig-configuration" "beads_proxied_idle_timeout"
-          "empty string")
-         (message-names?
-          (error-message
-           (gascity-rig-patch-configuration->toml
-            (gascity-rig-patch-configuration
-             (name "app") (beads-proxied-idle-timeout ""))))
-          "gascity-rig-patch-configuration"))))
+     "gascity-rig-configuration" "default_branch")))
 
 (test-group "agents and named sessions"
   (test-assert "an agent name has no dots, slashes or spaces"
@@ -2715,13 +2620,6 @@ the city directory, to contents."
         (event "push") (order "triage")
         (args '(("GC_CITY" . "{{repository.name}}"))))))
      "gascity-webhook-rule-configuration" "args" "GC_CITY"))
-
-  (test-assert "the app of a program status binding has a shape"
-    (message-names?
-     (error-message
-      (gascity-program-status-binding-configuration->toml
-       (gascity-program-status-binding-configuration (app "my app"))))
-     "gascity-program-status-binding-configuration" "'app'"))
 
   (test-assert "a workflow contract is one gc registers"
     (message-names?
@@ -2919,7 +2817,56 @@ the city directory, to contents."
                     (gascity-rig-configuration (name "b") (path "/srv/b")
                                                (prefix "AP")))))))
      "prefix" "\"ap\""))
-)
+
+  ;; gc agrees on the duplicates.
+  (for-each
+   (lambda (entry)
+     (test-assert (string-append "gc refuses a duplicate " (car entry))
+       (and %gc
+            (let ((directory (mkdtemp
+                              (string-append (or (getenv "TMPDIR") "/tmp")
+                                             "/gascity-duplicate-XXXXXX")))
+                  ;; Render without the service's own check.
+                  (pack (eval-gexp
+                         (toml-document->string
+                          (apply toml-document
+                                 (gascity-pack-configuration->toml
+                                  (gascity-pack-configuration
+                                   (inherit (cdr entry))
+                                   (agents 'unset)
+                                   (named-sessions 'unset)))))))
+                  (duplicates
+                   (eval-gexp
+                    (toml-document->string
+                     (apply toml-document
+                            (append
+                             (gascity-serialize-subtables
+                              "agent"
+                              (gascity-pack-configuration-agents (cdr entry))
+                              gascity-agent-configuration->toml)
+                             (gascity-serialize-subtables
+                              "named_session"
+                              (gascity-pack-configuration-named-sessions
+                               (cdr entry))
+                              gascity-named-session-configuration->toml)))))))
+              (mkdir-p (string-append directory "/home"))
+              (call-with-output-file (string-append directory "/city.toml")
+                (lambda (port)
+                  ;; An empty city: all that matters is in pack.toml.
+                  (display "" port)))
+              (call-with-output-file (string-append directory "/pack.toml")
+                (lambda (port)
+                  (display pack port)
+                  (newline port)
+                  (display duplicates port)))
+              (call-with-values (lambda () (run-gc-validate %gc directory))
+                (lambda (status output)
+                  (delete-file-recursively directory)
+                  (format (current-error-port) "gc on a duplicate ~a: ~a~%"
+                          (car entry) output)
+                  (and (not (eqv? 0 status))
+                       (string-contains output "duplicate"))))))))
+   %duplicate-packs))
 
 (test-group "the wording of errors"
   (test-assert "a key whose field is spelled differently names the field too"

@@ -20,8 +20,8 @@
 ;;; Commentary:
 ;;;
 ;;; Records for the operational tables of `city.toml': `[convergence]',
-;;; `[doctor]', `[events]', `[formulas]', `[maintenance]', `[orders]', `[ops]'
-;;; and `[github]', plus `[[patches.github_pr_monitor]]'.  The conventions
+;;; `[doctor]', `[events]', `[formulas]', `[maintenance]', `[orders]' and
+;;; `[github]', plus `[[patches.github_pr_monitor]]'.  The conventions
 ;;; are described in `(r0man guix services gascity fields)'.
 ;;;
 ;;; Code:
@@ -40,13 +40,11 @@
             <gascity-local-doctor-check-configuration>
             <gascity-events-configuration>
             <gascity-events-rotation-configuration>
-            <gascity-events-mirror-configuration>
             <gascity-formulas-configuration>
             <gascity-maintenance-configuration>
             <gascity-dolt-maintenance-configuration>
             <gascity-orders-configuration>
             <gascity-order-override-configuration>
-            <gascity-ops-configuration>
             <gascity-github-configuration>
             <gascity-github-pr-monitor-configuration>
             <gascity-github-pr-monitor-patch-configuration>
@@ -78,7 +76,6 @@
             gascity-events-configuration?
             gascity-events-configuration-provider
             gascity-events-configuration-rotation
-            gascity-events-configuration-mirror
 
             gascity-events-rotation-configuration
             make-gascity-events-rotation-configuration
@@ -88,13 +85,6 @@
             gascity-events-rotation-configuration-check-interval-records
             gascity-events-rotation-configuration-check-interval-seconds
             gascity-events-rotation-configuration-archive-retain-age
-
-            gascity-events-mirror-configuration
-            make-gascity-events-mirror-configuration
-            gascity-events-mirror-configuration?
-            gascity-events-mirror-configuration-path
-            gascity-events-mirror-configuration-mode
-            gascity-events-mirror-configuration-max-size-bytes
 
             gascity-formulas-configuration
             make-gascity-formulas-configuration
@@ -139,14 +129,6 @@
             gascity-order-override-configuration-idempotent?
             gascity-order-override-configuration-env
 
-            gascity-ops-configuration
-            make-gascity-ops-configuration
-            gascity-ops-configuration?
-            gascity-ops-configuration-content
-            gascity-ops-configuration-control
-            gascity-ops-configuration-lifecycle
-            gascity-ops-configuration-authoritative
-
             gascity-github-configuration
             make-gascity-github-configuration
             gascity-github-configuration?
@@ -160,7 +142,6 @@
             gascity-github-pr-monitor-configuration-repo
             gascity-github-pr-monitor-configuration-base-branches
             gascity-github-pr-monitor-configuration-rig
-            gascity-github-pr-monitor-configuration-authors
             gascity-github-pr-monitor-configuration-notify
             gascity-github-pr-monitor-configuration-repair-route
             gascity-github-pr-monitor-configuration-repair-workflow
@@ -281,46 +262,6 @@ archives are kept forever.")
 
 (define-gascity-record gascity-events-rotation-configuration)
 
-;; `[events.mirror]': a second copy of the event log outside `.gc', for a log
-;; shipper that may not enter `.gc'.
-(define-configuration gascity-events-mirror-configuration
-  (path
-   maybe-string
-   "The absolute file name of the mirror, outside the city's `.gc'.  Its
-directory must exist and be writable only by the city's user; gc creates the
-file only.  Unset: nothing is mirrored.")
-  (mode
-   maybe-string
-   "The octal permission of the mirror file, \"0001\" to \"0777\", as a string
-(a TOML integer does not load).  Unset: \"0640\".")
-  (max-size-bytes
-   maybe-integer
-   "The size, in bytes, at which the mirror is renamed to PATH.1 and started
-anew; 0 leaves rotation to an external logrotate.  Unset: 104857600 (100 MiB)."
-   (serializer (gascity-integer-serializer #:minimum 0)))
-  (prefix gascity-))
-
-(define (events-mirror-mode? value)
-  "Return #t if VALUE is a string gc accepts as the mode of the events mirror:
-octal digits that denote a permission from 0001 to 0777."
-  (and (string? value)
-       (not (string-null? value))
-       (string-every (string->char-set "01234567") value)
-       (<= 1 (string->number value 8) #o777)))
-
-(define (validate-events-mirror config)
-  "Raise when the `mode' of CONFIG is not an octal permission string: gc would
-skip the mirror with a warning."
-  (let ((mode (gascity-events-mirror-configuration-mode config)))
-    (unless (or (toml-unset? mode) (events-mirror-mode? mode))
-      (raise (formatted-message
-              (G_ "gascity: ~a: field '~a' must be an octal permission \
-string between \"0001\" and \"0777\", got ~s")
-              "gascity-events-mirror-configuration" "mode" mode)))))
-
-(define-gascity-record gascity-events-mirror-configuration
-  (validate validate-events-mirror))
-
 ;; `[events]': the events backend.
 (define-configuration gascity-events-configuration
   (provider
@@ -330,9 +271,6 @@ file-backed JSONL log.")
   (rotation
    maybe-gascity-events-rotation-configuration
    "The rotation of the file-backed event log, `[events.rotation]'.")
-  (mirror
-   maybe-gascity-events-mirror-configuration
-   "A second copy of the event log, `[events.mirror]'.")
   (prefix gascity-))
 
 (define-gascity-record gascity-events-configuration)
@@ -467,47 +405,6 @@ Unset (or not positive): 4.")
 
 
 ;;;
-;;; Ops.
-;;;
-
-;; An operation-journal gate: "off" (record nothing), "auto" (record where
-;; the sessions store can, warn where it cannot) or "require" (refuse a
-;; request that cannot be recorded).
-(define-gascity-enumeration gascity-ops-mode ("off" "auto" "require"))
-
-(define %ops-authoritative-kinds
-  ;; The op kinds the conversation lane can execute.
-  '("message" "interrupt" "respond"))
-
-;; `[ops]': the operation-journal gates, which record the requests a session
-;; receives as ops, and `authoritative', the conversation lane's switch.  A
-;; change takes effect at the next process start.
-(define-configuration gascity-ops-configuration
-  (content
-   maybe-gascity-ops-mode
-   "\"off\", \"auto\" or \"require\": record message deliveries.  Unset:
-record only over a SQLite sessions store, quietly unrecorded elsewhere.")
-  (control
-   maybe-gascity-ops-mode
-   "\"off\", \"auto\" or \"require\": record interrupt and respond requests.
-Unset: as for `content'.")
-  (lifecycle
-   maybe-gascity-ops-mode
-   "\"off\", \"auto\" or \"require\": record wake, suspend, reset, kill and
-close requests.  Unset: as for `content'.")
-  (authoritative
-   maybe-list-of-strings
-   "The op kinds among \"message\", \"interrupt\" and \"respond\" that the
-conversation lane executes instead of their legacy path.  An explicit empty
-list is emitted and keeps legacy delivery.  Unset: all three on a city whose
-SQLite sessions store applies guarded batches, none elsewhere."
-   (serializer (gascity-enum-list-serializer %ops-authoritative-kinds)))
-  (prefix gascity-))
-
-(define-gascity-record gascity-ops-configuration)
-
-
-;;;
 ;;; GitHub.
 ;;;
 
@@ -535,10 +432,6 @@ the city.")
   (rig
    required-string
    "The name of the declared rig that owns repair work for the repository.")
-  (authors
-   maybe-list-of-strings
-   "The GitHub logins whose pull requests the monitor acts on, matched
-exactly.  Unset: every open pull request.")
   (notify
    maybe-list-of-strings
    "The session or mail recipients of readiness notifications.  Unset: none.")

@@ -94,12 +94,10 @@
                toml-extra-config?
                serialize-toml-configuration)
   #:export (gascity-conventions
-            %gascity-merge-strategies
             %gascity-branch-characters
             gascity-validate-default-branch
             gascity-validate-name
             gascity-validate-session-bounds
-            gascity-serialize-proxied-idle-timeout
             gascity-find-duplicates
             define-gascity-record
             define-gascity-enumeration
@@ -485,10 +483,6 @@ got ~s")
 ;;; Value sets and validators several record modules share.
 ;;;
 
-;; The merge strategies `gc sling' knows; the schemas do not list them.
-(define %gascity-merge-strategies
-  '("direct" "mr" "local"))
-
 (define %gascity-branch-characters
   ;; What gc accepts in a rig's `default_branch'.
   (string->char-set
@@ -529,27 +523,6 @@ agent or a named session (see `gascity-name?').  Return VALUE."
 exceed field 'max_active_sessions' (~a)")
             record minimum maximum))))
 
-(define (gascity-serialize-proxied-idle-timeout record key value)
-  "Return a field node for KEY with VALUE, the idle timeout of a bd-owned
-proxy, or nothing when VALUE is `unset'.  Raise unless VALUE is a Go duration
-that is \"0\" (never) or at least one minute, which is what gc's
-`ParseProxiedIdleTimeout' accepts."
-  ;; gc reads an empty string as an invalid timeout, not as unset.
-  (when (equal? value "")
-    (raise (formatted-message
-            (G_ "gascity: ~a: field '~a' must be \"0\" (never) or a \
-duration of at least \"1m\", got the empty string; leave the field unset \
-to inherit")
-            record key)))
-  (gascity-validate-duration record key value #:sign 'non-negative)
-  (let ((nanoseconds (and (string? value)
-                          (gascity-parse-duration value))))
-    (when (and nanoseconds (< 0 nanoseconds (* 60 1000000000)))
-      (raise (formatted-message
-              (G_ "gascity: ~a: field '~a' must be \"0\" (never) or a \
-duration of at least \"1m\", got ~s")
-              record key value))))
-  (gascity-serialize-maybe-string key value))
 
 (define (gascity-find-duplicates items)
   "Return the elements of ITEMS that appear more than once, each once, in

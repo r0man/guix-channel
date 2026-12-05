@@ -134,12 +134,11 @@ evaluates; #f if it is an error, as a form that omits a required field is."
     '()
     (gascity-events-configuration->toml (gascity-events-configuration)))
 
-  (test-equal "all-unset rotation and mirror records emit no table"
+  (test-equal "an all-unset rotation record emits no table"
     '()
     (gascity-events-configuration->toml
      (gascity-events-configuration
-      (rotation (gascity-events-rotation-configuration))
-      (mirror (gascity-events-mirror-configuration)))))
+      (rotation (gascity-events-rotation-configuration)))))
 
   (test-equal "a fully populated record"
     (string-append "[events]\n"
@@ -150,12 +149,7 @@ evaluates; #f if it is an error, as a form that omits a required field is."
                    "max_size_bytes = 1048576\n"
                    "check_interval_records = 512\n"
                    "check_interval_seconds = 30\n"
-                   "archive_retain_age = \"720h\"\n"
-                   "\n"
-                   "[events.mirror]\n"
-                   "path = \"/var/log/gascity/events.jsonl\"\n"
-                   "mode = \"0640\"\n"
-                   "max_size_bytes = 0\n")
+                   "archive_retain_age = \"720h\"\n")
     (render-in
      "events"
      (gascity-events-configuration->toml
@@ -166,11 +160,7 @@ evaluates; #f if it is an error, as a form that omits a required field is."
                   (max-size-bytes 1048576)
                   (check-interval-records 512)
                   (check-interval-seconds 30)
-                  (archive-retain-age "720h")))
-       (mirror (gascity-events-mirror-configuration
-                (path "/var/log/gascity/events.jsonl")
-                (mode "0640")
-                (max-size-bytes 0)))))))
+                  (archive-retain-age "720h")))))))
 
   (test-equal "a gexp provider is spliced between the quotes"
     "provider = \"exec:/gnu/store/abc-events\"\n"
@@ -183,35 +173,7 @@ evaluates; #f if it is an error, as a form that omits a required field is."
     "enabled = false\n"
     (render-nodes
      (gascity-events-rotation-configuration->toml
-      (gascity-events-rotation-configuration (enabled? #f)))))
-
-  (test-equal "the mirror mode accepts the bounds 0001 and 0777"
-    '("mode = \"0001\"\n" "mode = \"777\"\n")
-    (map (lambda (mode)
-           (render-nodes
-            (gascity-events-mirror-configuration->toml
-             (gascity-events-mirror-configuration (mode mode)))))
-         '("0001" "777")))
-
-  (test-assert "the mirror mode rejects a non-octal string"
-    (raises? (gascity-events-mirror-configuration->toml
-              (gascity-events-mirror-configuration (mode "rw-r-----")))))
-
-  (test-assert "the mirror mode rejects a mode above 0777"
-    (raises? (gascity-events-mirror-configuration->toml
-              (gascity-events-mirror-configuration (mode "1777")))))
-
-  (test-assert "the mirror mode rejects 0000"
-    (raises? (gascity-events-mirror-configuration->toml
-              (gascity-events-mirror-configuration (mode "0000")))))
-
-  (test-assert "the mirror mode rejects an integer"
-    (raises? (gascity-events-mirror-configuration->toml
-              (gascity-events-mirror-configuration (mode #o640)))))
-
-  (test-assert "the mirror rejects a negative max-size-bytes"
-    (raises? (gascity-events-mirror-configuration->toml
-              (gascity-events-mirror-configuration (max-size-bytes -1))))))
+      (gascity-events-rotation-configuration (enabled? #f))))))
 
 
 ;;;
@@ -356,71 +318,6 @@ evaluates; #f if it is an error, as a form that omits a required field is."
 
 
 ;;;
-;;; Ops.
-;;;
-
-(test-group "ops"
-  (test-equal "an all-unset record emits nothing"
-    '()
-    (gascity-ops-configuration->toml (gascity-ops-configuration)))
-
-  (test-equal "a fully populated record"
-    (string-append "content = \"auto\"\n"
-                   "control = \"require\"\n"
-                   "lifecycle = \"off\"\n"
-                   "authoritative = [\"message\", \"interrupt\", \"respond\"]\n")
-    (render-nodes
-     (gascity-ops-configuration->toml
-      (gascity-ops-configuration
-       (content "auto")
-       (control "require")
-       (lifecycle "off")
-       (authoritative '("message" "interrupt" "respond"))))))
-
-  (test-equal "an explicit empty authoritative list is emitted"
-    "authoritative = []\n"
-    (render-nodes
-     (gascity-ops-configuration->toml
-      (gascity-ops-configuration (authoritative '())))))
-
-  (test-assert "content rejects a value outside its set"
-    (raises? (gascity-ops-configuration->toml
-              (gascity-ops-configuration (content "requre")))))
-
-  (test-assert "control rejects a value outside its set"
-    (raises? (gascity-ops-configuration->toml
-              (gascity-ops-configuration (control "on")))))
-
-  (test-assert "lifecycle rejects a value outside its set"
-    (raises? (gascity-ops-configuration->toml
-              (gascity-ops-configuration (lifecycle #t)))))
-
-  (test-assert "authoritative rejects an unknown kind"
-    (raises? (gascity-ops-configuration->toml
-              (gascity-ops-configuration
-               (authoritative '("message" "wake"))))))
-
-  (test-assert "authoritative rejects a kind listed twice"
-    (raises? (gascity-ops-configuration->toml
-              (gascity-ops-configuration
-               (authoritative '("message" "message"))))))
-
-  (test-assert "authoritative rejects a bare string"
-    (raises? (gascity-ops-configuration->toml
-              (gascity-ops-configuration (authoritative "message")))))
-
-  (test-equal "the error names the record, the field and the allowed values"
-    "gascity: gascity-ops-configuration: field 'content' must be one of \
-\"off\", \"auto\", \"require\", got \"requre\""
-    (guard (condition
-            ((formatted-message? condition)
-             (string-trim-right (formatted-message-text condition))))
-      (gascity-ops-configuration->toml
-       (gascity-ops-configuration (content "requre")))
-      #f)))
-
-
-;;;
 ;;; GitHub.
 ;;;
 
@@ -456,7 +353,6 @@ evaluates; #f if it is an error, as a form that omits a required field is."
                    "repo = \"backend\"\n"
                    "base_branches = [\"main\", \"release\"]\n"
                    "rig = \"backend\"\n"
-                   "authors = [\"r0man\"]\n"
                    "notify = [\"mayor\", \"backend/witness\"]\n"
                    "repair_route = \"backend/polecat\"\n"
                    "repair_workflow = \"mol-polecat-work\"\n"
@@ -480,7 +376,6 @@ evaluates; #f if it is an error, as a form that omits a required field is."
         (list (gascity-github-pr-monitor-configuration
                (inherit %monitor)
                (base-branches '("main" "release"))
-               (authors '("r0man"))
                (notify '("mayor" "backend/witness"))
                (repair-workflow "mol-polecat-work")
                (webhook-secret-env "GITHUB_WEBHOOK_SECRET")
