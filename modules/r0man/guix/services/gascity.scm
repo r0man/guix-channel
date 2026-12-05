@@ -108,6 +108,9 @@
             gascity-supervisor-provision-stamp-file
             gascity-supervisor-program
             gascity-supervisor-command
+            gascity-supervisor-stop-command
+            gascity-supervisor-stop
+            gascity-supervisor-stop-all-action
             gascity-home-file-name
             gascity-state-home-file-name
             gascity-runtime-file-name?
@@ -691,7 +694,9 @@ letters, digits and `_'."
     ("DOLT_ROOT_PATH" . "'state-directory'")
     ("TMPDIR" . "'state-directory' (it is <state-directory>/tmp)")
     ("PATH" . "'packages' and 'path-directories'")
-    ("GIT_CONFIG_GLOBAL" . "'git-config'")))
+    ("GIT_CONFIG_GLOBAL" . "'git-config'")
+    ("GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL"
+     . "'preserve-sessions-on-stop?'")))
 
 (define (gascity-environment-variable-name entry)
   "Return the name of ENTRY, a `NAME=value' string."
@@ -908,6 +913,12 @@ once")
          (maybe (lambda (git-config)
                   (or (file-like? git-config) (string? git-config))))
          "a file-like object or a file name")
+  (check 'preserve-sessions-on-stop?
+         (gascity-supervisor-configuration-preserve-sessions-on-stop? config)
+         boolean? "a boolean")
+  (check 'stop-timeout (gascity-supervisor-configuration-stop-timeout config)
+         (lambda (timeout) (and (exact-integer? timeout) (positive? timeout)))
+         "a positive integer number of seconds")
 
   (let ((group (gascity-supervisor-group config)))
     (when (and (member group %gascity-privileged-groups)
@@ -1329,7 +1340,10 @@ so they always agree."
       ("GC_HOME" . ,gc-home)
       ;; So the supervisor never touches the host's runtime sockets.
       ("XDG_RUNTIME_DIR" . ,gc-home)
-      ("GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL" . "1")
+      ,@(if (gascity-supervisor-configuration-preserve-sessions-on-stop? config)
+            ;; SIGTERM then shuts gc down without stopping the sessions.
+            '(("GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL" . "1"))
+            '())
       ("PATH" . ,#~(string-join
                     (list #$@(map (lambda (package)
                                     (file-append package "/bin"))
@@ -2300,6 +2314,65 @@ so the supervisor does not start before genesis has finished."
                         #:group #$group))))
      (stop #~(const #f)))))
 
+(define (gascity-supervisor-stop-command config)
+  "Return the command line that stops the supervisor instance CONFIG through
+its control socket and waits up to its `stop-timeout' for every city, agent
+and session to stop."
+  (list (file-append (gascity-supervisor-configuration-package config)
+                     "/bin/gc")
+        "supervisor" "stop" "--wait" "--wait-timeout"
+        (string-append (number->string
+                        (gascity-supervisor-configuration-stop-timeout config))
+                       "s")))
+
+(define* (gascity-supervisor-stop config #:key (user #f) (group #f))
+  "Return a gexp lowering to the Shepherd stop procedure of the supervisor
+instance CONFIG.  With `preserve-sessions-on-stop?', it sends SIGTERM and
+SIGKILL after `stop-timeout' seconds.  Otherwise, and whenever it is passed
+'stop-all, it runs `gascity-supervisor-stop-command' as USER and GROUP (#f:
+the user running Shepherd) with the supervisor's environment, so that it
+reaches the supervisor's socket, and kills what is left 10 seconds after
+that."
+  (let ((timeout (gascity-supervisor-configuration-stop-timeout config))
+        (preserve? (gascity-supervisor-configuration-preserve-sessions-on-stop?
+                    config)))
+    #~(lambda (process . args)
+        (define pid
+          (if (integer? process) process (process-id process)))
+        (define (alive?)
+          (false-if-exception (begin (kill pid 0) #t)))
+        (if (and #$preserve? (not (memq 'stop-all args)))
+            ((make-kill-destructor #:grace-period #$timeout) process)
+            (let ((status (spawn-command
+                           (list #$@(gascity-supervisor-stop-command config))
+                           #:user #$user
+                           #:group #$group
+                           #:directory #$(gascity-file-name->gexp
+                                          (gascity-supervisor-state-directory
+                                           config))
+                           #:environment-variables
+                           #$(gascity-supervisor-environment config))))
+              (unless (and (integer? status) (zero? status))
+                (format #t "gc supervisor stop failed with status ~a~%"
+                        status))
+              (if (alive?)
+                  ((make-kill-destructor #:grace-period 10) process)
+                  #f))))))
+
+(define (gascity-supervisor-stop-all-action stop-service-name)
+  "Return the `stop-all' Shepherd action of the supervisor service
+STOP-SERVICE-NAME: stop it with `gc supervisor stop --wait' even when
+`preserve-sessions-on-stop?' would leave the sessions running."
+  (shepherd-action
+   (name 'stop-all)
+   (documentation
+    "Stop the supervisor, every city, its agents and their tmux sessions,
+whatever preserve-sessions-on-stop? says.")
+   (procedure
+    #~(lambda (running . args)
+        (stop-service (lookup-service '#$stop-service-name) 'stop-all)
+        #t))))
+
 (define (gascity-supervisor-shepherd-service config)
   "Return the long-running Shepherd service of the supervisor instance
 CONFIG: the secrets-loading wrapper that execs `gc supervisor run'."
@@ -2323,7 +2396,9 @@ CONFIG: the secrets-loading wrapper that execs `gc supervisor run'."
                #:log-file #$(gascity-file-name->gexp
                              (gascity-supervisor-log-file config))
                #:environment-variables #$(gascity-supervisor-environment config)))
-     (stop #~(make-kill-destructor))
+     (stop (gascity-supervisor-stop config #:user user #:group group))
+     (actions (list (gascity-supervisor-stop-all-action
+                     (gascity-supervisor-shepherd-service-name config))))
      (respawn? #t))))
 
 (define (gascity-supervisor-shepherd-services value)

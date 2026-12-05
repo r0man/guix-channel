@@ -78,6 +78,8 @@
             gascity-supervisor-configuration-cities
             gascity-supervisor-configuration-shepherd-requirement
             gascity-supervisor-configuration-git-config
+            gascity-supervisor-configuration-preserve-sessions-on-stop?
+            gascity-supervisor-configuration-stop-timeout
             gascity-supervisor-settings-configuration
             gascity-supervisor-settings-configuration?
             gascity-supervisor-settings-configuration-port
@@ -309,7 +311,21 @@ as the one that decrypts the secrets file.")
    anything
    "A read-only git configuration, a file-like object or a file name, exported
 as GIT_CONFIG_GLOBAL, so that agents cannot change the identity and the
-credential helper they push with.  Unset: none."))
+credential helper they push with.  Unset: none.")
+  (preserve-sessions-on-stop?
+   (anything #f)
+   "Whether `herd stop' leaves the agents' tmux sessions running for the next
+supervisor to adopt.  #f: `herd stop' runs `gc supervisor stop --wait', which
+stops every city, its agents and their sessions.  #t: `herd stop' sends
+SIGTERM with GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL=1.  `herd stop-all'
+stops the sessions in either case.")
+  (stop-timeout
+   (anything 120)
+   "How many seconds `herd stop' waits for the supervisor to shut down before
+it sends SIGKILL, a positive integer.  gc stops the cities one after the
+other, so it should be at least the sum over the cities of six times
+`[daemon].shutdown_timeout' plus `[daemon].dolt_stop_timeout' (60 seconds a
+city at gc's defaults)."))
 
 (define-configuration gascity-supervisor-settings-configuration
   (port
