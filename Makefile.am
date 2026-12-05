@@ -235,9 +235,9 @@ check-system:
 # GASCITY_SOURCE is set; set it with the outer guix when the development
 # shell's guix is another revision:
 #
-#   GASCITY_SOURCE="$(guix build -L modules -S gascity-next)" \
+#   GASCITY_SOURCE="$(guix build -L modules -S gascity)" \
 #     guix shell -D -f ./guix.scm -- make check-gascity-schemas
-GASCITY_SCHEMA_PACKAGE = gascity-next
+GASCITY_SCHEMA_PACKAGE = gascity
 GASCITY_SCHEMAS = city-schema.json pack-schema.json
 gascity_schema_dir = docs/reference/schema
 

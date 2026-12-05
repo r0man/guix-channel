@@ -123,7 +123,6 @@
             gascity-mail-configuration?
             gascity-mail-configuration-provider
             gascity-mail-configuration-retention-ttl
-            gascity-mail-configuration-unread-retention-ttl
 
             gascity-usage-configuration
             make-gascity-usage-configuration
@@ -534,9 +533,6 @@ binding and no group route reaches no agent.")
    "How long a read message is kept before it is purged and its bead closed.
 Unset: nothing is purged and read mail beads close after 60 minutes; \"0\":
 neither happens.")
-  (unread-retention-ttl
-   maybe-duration
-   "How long a never-read mail bead stays open.  Unset or \"0\": forever.")
   (prefix gascity-))
 
 (define-gascity-record gascity-mail-configuration)

@@ -25,6 +25,10 @@
  (guix utils)
  (srfi srfi-1))
 
+;; The gc release that the Gas City records model, for the records test.
+(add-to-load-path (string-append (dirname (current-filename)) "/modules"))
+(use-modules ((r0man guix packages task-management) #:select (gascity)))
+
 ;; Package nonguix's channel modules as a regular Guix package so they
 ;; are available inside `guix shell --container --pure'.  Without this,
 ;; `(use-modules (nonguix build-system binary))' fails to resolve in
@@ -80,6 +84,8 @@ input where the channel mechanism isn't available — for example inside
            automake
            ;; coreutils, git and util-linux (unshare) are used by the tests.
            coreutils
+           ;; The records test loads a maximal city into this gc.
+           gascity
            git
            gnu-gettext
            guile-next

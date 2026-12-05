@@ -74,7 +74,6 @@
             gascity-agent-configuration-max-active-sessions
             gascity-agent-configuration-min-active-sessions
             gascity-agent-configuration-scale-check
-            gascity-agent-configuration-scale-check-authoritative?
             gascity-agent-configuration-drain-timeout
             gascity-agent-configuration-on-boot
             gascity-agent-configuration-on-death
@@ -171,7 +170,6 @@
             gascity-agent-override-configuration-max-active-sessions
             gascity-agent-override-configuration-min-active-sessions
             gascity-agent-override-configuration-scale-check
-            gascity-agent-override-configuration-scale-check-authoritative?
             gascity-agent-override-configuration-option-defaults
             gascity-agent-patch-configuration
             gascity-agent-patch-configuration?
@@ -228,7 +226,6 @@
             gascity-agent-patch-configuration-max-active-sessions
             gascity-agent-patch-configuration-min-active-sessions
             gascity-agent-patch-configuration-scale-check
-            gascity-agent-patch-configuration-scale-check-authoritative?
             gascity-agent-patch-configuration-option-defaults
             gascity-named-session-configuration
             gascity-named-session-configuration?
@@ -431,10 +428,6 @@ thresholds of field 'tiers' must ascend, got ~s")
   (scale-check
    maybe-string-or-gexp
    "The `scale_check' key.")
-  (scale-check-authoritative?
-   maybe-boolean
-   "#t makes `scale-check' authoritative for new demand (zeros included)
-instead of combining it with gc's own count of routed work.")
   (drain-timeout
    maybe-duration
    "The `drain_timeout' key.")
@@ -538,7 +531,7 @@ rule gc enforces."
           lifecycle args prompt-mode prompt-flag ready-delay-ms
           ready-prompt-prefix process-names emits-permission-warning env
           option-defaults max-active-sessions min-active-sessions scale-check
-          scale-check-authoritative? drain-timeout on-boot on-death namepool
+          drain-timeout on-boot on-death namepool
           work-query sling-query
           idle-timeout max-session-age max-session-age-jitter
           assigned-work-defer-limit sleep-after-idle auto-reclaim-stale-claims?
@@ -792,10 +785,6 @@ rule gc enforces."
   (scale-check
    maybe-string-or-gexp
    "The `scale_check' key.")
-  (scale-check-authoritative?
-   maybe-boolean
-   "#t makes `scale-check' authoritative for new demand (zeros included)
-instead of combining it with gc's own count of routed work.")
   (option-defaults
    maybe-string-map
    "The `option_defaults' key.")
@@ -818,8 +807,7 @@ breaks a rule gc enforces."
            session-setup-append session-live-append install-agent-hooks-append
            skills-append mcp-append inject-fragments-append attach? depends-on
            resume-command wake-mode mouse-mode max-active-sessions
-           min-active-sessions scale-check scale-check-authoritative?
-           option-defaults)
+           min-active-sessions scale-check option-defaults)
     (gascity-validate-session-bounds record min-active-sessions
                                      max-active-sessions)))
 
@@ -994,10 +982,6 @@ breaks a rule gc enforces."
   (scale-check
    maybe-string-or-gexp
    "The `scale_check' key.")
-  (scale-check-authoritative?
-   maybe-boolean
-   "#t makes `scale-check' authoritative for new demand (zeros included)
-instead of combining it with gc's own count of routed work.")
   (option-defaults
    maybe-string-map
    "The `option_defaults' key.")
@@ -1020,7 +1004,7 @@ breaks a rule gc enforces."
           wake-mode mouse-mode pre-start-append session-setup-append
           session-live-append install-agent-hooks-append
           inject-fragments-append max-active-sessions min-active-sessions
-          scale-check scale-check-authoritative? option-defaults)
+          scale-check option-defaults)
     (gascity-validate-session-bounds record min-active-sessions
                                      max-active-sessions)
     (unless (or (gascity-blank? dir) (gascity-blank? rig))

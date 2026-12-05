@@ -21,7 +21,7 @@ jobs:
       - name: Build and test (make check, schema drift)
         run: |
           # Use the runner's guix; the shell's may be another revision.
-          GASCITY_SOURCE="$(guix build -L modules -S gascity-next)"
+          GASCITY_SOURCE="$(guix build -L modules -S gascity)"
           export GASCITY_SOURCE
           guix shell -D -f ./guix.scm -- sh -c '
             ./bootstrap &&

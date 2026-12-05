@@ -46,7 +46,6 @@
             <gascity-provider-option-configuration>
             <gascity-option-choice-configuration>
             <gascity-upstream-env-binding-configuration>
-            <gascity-program-status-binding-configuration>
             gascity-workspace-configuration
             gascity-workspace-configuration?
             gascity-workspace-configuration-name
@@ -75,7 +74,6 @@
             gascity-provider-configuration-prompt-flag
             gascity-provider-configuration-ready-delay-ms
             gascity-provider-configuration-ready-prompt-prefix
-            gascity-provider-configuration-not-ready-markers
             gascity-provider-configuration-process-names
             gascity-provider-configuration-emits-permission-warning
             gascity-provider-configuration-accept-startup-dialogs?
@@ -93,7 +91,6 @@
             gascity-provider-configuration-option-defaults
             gascity-provider-configuration-options-schema
             gascity-provider-configuration-upstream-env
-            gascity-provider-configuration-program-status
             gascity-provider-configuration-print-args
             gascity-provider-configuration-title-model
             gascity-provider-configuration-acp-command
@@ -119,7 +116,6 @@
             gascity-import-configuration?
             gascity-import-configuration-source
             gascity-import-configuration-version
-            gascity-import-configuration-agents-exclude
             gascity-upstream-configuration
             gascity-upstream-configuration?
             gascity-upstream-configuration-description
@@ -164,18 +160,7 @@
             make-gascity-upstream-env-binding-configuration
             gascity-upstream-env-binding-configuration-base-url
             gascity-upstream-env-binding-configuration-api-key
-            gascity-upstream-env-binding-configuration-auth-token
-            gascity-program-status-binding-configuration
-            gascity-program-status-binding-configuration?
-            make-gascity-program-status-binding-configuration
-            gascity-program-status-binding-configuration-protocol
-            gascity-program-status-binding-configuration-app
-            gascity-program-status-binding-configuration-relay?
-            gascity-program-status-binding-configuration-hold-mid-turn?
-            gascity-program-status-binding-configuration-decide-startup?
-            gascity-program-status-binding-configuration-decide-settle?
-            gascity-program-status-binding-configuration-env
-            gascity-program-status-binding-configuration->toml))
+            gascity-upstream-env-binding-configuration-auth-token))
 
 (define-configuration gascity-workspace-configuration
   (name
@@ -298,77 +283,6 @@ declared choices.")
 (define-gascity-record gascity-upstream-env-binding-configuration)
 
 
-;; The `[providers.NAME.program_status]' table: whether the harness reports its
-;; state over the OSC 7501 Program Status Protocol.  Inert unless
-;; `[session] program_status' is "shadow" or "on".  Unset fields inherit.
-(define-configuration gascity-program-status-binding-configuration
-  (protocol
-   maybe-string
-   "\"osc7501\" declares the protocol, \"none\" undeclares an inherited one."
-   (serializer (gascity-enum-serializer '("osc7501" "none"))))
-  (app
-   maybe-string
-   "The program name reports are accepted from; unset accepts any.")
-  (relay?
-   maybe-boolean
-   "Wrap the agent in the relay that answers the program's support probe.")
-  (hold-mid-turn?
-   maybe-boolean
-   "Whether the program aborts its running turn when input is typed.")
-  (decide-startup?
-   maybe-boolean
-   "Let the program's reports decide the startup ladder.")
-  (decide-settle?
-   maybe-boolean
-   "Let the program's reports decide the interrupt settle.")
-  (env
-   maybe-string-map
-   "Variables forced into the session environment when capture is armed; gc
-rejects GC_*, BEADS_*, BD_* and GT_ROOT, which it sets itself.")
-  (prefix gascity-))
-
-(define (validate-program-status-binding config)
-  "Raise, for CONFIG, a <gascity-program-status-binding-configuration>, an
-error on an unknown protocol and on an `env' key that is not a variable name
-or that gc reserves."
-  (define record "gascity-program-status-binding-configuration")
-  (match-record config <gascity-program-status-binding-configuration>
-    (protocol app relay? hold-mid-turn? decide-startup? decide-settle? env)
-    (unless (toml-unset? env)
-      (for-each
-       (lambda (entry)
-         (unless (gascity-program-status-env-key? (car entry))
-           (raise (formatted-message
-                   (G_ "gascity: gascity-program-status-binding-configuration: \
-field 'env' has the key ~s, which is not an environment variable name or is \
-one gc sets itself (GC_*, BEADS_*, BD_*, GT_ROOT)")
-                   (car entry)))))
-       env))
-    (unless (or (gascity-blank? app)
-                (and (string? app)
-                     (<= (string-length app) 32)
-                     (string-every
-                      (lambda (character)
-                        (or (gascity-name? (string character))
-                            (memv character '(#\_ #\. #\+ #\-))))
-                      app)))
-      (raise (formatted-message
-              (G_ "gascity: ~a: field 'app' must be at most 32 letters, \
-digits, '.', '_', '+' or '-', got ~s")
-              record app)))))
-
-(define-gascity-record gascity-program-status-binding-configuration
-  (validate validate-program-status-binding))
-
-(define (gascity-program-status-env-key? key)
-  "Return #t if KEY is an environment variable name that a program status
-binding may set: any but the names gc sets itself."
-  (and (gascity-identifier? key)
-       (not (any (lambda (prefix) (string-prefix? prefix key))
-                 '("GC_" "BEADS_" "BD_")))
-       (not (string=? key "GT_ROOT"))))
-
-
 (define-configuration gascity-provider-configuration
   (base
    maybe-string
@@ -403,10 +317,6 @@ binding may set: any but the names gc sets itself."
   (ready-prompt-prefix
    maybe-string
    "The `ready_prompt_prefix' key.")
-  (not-ready-markers
-   maybe-list-of-strings
-   "Text the provider prints when it discards a prompt submitted before it
-was ready; seeing one after the startup prompt makes gc resend it.")
   (process-names
    maybe-list-of-strings-or-gexps
    "The `process_names' key.")
@@ -459,10 +369,6 @@ was ready; seeing one after the startup prompt makes gc resend it.")
    maybe-gascity-upstream-env-binding-configuration
    "The environment variables the harness reads for its upstream; unset
 inherits those of `base'.")
-  (program-status
-   maybe-gascity-program-status-binding-configuration
-   "How the harness reports its state over OSC 7501; unset inherits that of
-`base'.")
   (print-args
    maybe-list-of-strings-or-gexps
    "The `print_args' key.")
@@ -541,9 +447,6 @@ inherits those of `base'.")
   (version
    maybe-string
    "The `version' key.")
-  (agents-exclude
-   maybe-list-of-strings
-   "Local names of agent templates to leave out of this import.")
   (prefix gascity-))
 
 (define-gascity-record gascity-import-configuration)

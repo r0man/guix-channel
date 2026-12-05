@@ -63,13 +63,10 @@
             gascity-daemon-configuration-wisp-gc-interval
             gascity-daemon-configuration-wisp-ttl
             gascity-daemon-configuration-drift-drain-timeout
-            gascity-daemon-configuration-drift-deferral-escalate-after
             gascity-daemon-configuration-observe-paths
             gascity-daemon-configuration-probe-concurrency
             gascity-daemon-configuration-max-wakes-per-tick
             gascity-daemon-configuration-nudge-dispatcher
-            gascity-daemon-configuration-session-reconciler
-            gascity-daemon-configuration-work-ladder
             gascity-daemon-configuration-auto-restart-on-drift?
             gascity-daemon-configuration-auto-reap-closed-bead-worktrees?
             gascity-daemon-configuration-auto-reap-closed-bead-worktrees-dry-run?
@@ -108,11 +105,6 @@
             gascity-beads-configuration-bd-compatibility
             gascity-beads-configuration-conditional-writes
             gascity-beads-configuration-guarded-release
-            gascity-beads-configuration-allow-schema-behind-migrate?
-            gascity-beads-configuration-migrate-command
-            gascity-beads-configuration-proxied-idle-timeout
-            gascity-beads-configuration-native-transport
-            gascity-beads-configuration-ledger-feed
             gascity-beads-configuration-policies
             gascity-session-configuration
             gascity-session-configuration?
@@ -132,7 +124,6 @@
             gascity-session-configuration-claim-holder-stall-timeout
             gascity-session-configuration-socket
             gascity-session-configuration-remote-match
-            gascity-session-configuration-program-status
             gascity-session-sleep-configuration
             gascity-session-sleep-configuration?
             gascity-session-sleep-configuration-interactive-resume
@@ -168,8 +159,6 @@
             gascity-acp-session-configuration-handshake-timeout
             gascity-acp-session-configuration-nudge-busy-timeout
             gascity-acp-session-configuration-output-buffer-lines
-            gascity-acp-session-configuration-stop-grace
-            gascity-acp-session-configuration-cancel-timeout
             gascity-acp-session-configuration->toml))
 
 (define-configuration gascity-session-sleep-configuration
@@ -238,10 +227,6 @@
   (drift-drain-timeout
    maybe-duration
    "The `drift_drain_timeout' key.")
-  (drift-deferral-escalate-after
-   maybe-duration
-   "How long a config-drift restart may stay deferred before the controller
-escalates; unset means \"1h\".")
   (observe-paths
    maybe-list-of-strings
    "The `observe_paths' key.")
@@ -255,16 +240,6 @@ escalates; unset means \"1h\".")
    maybe-string
    "The `nudge_dispatcher' key."
    (serializer (gascity-enum-serializer '("legacy" "supervisor"))))
-  (session-reconciler
-   maybe-string
-   "The session reconciler, \"legacy\" or \"v2\" (\"off\", \"auto\" and
-\"require\" are deprecated aliases of \"legacy\"); unset prefers \"v2\"."
-   (serializer (gascity-enum-serializer '("legacy" "v2" "off" "auto" "require"))))
-  (work-ladder
-   maybe-string
-   "Whether the v2 reconciler paces outstanding work on pool seats, \"on\"
-(the default) or \"off\"."
-   (serializer (gascity-enum-serializer '("on" "off"))))
   (auto-restart-on-drift?
    maybe-boolean
    "The `auto_restart_on_drift' key.")
@@ -532,29 +507,6 @@ use whole days (\"7d\", \"1d12h\")."
    maybe-string
    "The `guarded_release' key."
    (serializer (gascity-enum-serializer '("off" "auto" "require"))))
-  (allow-schema-behind-migrate?
-   maybe-boolean
-   "#t lets the beads library migrate a database whose schema is behind;
-otherwise such a database fails the preflight.")
-  (migrate-command
-   maybe-string-or-gexp
-   "The migration command gc's notices suggest for a bd database whose schema
-is behind, a one-line Go template; gc never runs it.")
-  (proxied-idle-timeout
-   maybe-string
-   "How long an idle bd-owned proxy and its Dolt child stay up: \"0\" (never
-stop) or at least \"1m\"; unset means \"30m\"."
-   (serializer (gascity-field-serializer gascity-serialize-proxied-idle-timeout)))
-  (native-transport
-   maybe-string
-   "Whether bead stores may open the native Dolt store, \"auto\" (the
-default) or \"off\"."
-   (serializer (gascity-enum-serializer '("auto" "off"))))
-  (ledger-feed
-   maybe-string
-   "Whether the controller tails each bead scope's mutation journal, \"off\"
-(the default) or \"auto\"."
-   (serializer (gascity-enum-serializer '("off" "auto"))))
   (policies
    maybe-alist-of-gascity-bead-policy-configuration
    "Alist of policy name to <gascity-bead-policy-configuration>.")
@@ -607,13 +559,6 @@ unset means \"60s\".")
   (output-buffer-lines
    maybe-integer
    "Output lines kept for peeking; unset means 1000.")
-  (stop-grace
-   maybe-duration
-   "Delay between SIGTERM and SIGKILL; unset means \"5s\".")
-  (cancel-timeout
-   maybe-duration
-   "How long an interrupt waits for the turn to end before sending SIGINT;
-unset means \"10s\".")
   (prefix gascity-))
 
 (define-gascity-record gascity-acp-session-configuration)
@@ -668,11 +613,6 @@ unset means \"10s\".")
   (remote-match
    maybe-string
    "The `remote_match' key.")
-  (program-status
-   maybe-string
-   "The city switch for OSC 7501 program status, \"off\" (the default),
-\"shadow\" or \"on\"."
-   (serializer (gascity-enum-serializer '("off" "shadow" "on"))))
   (prefix gascity-))
 
 (define-gascity-record gascity-session-configuration)

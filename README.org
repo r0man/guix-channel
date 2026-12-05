@@ -31,12 +31,14 @@ leading =./=):
 #+end_src
 
 =make check= builds every module and runs the unit tests.  Tests that need
-unprivileged user namespaces, or a =gc= on =PATH=, are skipped when those are
-unavailable.
+unprivileged user namespaces are skipped when those are unavailable.  The
+environment includes =gascity=, the =gc= release the Gas City records model:
+the records test loads a city that sets every table into it, and fails
+without it (or set =GASCITY_GC= to that =gc=).
 
 The JSON schemas in =docs/reference/schema/= are copies of the ones in the
-source of the Gas City service's default =gc= package.  After updating that
-package (these targets need the Guix daemon):
+source of the Gas City service's default =gc= package, =gascity=.  After
+updating that package (these targets need the Guix daemon):
 
 #+begin_src sh
   make check-gascity-schemas   # fail when the committed schemas have drifted
@@ -48,7 +50,7 @@ The targets build the package source unless =GASCITY_SOURCE= is set.  The
 it outside it:
 
 #+begin_src sh
-  GASCITY_SOURCE="$(guix build -L modules -S gascity-next)" \
+  GASCITY_SOURCE="$(guix build -L modules -S gascity)" \
     guix shell -D -f ./guix.scm -- make check-gascity-schemas
 #+end_src
 

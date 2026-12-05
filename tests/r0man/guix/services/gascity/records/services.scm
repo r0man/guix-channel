@@ -371,14 +371,12 @@ required field is an error of the record macro's expansion, hence `eval'."
 
   (test-equal "a fully populated record emits every key in order"
     (string-append "provider = \"exec:scripts/mail\"\n"
-                   "retention_ttl = \"168h\"\n"
-                   "unread_retention_ttl = \"720h\"\n")
+                   "retention_ttl = \"168h\"\n")
     (render-nodes
      (gascity-mail-configuration->toml
       (gascity-mail-configuration
        (provider "exec:scripts/mail")
-       (retention-ttl "168h")
-       (unread-retention-ttl "720h")))))
+       (retention-ttl "168h")))))
 
   (test-equal "a gexp provider is spliced between the quotes"
     "provider = \"exec:/gnu/store/abc-mail/bin/mail\"\n"
