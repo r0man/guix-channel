@@ -106,6 +106,7 @@
    (with-imported-modules '((guix build utils))
      #~(begin
          (use-modules (guix build utils)
+                      (ice-9 ftw)
                       (ice-9 popen)
                       (ice-9 textual-ports)
                       (srfi srfi-1)
@@ -311,8 +312,43 @@
                                              "not re-runnable?)")))
                   (else (sleep 1) (wait (- remaining 1))))))
 
-             (expect (herd-ok? "stop" supervisor-service)
-                     "herd stop gascity-supervisor failed")
+             ;; gc logs how it was asked to shut down.  `herd stop' must
+             ;; reach the supervisor's socket as the service user.
+             (define (socket-stops)
+               (let ((text (or (slurp supervisor-log) "")))
+                 (let loop ((start 0) (count 0))
+                   (let ((index (string-contains text "source=socket_stop"
+                                                 start)))
+                     (if index
+                         (loop (+ index 1) (+ count 1))
+                         count)))))
+
+             (define (processes-matching text)
+               ;; The PIDs whose command line contains TEXT.
+               (filter-map
+                (lambda (entry)
+                  (let ((cmdline (false-if-exception
+                                  (call-with-input-file
+                                      (string-append "/proc/" entry "/cmdline")
+                                    get-string-all))))
+                    (and cmdline (string-contains cmdline text) entry)))
+                (or (false-if-exception (scandir "/proc" string->number))
+                    '())))
+
+             (define (expect-stopped-by-socket label before)
+               (expect (> (socket-stops) before)
+                       (string-append label ": the supervisor was not "
+                                      "stopped with gc supervisor stop"))
+               (sleep 2)
+               (let ((dolt (processes-matching "sql-server")))
+                 (log "~a: Dolt processes left: ~a" label dolt)
+                 (expect (null? dolt)
+                         (string-append label ": Dolt survived"))))
+
+             (let ((before (socket-stops)))
+               (expect (herd-ok? "stop" supervisor-service)
+                       "herd stop gascity-supervisor failed")
+               (expect-stopped-by-socket "herd stop" before))
              (expect (herd-ok? "start" supervisor-service)
                      "herd start gascity-supervisor failed")
              (wait-until-running "stop/start")
@@ -320,6 +356,13 @@
              (expect (herd-ok? "restart" supervisor-service)
                      "herd restart gascity-supervisor failed")
              (wait-until-running "restart")
+
+             (let ((before (socket-stops)))
+               (expect (herd-ok? "stop-all" supervisor-service)
+                       "herd stop-all gascity-supervisor failed")
+               (expect (not (service-running? supervisor-service))
+                       "gascity-supervisor runs after herd stop-all")
+               (expect-stopped-by-socket "herd stop-all" before))
 
              (if (null? problems)
                  (finish "PASS: system")

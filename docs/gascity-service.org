@@ -335,6 +335,8 @@ account, the directories and the paths.  Its =settings= field owns the
 | =git-config= | =gascity-supervisor-configuration-git-config= | read-only git config (file-like or file name), exported as =GIT_CONFIG_GLOBAL=; see [[*GitHub identity]] |
 | =dolt= | =gascity-supervisor-configuration-dolt= | a =gascity-supervisor-dolt-configuration=: the Dolt commit author (=user-name=, =user-email=) and other keys (=extra-settings=) of Dolt's global configuration file; see [[#dolt-identity]] |
 | =cities= | =gascity-supervisor-configuration-cities= | =list= of =<gascity-city-configuration>= |
+| =preserve-sessions-on-stop?= | =gascity-supervisor-configuration-preserve-sessions-on-stop?= | whether =herd stop= leaves the agents' tmux sessions running for the next supervisor (default =#f=); see [[#supervisor-stop]] |
+| =stop-timeout= | =gascity-supervisor-configuration-stop-timeout= | seconds =herd stop= waits for the supervisor to shut down, a positive integer (default =120=); see [[#supervisor-stop]] |
 
 The system service declares one system account per distinct =user=, with a
 real shell (tmux falls back to the account's login shell, so =nologin= would
@@ -2264,6 +2266,8 @@ service defaults, so neither hardcodes the host's =$HOME= or a state path.
 scripts/gascity/container-smoke-test home     # Home activation and generated TOML
 scripts/gascity/container-smoke-test split    # a split city's SQLite binding converges
 scripts/gascity/container-smoke-test system   # machine-wide lifecycle
+scripts/gascity/container-smoke-test stop     # herd stop ends the sessions
+scripts/gascity/container-smoke-test stop-preserve  # they survive and are adopted
 scripts/gascity/container-smoke-test all      # both, in that order
 #+end_src
 
@@ -2981,8 +2985,11 @@ When a city misbehaves or a credential may have leaked:
 1. Suspend the App's installation (Settings → Applications → Configure →
    Suspend), or remove the machine user's collaborator access.
 2. Delete the App's private key on its settings page.
-3. Stop the city: =herd stop gascity-supervisor= (or the instance's
-   suffixed name), then kill its tmux sessions (=pkill -u gascity tmux=).
+3. Stop the cities, their agents and their tmux sessions: =herd stop-all
+   gascity-supervisor= (or the instance's suffixed name;
+   =home-gascity-supervisor= for the Home service).  It stops the sessions
+   whatever =preserve-sessions-on-stop?= says (see [[#supervisor-stop]]), and
+   the supervisor stays stopped until =herd start=.
 4. Revoke the machine user's token and the city's Claude credential (the
    =setup-token= token or the Console API key).
 5. Keep the state directory as it is, for forensics.
@@ -3046,6 +3053,49 @@ Then Shepherd starts the secrets-loading wrapper that =exec=s =gc supervisor
 run= as the service user, using the instance's =gc-home=, =XDG_RUNTIME_DIR= and
 =port=.
 
+** Stopping the supervisor
+:PROPERTIES:
+:CUSTOM_ID: supervisor-stop
+:END:
+
+What =herd stop= does depends on =preserve-sessions-on-stop?=:
+
+- =#f= (the default): Shepherd runs =gc supervisor stop --wait --wait-timeout
+  <stop-timeout>s= as the service user (the Home service: as the user) with
+  the supervisor's own environment, so it reaches that instance's control
+  socket under =gc-home=.  gc stops every city in turn: it drains the agents,
+  ends their tmux sessions and stops the city's Dolt server, then exits.
+  Should the supervisor still run when that command returns (it timed out, or
+  the socket did not answer), Shepherd sends it =SIGTERM= and, 10 seconds
+  later, =SIGKILL=.  The agents' sessions do not outlive the supervisor.
+- =#t=: the service sets =GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL=1=, and
+  =herd stop= sends =SIGTERM=, which makes gc shut down without stopping the
+  sessions; =SIGKILL= follows after =stop-timeout= seconds.  The tmux server
+  keeps running, and the next supervisor (same user and =TMUX_TMPDIR=, so the
+  same tmux sockets) adopts the sessions when it starts.  Use it when a supervisor
+  restart should not interrupt the agents.
+
+=herd stop-all gascity-supervisor= (=home-gascity-supervisor= for the Home
+service, suffixed with the =id= of an instance) always stops the sessions:
+it stops the service the way =#f= does, whatever the field says.  Use it to
+shut a city down completely, as in the [[*Revocation runbook]].
+
+=stop-timeout= (default 120 seconds) is how long =herd stop= waits.  gc stops
+the cities one after the other, and each may take up to six times its
+=[daemon].shutdown_timeout= for its agents plus its =[daemon].dolt_stop_timeout=
+for Dolt: 60 seconds at gc's defaults (5 s and 30 s).  So set it to at least
+the sum of that over the instance's cities, plus a margin.  A =SIGKILL= in the
+middle of a Dolt shutdown risks a damaged Dolt journal.  A long stop also
+delays a reboot by as much.
+
+Shepherd does not replace a running service when the system or Home
+environment is reconfigured: the new service definition takes effect when the
+service is next started.  So after an upgrade of the =gc= package, or after
+changing =preserve-sessions-on-stop?= or =stop-timeout=, the old =gc= keeps
+running, and the old stop procedure stays in effect, until =herd restart
+gascity-supervisor= (or a reboot).  A restart under the old stop procedure
+stops or keeps the sessions as the old setting said.
+
 ** The environment
 :PROPERTIES:
 :CUSTOM_ID: supervisor-environment
@@ -3072,15 +3122,18 @@ agent) get the same one:
 - =SSL_CERT_FILE=, =SSL_CERT_DIR= and =GIT_SSL_CAINFO=: the values Shepherd
   itself runs with, otherwise =/etc/ssl/certs= when it exists;
 - =GIT_CONFIG_GLOBAL= when =git-config= is set;
+- =GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL=1= when
+  =preserve-sessions-on-stop?= is =#t= (see [[#supervisor-stop]]);
 - your =environment-variables=, last.  An entry replaces the service's own
   variable of the same name, so no name is ever set twice.  That is allowed
   for the variables no field decides: =USER=, =LOGNAME=,
-  =GIT_TERMINAL_PROMPT=, =GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL=, the CA
-  bundle variables and =GUIX_LOCPATH=.  The others are rejected when the
-  configuration is evaluated, with the field to set instead: =HOME=
-  (=home-directory=), =GC_HOME= and =XDG_RUNTIME_DIR= (=gc-home=),
-  =DOLT_ROOT_PATH= and =TMPDIR= (=state-directory=), =PATH= (=packages=,
-  =path-directories=) and =GIT_CONFIG_GLOBAL= (=git-config=) -- the
+  =GIT_TERMINAL_PROMPT=, the CA bundle variables and =GUIX_LOCPATH=.  The
+  others are rejected when the configuration is evaluated, with the field to
+  set instead: =HOME= (=home-directory=), =GC_HOME= and =XDG_RUNTIME_DIR=
+  (=gc-home=), =DOLT_ROOT_PATH= and =TMPDIR= (=state-directory=), =PATH=
+  (=packages=, =path-directories=), =GIT_CONFIG_GLOBAL= (=git-config=) and
+  =GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL= (=preserve-sessions-on-stop?=,
+  which also decides how =herd stop= stops the supervisor) -- the
   activation would keep using the field while the supervisor followed the
   variable.  A name set twice, and an entry that is not =NAME=value=, are
   errors too.
@@ -3452,6 +3505,13 @@ The service replaces the hand-rolled convergence with generated whole files and
 the idempotent =gc init --preserve-existing=.
 
 * Upgrading the channel and troubleshooting
+
+** A new gc runs after the next restart
+
+A reconfigure that brings a new =gc= package leaves the running supervisor
+alone: the old binary keeps running until =herd restart gascity-supervisor=
+(or =home-gascity-supervisor=) or a reboot.  The restart stops the sessions
+unless =preserve-sessions-on-stop?= is =#t=; see [[#supervisor-stop]].
 
 ** Stale compiled modules after a channel update
 

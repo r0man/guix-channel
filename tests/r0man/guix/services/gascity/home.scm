@@ -357,6 +357,34 @@ structure holding them, with every nested gexp and program file expanded."
     (not (string-contains (approximate-string (shepherd-service-start service))
                           "#:user"))))
 
+(let* ((services (home-shepherd-services
+                  (list (supervisor #:id "a"))))
+       (service (service-named 'home-gascity-supervisor-a services))
+       (stop (deep-string (shepherd-service-stop service))))
+  (test-assert "the home supervisor stops through gc supervisor stop --wait"
+    (string-contains
+     stop "\"supervisor\" \"stop\" \"--wait\" \"--wait-timeout\" \"120s\""))
+  (test-assert "the home stop command runs as the current user"
+    (string-contains stop "#:user #f #:group #f"))
+  (test-assert "the home stop command gets the supervisor's GC_HOME"
+    (string-contains stop "GC_HOME"))
+  (test-assert "the home stop-all action stops the home supervisor"
+    (string-contains
+     (approximate-string
+      (shepherd-action-procedure
+       (car ((@@ (gnu services shepherd) shepherd-service-actions) service))))
+     "(lookup-service (quote home-gascity-supervisor-a))")))
+
+(test-assert "a home supervisor that preserves sessions stops with SIGTERM"
+  (let ((service (service-named
+                  'home-gascity-supervisor
+                  (home-shepherd-services
+                   (list (gascity-supervisor-configuration
+                          (port 8372) (preserve-sessions-on-stop? #t)
+                          (stop-timeout 90)))))))
+    (string-contains (approximate-string (shepherd-service-stop service))
+                     "(make-kill-destructor #:grace-period 90)")))
+
 (test-equal "the home supervisor log file is under the state directory"
   "$XDG_STATE_HOME/gascity/supervisor-a.log"
   (key (gascity-supervisor-log-file
