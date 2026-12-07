@@ -115,7 +115,6 @@
             gascity-supervisor-stop-all-action
             gascity-home-file-name
             gascity-state-home-file-name
-            gascity-runtime-file-name?
             gascity-file-name-append
             gascity-file-name->gexp)
   #:re-export (gascity-cities-toml-merge
@@ -191,13 +190,8 @@
 ;;; resolved at runtime: a base (the account's home directory from its passwd
 ;;; entry, or its XDG state directory) plus a suffix.  The passwd entry is
 ;;; used rather than $HOME because the generated programs set HOME
-;;; themselves.
-
-(define-record-type <gascity-runtime-file-name>
-  (make-gascity-runtime-file-name base suffix)
-  gascity-runtime-file-name?
-  (base   gascity-runtime-file-name-base)       ;'home or 'state-home
-  (suffix gascity-runtime-file-name-suffix))    ;"" or a string starting with /
+;;; themselves.  The record is defined in `(r0man guix services gascity
+;;; records root)', whose path fields accept it.
 
 (define (gascity-runtime-file-name-display name)
   "Return a human-readable rendering of the runtime file name NAME, such as
@@ -490,11 +484,6 @@ source) or a non-empty relative file name whose components are neither empty,
 distinct, non-reserved destinations and a file-like, absolute file name or
 `gascity-symlink' source."
   (define name (gascity-city-configuration-name city))
-  (unless (and (list? entries) (every pair? entries))
-    (raise (formatted-message
-            (G_ "gascity: city ~s: '~a' must be a list of (destination . \
-source) pairs, got ~s")
-            name field entries)))
   (for-each
    (lambda (entry)
      (let ((destination (car entry))
@@ -671,14 +660,6 @@ the Shepherd service '~a'; give each instance a distinct 'id'")
   '("root" "wheel" "sudo" "docker" "libvirt" "kvm" "video" "input" "netdev"
     "disk"))
 
-(define (gascity-absolute-file-name? value)
-  "Return #t when VALUE is an absolute file name other than `/'.  The
-activation and provision programs create and write these paths, so a
-relative one would be resolved against the activation's current directory."
-  (and (string? value)
-       (string-prefix? "/" value)
-       (not (string=? value "/"))))
-
 (define %gascity-reserved-environment-variables
   ;; Variables `environment-variables' may not set, with the field that
   ;; controls each instead.
@@ -696,14 +677,6 @@ relative one would be resolved against the activation's current directory."
   "Return the name of ENTRY, a `NAME=value' string."
   (substring entry 0 (string-index entry #\=)))
 
-(define (gascity-environment-variable? value)
-  "Return #t when VALUE is a `NAME=value' environment-variable entry."
-  (and (string? value)
-       (let ((equals (string-index value #\=)))
-         (and equals
-              (gascity-environment-variable-name?
-               (substring value 0 equals))))))
-
 (define (gascity-city-name? name)
   "Return #t when NAME can be the registry name of a city and the last
 component of its default directory."
@@ -713,38 +686,11 @@ component of its default directory."
        (not (string-contains name "/"))))
 
 (define (gascity-validate-supervisor-dolt supervisor dolt)
-  "Raise a `formatted-message' unless DOLT, the
+  "Raise a `formatted-message' when the `extra-settings' of DOLT, the
 <gascity-supervisor-dolt-configuration> of the supervisor instance named
-SUPERVISOR, is well formed: the identity fields are non-empty strings or
-`unset', and `extra-settings' is an alist of non-empty string keys to string
-values, without a key twice and without the identity keys."
-  (define (fail-field field value)
-    (raise (formatted-message
-            (G_ "gascity: ~a: dolt: field '~a' must be a non-empty \
-string or 'unset, got ~s")
-            supervisor field value)))
-  (let ((user-name (gascity-supervisor-dolt-configuration-user-name dolt))
-        (user-email (gascity-supervisor-dolt-configuration-user-email dolt))
-        (settings (gascity-supervisor-dolt-configuration-extra-settings
+SUPERVISOR, has a key twice or sets an identity key."
+  (let ((settings (gascity-supervisor-dolt-configuration-extra-settings
                    dolt)))
-    (unless (or (toml-unset? user-name)
-                (and (string? user-name) (not (gascity-blank? user-name))))
-      (fail-field 'user-name user-name))
-    (unless (or (toml-unset? user-email)
-                (and (string? user-email) (not (gascity-blank? user-email))))
-      (fail-field 'user-email user-email))
-    (unless (and (list? settings)
-                 (every (lambda (entry)
-                          (and (pair? entry)
-                               (string? (car entry))
-                               (not (string-null? (car entry)))
-                               (string? (cdr entry))))
-                        settings))
-      (raise (formatted-message
-              (G_ "gascity: ~a: dolt: field 'extra-settings' must be \
-an alist of non-empty strings to strings, such as ((\"metrics.disabled\" . \
-\"true\")), got ~s")
-              supervisor settings)))
     (for-each
      (lambda (entry)
        (when (member (car entry) '("user.name" "user.email"))
@@ -764,74 +710,31 @@ the key ~s more than once")
                 supervisor (car duplicates)))))))
 
 (define* (gascity-validate-supervisor config #:key (runtime-file-names? #f))
-  "Raise a `formatted-message' unless the service-level fields of the
-supervisor instance CONFIG have the type and shape the rest of the service
-assumes, and unless the cities of CONFIG are well formed.  The path fields
-may be runtime file names only when RUNTIME-FILE-NAMES? is true.  The
-`city.toml' and `pack.toml' fields are left to the TOML emitter."
+  "Raise a `formatted-message' unless the supervisor instance CONFIG and its
+cities are well formed beyond the field types the records check.  The path
+fields may be runtime file names only when RUNTIME-FILE-NAMES? is true, and
+`user' may be `current' only then.  The `city.toml' and `pack.toml' fields
+are left to the TOML emitter."
   (define name (gascity-supervisor-shepherd-service-name config))
-  (define (check field value valid? expectation)
-    (unless (valid? value)
-      (raise (formatted-message
-              (G_ "gascity: ~a: '~a' must be ~a, got ~a")
-              name field expectation (gascity-describe-value value)))))
-  (define (maybe valid?)
-    (lambda (value) (or (toml-unset? value) (valid? value))))
-  (define (non-empty-string? value)
-    (and (string? value) (not (string-null? value))))
-  (define (file-name? value)
-    (or (gascity-absolute-file-name? value)
-        (and runtime-file-names? (gascity-runtime-file-name? value))))
-  (define file-name-expectation
-    (if runtime-file-names?
-        "an absolute file name or a runtime file name"
-        "an absolute file name"))
 
-  (check 'package (gascity-supervisor-configuration-package config)
-         file-like? "a package or a file-like object")
-  (check 'user (gascity-supervisor-configuration-user config)
-         (maybe non-empty-string?) "a user name")
-  (check 'group (gascity-supervisor-configuration-group config)
-         (maybe non-empty-string?) "a group name")
-  (check 'create-account?
-         (gascity-supervisor-configuration-create-account? config)
-         boolean? "a boolean")
-  (check 'gc-home (gascity-supervisor-configuration-gc-home config)
-         (maybe file-name?) file-name-expectation)
-  (check 'state-directory
-         (gascity-supervisor-configuration-state-directory config)
-         (maybe file-name?) file-name-expectation)
-  (check 'log-directory
-         (gascity-supervisor-configuration-log-directory config)
-         (maybe file-name?) file-name-expectation)
-  (check 'bind (gascity-supervisor-configuration-bind config)
-         non-empty-string? "a host name or IP address")
-  (check 'port (gascity-supervisor-configuration-port config)
-         (maybe (lambda (port)
-                  (and (exact-integer? port) (< 0 port) (<= port 65535))))
-         "an integer between 1 and 65535")
-  (check 'settings (gascity-supervisor-configuration-settings config)
-         (maybe gascity-supervisor-settings-configuration?)
-         "a <gascity-supervisor-settings-configuration>")
-  (check 'packages (gascity-supervisor-configuration-packages config)
-         (lambda (packages)
-           (and (list? packages) (every file-like? packages)))
-         "a list of packages or file-like objects")
-  (check 'path-directories
-         (gascity-supervisor-configuration-path-directories config)
-         (lambda (directories)
-           (and (list? directories)
-                (every (lambda (directory)
-                         ;; PATH has no way to quote its separator.
-                         (and (gascity-absolute-file-name? directory)
-                              (not (string-index directory #\:))))
-                       directories)))
-         "a list of absolute file names without ':'")
-  (check 'environment-variables
-         (gascity-supervisor-configuration-environment-variables config)
-         (lambda (entries)
-           (and (list? entries) (every gascity-environment-variable? entries)))
-         "a list of \"NAME=value\" strings")
+  ;; What only the Home service may use.
+  (unless runtime-file-names?
+    (when (eq? 'current (gascity-supervisor-configuration-user config))
+      (raise (formatted-message
+              (G_ "gascity: ~a: 'user' must be a user name, got current")
+              name)))
+    (for-each
+     (lambda (field value)
+       (when (gascity-runtime-file-name? value)
+         (raise (formatted-message
+                 (G_ "gascity: ~a: '~a' must be an absolute file name, got ~a")
+                 name field (gascity-file-name-key value)))))
+     '(gc-home state-directory log-directory secrets-file)
+     (list (gascity-supervisor-configuration-gc-home config)
+           (gascity-supervisor-configuration-state-directory config)
+           (gascity-supervisor-configuration-log-directory config)
+           (gascity-supervisor-configuration-secrets-file config))))
+
   (let ((names (map gascity-environment-variable-name
                     (gascity-supervisor-configuration-environment-variables
                      config))))
@@ -857,14 +760,9 @@ may be runtime file names only when RUNTIME-FILE-NAMES? is true.  The
                                  (gascity-supervisor-home-directory config)
                                  (gascity-supervisor-log-directory config)
                                  (gascity-supervisor-gc-home config))
-                           (map (lambda (city)
-                                  (if (gascity-city-configuration? city)
-                                      (gascity-city-configuration-directory city)
-                                      'unset))
-                                (let ((cities
-                                       (gascity-supervisor-configuration-cities
-                                        config)))
-                                  (if (list? cities) cities '())))))))
+                           (map gascity-city-configuration-directory
+                                (gascity-supervisor-configuration-cities
+                                 config))))))
       (raise (formatted-message
               (G_ "gascity: ~a: 'environment-variables' must not set \
 XDG_STATE_HOME, which a path of the service is resolved from; set the path \
@@ -880,36 +778,8 @@ once")
   ;; secret.
   (gascity-sanitize-and-validate
    (gascity-supervisor-configuration-environment-variables config))
-  (check 'secrets-file (gascity-supervisor-configuration-secrets-file config)
-         (maybe (lambda (file)
-                  (or (file-name? file)
-                      (file-like? file)
-                      (gexp? file))))
-         (string-append file-name-expectation ", a file-like object or a gexp"))
-  (check 'dolt (gascity-supervisor-configuration-dolt config)
-         gascity-supervisor-dolt-configuration?
-         "a <gascity-supervisor-dolt-configuration> record")
   (gascity-validate-supervisor-dolt
    name (gascity-supervisor-configuration-dolt config))
-  (check 'cities (gascity-supervisor-configuration-cities config)
-         (lambda (cities)
-           (and (list? cities) (every gascity-city-configuration? cities)))
-         "a list of <gascity-city-configuration> records")
-  (check 'shepherd-requirement
-         (gascity-supervisor-configuration-shepherd-requirement config)
-         (lambda (requirement)
-           (and (list? requirement) (every symbol? requirement)))
-         "a list of symbols")
-  (check 'git-config (gascity-supervisor-configuration-git-config config)
-         (maybe (lambda (git-config)
-                  (or (file-like? git-config) (string? git-config))))
-         "a file-like object or a file name")
-  (check 'preserve-sessions-on-stop?
-         (gascity-supervisor-configuration-preserve-sessions-on-stop? config)
-         boolean? "a boolean")
-  (check 'stop-timeout (gascity-supervisor-configuration-stop-timeout config)
-         (lambda (timeout) (and (exact-integer? timeout) (positive? timeout)))
-         "a positive integer number of seconds")
 
   (let ((group (gascity-supervisor-group config)))
     (when (and (member group %gascity-privileged-groups)
@@ -976,9 +846,7 @@ declare providers too."
   (define declared
     (append
      (let ((providers (gascity-city-configuration-providers city)))
-       (if (and (list? providers) (every pair? providers))
-           (map car providers)
-           '()))
+       (if (toml-unset? providers) '() (map car providers)))
      ;; `extra-config' may add `[providers.NAME]' tables.
      (append-map
       (lambda (node)
@@ -1027,43 +895,23 @@ from a schema-2 city."
 (define* (gascity-validate-city config city #:key (runtime-file-names? #f))
   "Raise a `formatted-message' unless the service-level fields of CITY, a
 <gascity-city-configuration> of the supervisor instance CONFIG, are well
-formed.  Its `directory' may be a runtime file name only when
-RUNTIME-FILE-NAMES? is true."
+formed beyond their types.  Its `directory' may be a runtime file name only
+when RUNTIME-FILE-NAMES? is true."
   (define supervisor (gascity-supervisor-shepherd-service-name config))
   (define name (gascity-city-configuration-name city))
-  (define (check field value valid? expectation)
-    (unless (valid? value)
-      (raise (formatted-message
-              (G_ "gascity: ~a: city ~s: '~a' must be ~a, got ~a")
-              supervisor name field expectation
-              (gascity-describe-value value)))))
-  (define (maybe valid?)
-    (lambda (value) (or (toml-unset? value) (valid? value))))
 
-  (check 'name name gascity-city-name? "a non-empty name without '/'")
-  (check 'directory (gascity-city-configuration-directory city)
-         (maybe (lambda (directory)
-                  (or (gascity-absolute-file-name? directory)
-                      (and runtime-file-names?
-                           (gascity-runtime-file-name? directory)))))
-         (if runtime-file-names?
-             "an absolute file name or a runtime file name"
-             "an absolute file name"))
-  (for-each (lambda (field accessor)
-              (check field (accessor city) boolean? "a boolean"))
-            '(enabled? genesis? install-packs? register? soft-reload?)
-            (list gascity-city-configuration-enabled?
-                  gascity-city-configuration-genesis?
-                  gascity-city-configuration-install-packs?
-                  gascity-city-configuration-register?
-                  gascity-city-configuration-soft-reload?))
-  (check 'pack (gascity-city-configuration-pack city)
-         (maybe gascity-pack-configuration?)
-         "a <gascity-pack-configuration>")
-  (check 'rigs (gascity-city-configuration-rigs city)
-         (maybe (lambda (rigs)
-                  (and (list? rigs) (every gascity-rig-configuration? rigs))))
-         "a list of <gascity-rig-configuration> records")
+  (unless (gascity-city-name? name)
+    (raise (formatted-message
+            (G_ "gascity: ~a: city ~s: 'name' must be a non-empty name \
+without '/'")
+            supervisor name)))
+  (let ((directory (gascity-city-configuration-directory city)))
+    (when (and (not runtime-file-names?)
+               (gascity-runtime-file-name? directory))
+      (raise (formatted-message
+              (G_ "gascity: ~a: city ~s: 'directory' must be an absolute \
+file name, got ~a")
+              supervisor name (gascity-file-name-key directory)))))
 
   (let ((rigs (gascity-city-configuration-rigs city)))
     (unless (toml-unset? rigs)
@@ -1149,8 +997,7 @@ field of the city instead")
   (gascity-validate-files city "files" (gascity-city-configuration-files city))
   ;; An `agent.toml' the pack's agents generate may not be given as a file
   ;; too.
-  (when (list? (gascity-city-configuration-files city))
-    (gascity-validate-files city "files" (gascity-city-files city)))
+  (gascity-validate-files city "files" (gascity-city-files city))
   (gascity-validate-files city "rig-files"
                           (gascity-city-configuration-rig-files city))
 

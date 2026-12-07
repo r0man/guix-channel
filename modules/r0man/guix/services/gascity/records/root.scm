@@ -44,10 +44,19 @@
   #:use-module (r0man guix services gascity records)
   #:use-module (r0man guix services gascity records operations)
   #:use-module (r0man guix services gascity records services)
+  #:use-module ((r0man guix services gascity script)
+                #:select (gascity-environment-variable-name?))
   #:use-module (r0man guix toml)
   #:use-module (srfi srfi-1)
+  #:use-module (srfi srfi-9)
   #:use-module (srfi srfi-34)
-  #:export (<gascity-city-configuration>
+  #:export (<gascity-runtime-file-name>
+            make-gascity-runtime-file-name
+            gascity-runtime-file-name?
+            gascity-runtime-file-name-base
+            gascity-runtime-file-name-suffix
+            gascity-absolute-file-name?
+            <gascity-city-configuration>
             <gascity-pack-configuration>
             gascity-supervisor-configuration
             gascity-supervisor-configuration?
@@ -210,21 +219,111 @@
 message that says what to write instead (see `gascity-supervisor-configurations')."
   #t)
 
+;; A file name resolved where the service runs (see `gascity-home-file-name'
+;; in `(r0man guix services gascity)'); only the Home service accepts one.
+(define-record-type <gascity-runtime-file-name>
+  (make-gascity-runtime-file-name base suffix)
+  gascity-runtime-file-name?
+  (base   gascity-runtime-file-name-base)       ;'home or 'state-home
+  (suffix gascity-runtime-file-name-suffix))    ;"" or a string starting with /
+
+(define (gascity-absolute-file-name? value)
+  "Return #t when VALUE is an absolute file name other than `/'.  The
+activation and provision programs create and write these paths, so a
+relative one would be resolved against the activation's current directory."
+  (and (string? value)
+       (string-prefix? "/" value)
+       (not (string=? value "/"))))
+
+;; The types of the service fields.  `define-configuration' checks a field
+;; of type TYPE with `TYPE?' when the record is built.
+
+(define (non-empty-string? value)
+  (and (string? value) (not (string-null? value))))
+
+(define (maybe-non-empty-string? value)
+  (or (toml-unset? value) (non-empty-string? value)))
+
+(define (maybe-non-blank-string? value)
+  (or (toml-unset? value) (and (string? value) (not (gascity-blank? value)))))
+
+(define (maybe-supervisor-id? value)
+  ;; The characters an id may hold are checked with the other instances.
+  (or (toml-unset? value) (eq? value #f) (string? value)))
+
+(define (maybe-supervisor-user? value)
+  ;; `current' is what the Home service sets: the user who runs it.
+  (or (eq? value 'current) (maybe-non-empty-string? value)))
+
+(define (service-file-name? value)
+  "Return #t when VALUE is an absolute file name or a runtime file name.
+Only the Home service accepts the latter (see
+`gascity-supervisor-configurations')."
+  (or (gascity-absolute-file-name? value) (gascity-runtime-file-name? value)))
+
+(define (maybe-service-file-name? value)
+  (or (toml-unset? value) (service-file-name? value)))
+
+(define (maybe-network-port? value)
+  (or (toml-unset? value)
+      (and (exact-integer? value) (< 0 value) (<= value 65535))))
+
+(define list-of-file-likes? (list-of file-like?))
+
+(define list-of-path-directories?
+  ;; PATH has no way to quote its separator.
+  (list-of (lambda (directory)
+             (and (gascity-absolute-file-name? directory)
+                  (not (string-index directory #\:))))))
+
+(define list-of-environment-variables?
+  ;; "NAME=value" strings.
+  (list-of (lambda (value)
+             (and (string? value)
+                  (let ((equals (string-index value #\=)))
+                    (and equals
+                         (gascity-environment-variable-name?
+                          (substring value 0 equals))))))))
+
+(define (maybe-secrets-file? value)
+  (or (maybe-service-file-name? value) (file-like? value) (gexp? value)))
+
+(define (maybe-git-config? value)
+  (or (toml-unset? value) (file-like? value) (string? value)))
+
+(define (positive-integer? value)
+  (and (exact-integer? value) (positive? value)))
+
+;; The settings and city records are defined below: the field list of a
+;; configuration refers to its predicates when it is built.
+(define (maybe-supervisor-settings? value)
+  (maybe-gascity-supervisor-settings-configuration? value))
+
+(define (list-of-cities? value)
+  (list-of-gascity-city-configuration? value))
+
+(define dolt-settings?
+  ;; An alist of non-empty strings to strings.
+  (list-of (lambda (entry)
+             (and (pair? entry)
+                  (non-empty-string? (car entry))
+                  (string? (cdr entry))))))
+
 ;; Keys the service maintains in Dolt's `config_global.json' under the state
 ;; directory.  Dolt writes to that file itself, so the service only sets the
 ;; keys declared here and preserves every other one.  (A city's `[dolt]' table
 ;; is <gascity-dolt-configuration>.)
 (define-configuration/no-serialization gascity-supervisor-dolt-configuration
   (user-name
-   maybe-string
+   maybe-non-blank-string
    "The `user.name' of Dolt's commit author.  Unset: \"Gas City\", unless the
 file has one.")
   (user-email
-   maybe-string
+   maybe-non-blank-string
    "The `user.email' of Dolt's commit author.  Unset: \"gascity@localhost\",
 unless the file has one.")
   (extra-settings
-   (anything '())
+   (dolt-settings '())
    "An alist of other keys of Dolt's global configuration to their values,
 both strings, such as ((\"metrics.disabled\" . \"true\")).  It may not
 contain `user.name' or `user.email'."))
@@ -232,7 +331,7 @@ contain `user.name' or `user.email'."))
 
 (define-configuration/no-serialization gascity-supervisor-configuration
   (id
-   anything
+   maybe-supervisor-id
    "A string that is unique among the supervisors of the service; it suffixes
 the Shepherd service, the log file and the socket.  Unset: none, for a lone
 supervisor.")
@@ -241,81 +340,82 @@ supervisor.")
    "The `gc' package.  It and everything it propagates come first on the
 supervisor's PATH.")
   (user
-   anything
+   maybe-supervisor-user
    "The account the supervisor runs as (system service only).  Unset:
 \"gascity\".")
   (group
-   anything
+   maybe-non-empty-string
    "The group the supervisor runs as (system service only).  Unset:
 \"gascity\".")
   (create-account?
-   (anything #t)
+   (boolean #t)
    "Whether the service declares the account and its groups.  Set it to #f
 when the operating system already declares them.")
   (gc-home
-   anything
+   maybe-service-file-name
    "GC_HOME of the supervisor, which holds its registry, settings, control
 socket and lock.  Unset: `.gc' below the state directory.")
   (state-directory
-   anything
+   maybe-service-file-name
    "The home of the account and the parent of the city directories that are
 not given one.  Unset: \"/var/lib/gascity\".")
   (log-directory
-   anything
+   maybe-service-file-name
    "Where the supervisor and provision logs go.  Unset:
 \"/var/log/gascity\".")
   (bind
-   (anything "127.0.0.1")
+   (non-empty-string "127.0.0.1")
    "The address the API listens on.")
   (port
-   anything
+   maybe-network-port
    "The port the API listens on.  Unset: 8372 for a lone supervisor; every
 supervisor of several must set one.")
   (settings
-   anything
+   maybe-supervisor-settings
    "A <gascity-supervisor-settings-configuration>, the `supervisor.toml' of
 the supervisor.  Unset: only `port' and `bind' are written.")
   (packages
-   (anything '())
+   (list-of-file-likes '())
    "Extra packages on the supervisor's PATH, after `package'.  Do not list
 gc, bd or dolt: `package' provides them.")
   (path-directories
-   (anything '())
+   (list-of-path-directories '())
    "Absolute directories appended to PATH after the packages, such as
 \"/run/current-system/profile/bin\" or \"/run/privileged/bin\".")
   (environment-variables
-   (anything '())
+   (list-of-environment-variables '())
    "Non-secret \"NAME=value\" strings added to the environment of the
 supervisor, each name once.")
   (secrets-file
-   anything
+   maybe-secrets-file
    "A dotenv file the supervisor's wrapper loads before it starts gc.
 Unset: `secrets.env' below `gc-home'.")
   (dolt
-   (anything (gascity-supervisor-dolt-configuration))
+   (gascity-supervisor-dolt-configuration
+    (gascity-supervisor-dolt-configuration))
    "A <gascity-supervisor-dolt-configuration>: what the service keeps in
 Dolt's global configuration file (not a city's `[dolt]' table).")
   (cities
-   (anything '())
+   (list-of-cities '())
    "The list of <gascity-city-configuration> records the supervisor runs.")
   (shepherd-requirement
-   (anything '())
+   (list-of-symbols '())
    "Extra Shepherd services the provisioning and the supervisor require, such
 as the one that decrypts the secrets file.")
   (git-config
-   anything
+   maybe-git-config
    "A read-only git configuration, a file-like object or a file name, exported
 as GIT_CONFIG_GLOBAL, so that agents cannot change the identity and the
 credential helper they push with.  Unset: none.")
   (preserve-sessions-on-stop?
-   (anything #f)
+   (boolean #f)
    "Whether `herd stop' leaves the agents' tmux sessions running for the next
 supervisor to adopt.  #f: `herd stop' runs `gc supervisor stop --wait', which
 stops every city, its agents and their sessions.  #t: `herd stop' sends
 SIGTERM with GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL=1.  `herd stop-all'
 stops the sessions in either case.")
   (stop-timeout
-   (anything 120)
+   (positive-integer 120)
    "How many seconds `herd stop' waits for the supervisor to shut down before
 it sends SIGKILL, a positive integer.  gc stops the cities one after the
 other, so it should be at least the sum over the cities of six times
@@ -642,7 +742,7 @@ leave out."
 unique among the cities of a supervisor.  Required."
    (serializer gascity-empty-serializer))
   (directory
-   anything
+   maybe-service-file-name
    "The directory of the city.  Unset: NAME below the state directory."
    (serializer gascity-empty-serializer))
   (enabled?
@@ -778,13 +878,13 @@ table."
    maybe-list-of-gascity-model-pricing-configuration
    "Emitted as `[[pricing]]'.")
   (files
-   (anything '())
+   (alist '())
    "A list of (DESTINATION . SOURCE) pairs installed below the city root:
 prompts, formulas, orders, scripts.  SOURCE is a file-like object or an
 absolute file name, of a file or a directory, or a `gascity-symlink'."
    (serializer gascity-empty-serializer))
   (rig-files
-   (anything '())
+   (alist '())
    "A list of (DESTINATION . SOURCE) pairs installed below the root of every
 rig, like `files'."
    (serializer gascity-empty-serializer))
