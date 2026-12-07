@@ -1,43 +1,43 @@
 # Agent Instructions
 
-This project uses **bd** (beads) for issue tracking. Run `bd onboard` to get started.
+r0man's GNU Guix channel: packages under `modules/r0man/guix/packages`,
+system services under `modules/r0man/guix/services` and Home services under
+`modules/r0man/guix/home/services`.  Issues are tracked with Beads; see the
+generated sections below.
 
-## Quick Reference
+## Running the Tests
+
+Run the tests from the development environment of `./guix.scm`, as CI does:
+outside of it some modules (such as `nonguix`) are not on the load path and
+the package smoke test fails.
 
 ```bash
-bd ready              # Find available work
-bd show <id>          # View issue details
-bd update <id> --status in_progress  # Claim work
-bd close <id>         # Complete work
-bd sync               # Sync with git
+# Once, in a fresh checkout:
+guix shell -D -f ./guix.scm -- sh -c './bootstrap && ./configure'
+
+# Unit tests (UNIT_TESTS in Makefile.am):
+guix shell -D -f ./guix.scm -- make check
+
+# Some unit test files only:
+make check TESTS="tests/r0man/guix/services/github-actions.scm tests/r0man/guix/services/runner-script.scm"
 ```
 
-## Landing the Plane (Session Completion)
+System tests boot the service in a VM; they need the Guix daemon and QEMU, so
+`make check` does not run them.
 
-**When ending a work session**, you MUST complete ALL steps below. Work is NOT complete until `git push` succeeds.
+```bash
+# Every system test (SYSTEM_TEST_FILES in Makefile.am):
+make check-system
 
-**MANDATORY WORKFLOW:**
+# The system tests of one file:
+make check-system SYSTEM_TEST_FILES=tests/r0man/guix/services/github-actions-system.scm
+```
 
-1. **File issues for remaining work** - Create issues for anything that needs follow-up
-2. **Run quality gates** (if code changed) - Tests, linters, builds
-3. **Update issue status** - Close finished work, update in-progress items
-4. **PUSH TO REMOTE** - This is MANDATORY:
-   ```bash
-   git pull --rebase
-   bd sync
-   git push
-   git status  # MUST show "up to date with origin"
-   ```
-5. **Clean up** - Clear stashes, prune remote branches
-6. **Verify** - All changes committed AND pushed
-7. **Hand off** - Provide context for next session
-
-**CRITICAL RULES:**
-- Work is NOT complete until `git push` succeeds
-- NEVER stop before pushing - that leaves work stranded locally
-- NEVER say "ready to push when you are" - YOU must push
-- If push fails, resolve and retry until it succeeds
-
+**Before committing a change to a Guix Home or system service** (its module,
+its records, the programs it generates, or its tests), run BOTH the unit tests
+and the system tests that cover it (`make check-system` for its
+`SYSTEM_TEST_FILES` entry), and commit only when they pass.  Report the
+commands and their results.
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:970c3bf2 -->
 ## Beads Issue Tracker
@@ -116,5 +116,5 @@ bd prime                # Refresh Beads context
 - Run `bd prime` when Beads context is missing or stale. Codex 0.129.0+ can load Beads context automatically through native hooks; use `/hooks` to inspect or toggle them.
 - Keep persistent project memory in Beads via `bd remember`; do not create ad hoc memory files.
 
-**Architecture in one line:** issues live in a local Dolt DB; sync uses `refs/dolt/data` on your git remote; `.beads/issues.jsonl` is a passive export. See https://github.com/gastownhall/beads/blob/main/docs/SYNC_CONCEPTS.md for details and anti-patterns.
+**Architecture in one line:** issues live in a local Dolt DB; sync uses `refs/dolt/data` on your git remote; `.beads/issues.jsonl` is a passive export. See https://github.com/gastownhall/beads/blob/main/docs/core-concepts/sync-concepts.md for details and anti-patterns.
 <!-- END BEADS CODEX SETUP -->
