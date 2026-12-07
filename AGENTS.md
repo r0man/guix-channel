@@ -21,7 +21,7 @@ automatically put those modules on the shell's `GUILE_LOAD_PATH`.
 ./scripts/guix-dev -- make check
 
 # Some unit test files only:
-./scripts/guix-dev -- make check TESTS="tests/r0man/guix/services/github-actions.scm tests/r0man/guix/services/runner-script.scm"
+./scripts/guix-dev -- make check TESTS="tests/r0man/guix/services/gascity.scm tests/r0man/guix/services/gascity/home.scm"
 ```
 
 System tests boot the service in a VM; they need the Guix daemon and QEMU, so
@@ -32,14 +32,24 @@ System tests boot the service in a VM; they need the Guix daemon and QEMU, so
 ./scripts/guix-dev -- make check-system
 
 # The system tests of one file:
-./scripts/guix-dev -- make check-system SYSTEM_TEST_FILES=tests/r0man/guix/services/github-actions-system.scm
+./scripts/guix-dev -- make check-system SYSTEM_TEST_FILES=tests/r0man/guix/services/gascity/system.scm
+```
+
+The Gas City services also have container smoke tests (Home, system and Home
+inside a system; they fall back to a VM) and a schema drift check:
+
+```bash
+make check-gascity-containers   # or check-gascity-home-container,
+                                # check-gascity-system-container,
+                                # check-gascity-home-system-container
+make check-gascity-schemas
 ```
 
 **Before committing a change to a Guix Home or system service** (its module,
 its records, the programs it generates, or its tests), run BOTH the unit tests
 and the system tests that cover it (`make check-system` for its
-`SYSTEM_TEST_FILES` entry), and commit only when they pass.  Report the
-commands and their results.
+`SYSTEM_TEST_FILES` entry, plus `make check-gascity-containers` for Gas City),
+and commit only when they pass.  Report the commands and their results.
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:46cd31e7 -->
 ## Beads Issue Tracker
