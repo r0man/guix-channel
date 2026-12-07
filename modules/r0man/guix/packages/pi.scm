@@ -4,6 +4,7 @@
   #:use-module (guix download)
   #:use-module (guix gexp)
   #:use-module (gnu packages gcc)
+  #:use-module (gnu packages node)
   #:use-module (guix packages)
   #:use-module (nonguix build-system binary))
 
@@ -52,16 +53,23 @@
               ;; layout, so wrap it instead.
               (let* ((out (assoc-ref outputs "out"))
                      (gcc-lib (assoc-ref inputs "gcc:lib"))
+                     (node (assoc-ref inputs "node"))
                      (pi (string-append out "/lib/pi-coding-agent/pi"))
                      (bin (string-append out "/bin")))
+                ;; pi installs the npm: packages of its settings by running
+                ;; npm from PATH.  Append node's, so that a node already on
+                ;; PATH still wins.
                 (wrap-program pi
                   `("LD_LIBRARY_PATH" ":" prefix
-                    (,(string-append gcc-lib "/lib"))))
+                    (,(string-append gcc-lib "/lib")))
+                  `("PATH" ":" suffix
+                    (,(string-append node "/bin"))))
                 (mkdir-p bin)
                 (symlink pi
                          (string-append bin "/pi"))))))))
     (inputs (list (list "bash-minimal" bash-minimal)
-                  (list "gcc:lib" gcc "lib")))
+                  (list "gcc:lib" gcc "lib")
+                  (list "node" node-lts)))
     (supported-systems '("aarch64-linux" "x86_64-linux"))
     (home-page "https://github.com/earendil-works/pi")
     (synopsis "Minimal terminal coding agent")
