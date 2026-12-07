@@ -242,7 +242,7 @@
              (wait-for "the supervisor socket and cities.toml"
                        (lambda ()
                          (and (file-exists? (string-append gc-home
-                                                           "/gc/supervisor.sock"))
+                                                           "/supervisor.sock"))
                               (file-exists? registry)))
                        420)
              (wait-for "the gc supervisor run process"
@@ -307,7 +307,7 @@ builder's home ~a: ~a" (car entry) builder-home (cdr entry))))
 
              (setenv "HOME" home)
              (setenv "GC_HOME" gc-home)
-             (setenv "XDG_RUNTIME_DIR" gc-home)
+             (unsetenv "XDG_RUNTIME_DIR")
              (chdir city-directory)
              (let ((status (status:exit-val
                             (system* gc "config" "show" "--validate"))))

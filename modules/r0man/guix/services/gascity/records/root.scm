@@ -255,8 +255,8 @@ supervisor's PATH.")
 when the operating system already declares them.")
   (gc-home
    anything
-   "GC_HOME and XDG_RUNTIME_DIR of the supervisor.  Unset: `.gc' below the
-state directory.")
+   "GC_HOME of the supervisor, which holds its registry, settings, control
+socket and lock.  Unset: `.gc' below the state directory.")
   (state-directory
    anything
    "The home of the account and the parent of the city directories that are

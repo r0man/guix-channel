@@ -1186,9 +1186,9 @@ without extra-config"
     (test-assert "the stop command runs as the service user and group"
       (string-contains source "#:user \"gascity\" #:group \"gascity\""))
     (test-assert "the stop command gets the supervisor's GC_HOME"
-      (and (string-contains source "\"GC_HOME=/var/lib/gascity/.gc\"")
-           (string-contains source
-                            "\"XDG_RUNTIME_DIR=/var/lib/gascity/.gc\"")))
+      (string-contains source "\"GC_HOME=/var/lib/gascity/.gc\""))
+    (test-assert "the supervisor runs without XDG_RUNTIME_DIR"
+      (not (string-contains source "XDG_RUNTIME_DIR")))
     (test-assert "a supervisor still running afterwards is killed after 10s"
       (string-contains source "(make-kill-destructor #:grace-period 10)"))
     (test-assert "the destructive stop does not preserve sessions on SIGTERM"
