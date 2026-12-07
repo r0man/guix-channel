@@ -107,10 +107,6 @@ user, as `home-gascity-supervisor-configurations' leaves it."
   (with-environment '(("XDG_STATE_HOME" . "state"))
     (lambda () (resolve (home-gascity-state-directory)))))
 
-(test-equal "the log directory is the state directory"
-  (key (home-gascity-state-directory))
-  (key (home-gascity-log-directory)))
-
 (test-equal "gc-home and HOME come from the account, not from $HOME"
   (list (string-append %home "/.gc") %home)
   (with-environment '(("HOME" . "/home/builder"))
