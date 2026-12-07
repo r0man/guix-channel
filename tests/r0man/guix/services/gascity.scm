@@ -13,13 +13,16 @@
   #:use-module ((r0man guix packages golang-dolthub) #:select (dolt))
   #:use-module ((gnu packages base) #:select (hello))
   #:use-module (r0man guix services gascity)
+  #:use-module (r0man guix services gascity dolt-config)
   #:use-module (r0man guix toml)
   #:use-module (tests r0man guix services gascity test-support)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
   #:use-module (srfi srfi-34)
   #:use-module (srfi srfi-64)
+  #:use-module (ice-9 match)
   #:use-module (ice-9 popen)
+  #:use-module (json)
   #:use-module (ice-9 rdelim))
 
 (define (git-output . arguments)
@@ -1651,10 +1654,6 @@ inspection."
            (null? (gascity-supervisor-dolt-configuration-extra-settings
                    dolt)))))
 
-  (test-equal "JSON strings escape quotes, backslashes and control characters"
-    "\"a\\\"b\\\\c\\n\""
-    (gascity-json-string "a\"b\\c\n"))
-
   (test-equal "the identity the activation merges, and which keys are defaults"
     '((("user.name" . "Gas City") ("user.email" . "gascity@localhost"))
       ("user.name" "user.email")
@@ -1751,239 +1750,167 @@ inspection."
       #f)))
 
 ;; Dolt keeps `sqlserver.global.server_uuid' next to the identity in
-;; `config_global.json', so the identity is merged into it.
 (test-group "JSON object merge"
-  (define alice-json
-    (string-append "{\n"
-                   "  \"user.name\": \"Alice Liddell\",\n"
-                   "  \"user.email\": \"alice@example.com\"\n"
-                   "}\n"))
-
   (define identity
     '(("user.name" . "Alice Liddell") ("user.email" . "alice@example.com")))
 
-  (define (merge-error text)
-    (catch 'gascity-json-error
-      (lambda ()
-        (gascity-json-object-merge text identity)
-        #f)
-      (lambda (key message position) message)))
-
-  (test-equal "a missing file becomes the object of the updates"
-    alice-json
-    (gascity-json-object-merge #f identity))
-
-  (test-equal "a blank file is an empty object"
-    alice-json
-    (gascity-json-object-merge " \n" identity))
-
-  (test-equal "an existing server_uuid survives an explicit identity"
-    (string-append
-     "{\n"
-     "  \"sqlserver.global.server_uuid\": \"e53ad8f5-f085\",\n"
-     "  \"user.email\": \"alice@example.com\",\n"
-     "  \"user.name\": \"Alice Liddell\"\n"
-     "}\n")
+  (test-equal "missing keys are appended, other members are kept"
+    '(("sqlserver.global.server_uuid" . "e53a")
+      ("nested" ("a" . #(1 2500.0)) ("b" . null))
+      ("user.name" . "Alice Liddell")
+      ("user.email" . "alice@example.com"))
     (gascity-json-object-merge
-     (string-append "{\"sqlserver.global.server_uuid\":\"e53ad8f5-f085\","
-                    "\"user.email\":\"old@example.com\","
-                    "\"user.name\":\"Old\"}")
+     '(("sqlserver.global.server_uuid" . "e53a")
+       ("nested" ("a" . #(1 2500.0)) ("b" . null)))
      identity))
 
-  (test-equal "missing keys are appended after the existing ones"
-    (string-append
-     "{\n"
-     "  \"sqlserver.global.server_uuid\": \"e53a\",\n"
-     "  \"user.name\": \"Alice Liddell\",\n"
-     "  \"user.email\": \"alice@example.com\"\n"
-     "}\n")
-    (gascity-json-object-merge "{\"sqlserver.global.server_uuid\":\"e53a\"}"
-                               identity))
-
-  (test-assert "an object that already holds the updates is returned as it is"
-    (let ((text (string-append "{\"user.name\":\"Alice Liddell\",\n"
-                               " \"a\":1, \"user.email\" : "
-                               "\"alice@example.com\"}")))
-      (eq? text (gascity-json-object-merge text identity))))
-
-  (test-assert "an escaped spelling of the same value is not a change"
-    (let ((text (string-append "{\"user.name\":\"\\u0041lice Liddell\","
-                               "\"user.email\":\"alice@example.com\"}")))
-      (eq? text (gascity-json-object-merge text identity))))
-
-  (test-equal "other values keep their source text, whatever their type"
-    (string-append
-     "{\n"
-     "  \"nested\": {\"a\" : [1, 2.5e3, {\"b\":null}], \"c\":\"}\\\"]\"},\n"
-     "  \"flag\": true,\n"
-     "  \"k\\u00e9y\": \"caf\\u00e9 \\ud83d\\ude00\",\n"
-     "  \"user.name\": \"Alice Liddell\",\n"
-     "  \"user.email\": \"alice@example.com\"\n"
-     "}\n")
+  (test-equal "an existing key is replaced in place"
+    '(("user.email" . "alice@example.com") ("a" . 1)
+      ("user.name" . "Alice Liddell"))
     (gascity-json-object-merge
-     (string-append
-      "{ \"nested\" : {\"a\" : [1, 2.5e3, {\"b\":null}], \"c\":\"}\\\"]\"},\n"
-      "  \"flag\":true,\t\"k\\u00e9y\": \"caf\\u00e9 \\ud83d\\ude00\" }\n")
+     '(("user.email" . "old@example.com") ("a" . 1) ("user.name" . 42))
      identity))
 
-  (test-equal "a non-string value of an updated key is replaced"
-    "{\n  \"user.name\": \"Alice Liddell\"\n}\n"
-    (gascity-json-object-merge "{\"user.name\": 42}"
-                               '(("user.name" . "Alice Liddell"))))
-
-  (test-equal "a duplicated key is set once"
-    "{\n  \"user.name\": \"Alice Liddell\",\n  \"a\": 1\n}\n"
-    (gascity-json-object-merge
-     "{\"user.name\":\"x\",\"a\":1,\"user.name\":\"Alice Liddell\"}"
-     '(("user.name" . "Alice Liddell"))))
-
-  (test-equal "a default replaces a blank or non-string value"
-    ;; Genesis needs an identity: "" and null are none.
-    (make-list 3 "{\n  \"user.email\": \"alice@example.com\"\n}\n")
-    (map (lambda (text)
-           (gascity-json-object-merge
-            text '(("user.email" . "alice@example.com"))
-            #:keep-existing '("user.email")))
-         '("{\"user.email\":\"\"}" "{\"user.email\": \"  \"}"
-           "{\"user.email\":null}")))
-
-  (test-equal "a lone surrogate is U+FFFD, as for Go, not a parse error"
-    (string-append "{\n"
-                   "  \"k\\ud800\": \"v\\udc00x\",\n"
-                   "  \"user.name\": \"Alice Liddell\",\n"
-                   "  \"user.email\": \"alice@example.com\"\n"
-                   "}\n")
-    (gascity-json-object-merge "{\"k\\ud800\":\"v\\udc00x\"}" identity))
-
-  (test-assert "a value holding a lone surrogate compares as U+FFFD"
-    (let ((text "{\"user.name\":\"a\\ud800b\"}"))
-      (eq? text (gascity-json-object-merge
-                 text '(("user.name" . "a\ufffdb"))))))
+  (test-assert "an object that already holds the updates is unchanged"
+    (let ((object '(("a" . #t) ("user.name" . "Alice Liddell")
+                    ("user.email" . "alice@example.com"))))
+      (equal? object (gascity-json-object-merge object identity))))
 
   (test-equal "a keep-existing key is only a default"
-    (list
-     ;; Present: left alone, and with nothing else to set, nothing changes.
-     "{\"user.email\":\"own@example.com\"}"
-     ;; Absent: set.
-     "{\n  \"a\": 1,\n  \"user.email\": \"alice@example.com\"\n}\n")
-    (list (gascity-json-object-merge
-           "{\"user.email\":\"own@example.com\"}"
-           '(("user.email" . "alice@example.com"))
-           #:keep-existing '("user.email"))
-          (gascity-json-object-merge
-           "{\"a\":1}"
-           '(("user.email" . "alice@example.com"))
-           #:keep-existing '("user.email"))))
+    '((("user.email" . "own@example.com"))
+      (("user.email" . "alice@example.com"))
+      (("user.email" . "alice@example.com"))
+      (("user.email" . "alice@example.com"))
+      (("a" . 1) ("user.email" . "alice@example.com")))
+    (map (lambda (object)
+           (gascity-json-object-merge
+            object '(("user.email" . "alice@example.com"))
+            #:keep-existing '("user.email")))
+         '((("user.email" . "own@example.com"))
+           ;; Genesis needs an identity: "", blanks and null are none.
+           (("user.email" . ""))
+           (("user.email" . "  "))
+           (("user.email" . null))
+           (("a" . 1))))))
 
-  (test-equal "values are escaped and non-ASCII text is kept"
-    "{\n  \"user.name\": \"Zo\u00eb \\\"Z\\\" \\\\ M\u00fcller\"\n}\n"
-    (gascity-json-object-merge
-     #f '(("user.name" . "Zo\u00eb \"Z\" \\ M\u00fcller"))))
+(test-group "installing a JSON object file"
+  (define identity
+    '(("user.name" . "Alice Liddell") ("user.email" . "alice@example.com")))
 
-  (test-equal "text that is not one JSON object is an error, never a guess"
-    '("expected an object" "expected an object" "expected a string key"
-      "expected a string key" "expected a colon" "text after the object"
-      "expected a value" "unterminated string" "unterminated value")
-    (map merge-error
-         '("[1]" "garbage" "{" "{\"a\":1,}" "{\"a\" 1}" "{} {}"
-           "{\"a\":tru}" "{\"a\":\"b}" "{\"a\":[1,2")))
-
-  (test-equal "installing into a file: written, unchanged, moved aside"
-    (list 'written 'unchanged 'written 'replaced
-          "{\"sqlserver.global.server_uuid\":\"e53a\""
-          #o600 #t
-          '("config_global.json"))
-    (let* ((directory (string-append (or (getenv "TMPDIR") "/tmp")
-                                     "/gascity-json-test-"
-                                     (number->string (getpid))))
-           (file (string-append directory "/config_global.json"))
-           (logged '())
-           (log (lambda (fmt . args)
-                  (set! logged (cons (apply format #f fmt args) logged))))
-           (read (lambda (file)
-                   (call-with-input-file file
-                     (@ (ice-9 textual-ports) get-string-all))))
-           (write (lambda (content)
-                    (call-with-output-file file
-                      (lambda (port) (display content port))))))
+  (define (call-with-temporary-directory proc)
+    (let ((directory (string-append (or (getenv "TMPDIR") "/tmp")
+                                    "/gascity-json-test-"
+                                    (number->string (getpid)))))
       (mkdir directory)
-      (let* ((first (gascity-install-json-object file identity log))
-             (second (gascity-install-json-object file identity log))
-             (third (begin
-                      (write "{\"sqlserver.global.server_uuid\":\"e53a\"}")
-                      (chmod file #o644)
-                      (gascity-install-json-object file identity log)))
-             (merged? (string-contains (read file)
-                                       "\"sqlserver.global.server_uuid\""))
-             (fourth (begin
-                       (write "{\"sqlserver.global.server_uuid\":\"e53a\"")
-                       (gascity-install-json-object file identity log)))
-             (backups (filter (lambda (name)
-                                (string-contains name ".unparseable-"))
-                              (or ((@ (ice-9 ftw) scandir) directory) '())))
-             (result
-              (list first second third fourth
-                    (and (= 1 (length backups))
-                         (read (string-append directory "/" (car backups))))
-                    (stat:perms (stat file))
-                    (and merged?
-                         (= 1 (length logged))
-                         (string=? (read file) alice-json))
-                    (remove (lambda (name)
-                              (or (member name '("." ".."))
-                                  (member name backups)))
-                            ((@ (ice-9 ftw) scandir) directory)))))
-        (for-each (lambda (name)
-                    (delete-file (string-append directory "/" name)))
-                  (cons "config_global.json" backups))
-        (rmdir directory)
-        result)))
+      (dynamic-wind
+        (const #t)
+        (lambda () (proc directory))
+        (lambda ()
+          (for-each (lambda (name)
+                      (unless (member name '("." ".."))
+                        (delete-file (string-append directory "/" name))))
+                    ((@ (ice-9 ftw) scandir) directory))
+          (rmdir directory)))))
+
+  (define (slurp file)
+    (call-with-input-file file (@ (ice-9 textual-ports) get-string-all)))
+
+  (define (spit file content)
+    (call-with-output-file file (lambda (port) (display content port))))
+
+  (define (parse file)
+    (json-string->scm (slurp file) #:ordered #t))
+
+  (define (backups directory)
+    (filter (lambda (name) (string-contains name ".unparseable-"))
+            ((@ (ice-9 ftw) scandir) directory)))
+
+  (test-equal "a missing or blank file becomes the object of the updates"
+    (list 'written identity #o600 'written identity)
+    (call-with-temporary-directory
+     (lambda (directory)
+       (let* ((file (string-append directory "/config_global.json"))
+              (missing (gascity-install-json-object file identity error))
+              (missing-object (parse file))
+              (mode (stat:perms (stat file)))
+              (blank (begin
+                       (spit file " \n")
+                       (gascity-install-json-object file identity error))))
+         (list missing missing-object mode blank (parse file))))))
+
+  (test-equal "other members survive, and an unchanged object is not rewritten"
+    (list 'written
+          '(("sqlserver.global.server_uuid" . "e53a")
+            ("user.name" . "Alice Liddell")
+            ("user.email" . "alice@example.com"))
+          'unchanged #t)
+    (call-with-temporary-directory
+     (lambda (directory)
+       (let ((file (string-append directory "/config_global.json")))
+         (spit file "{\"sqlserver.global.server_uuid\":\"e53a\"}")
+         (let* ((first (gascity-install-json-object file identity error))
+                (object (parse file))
+                (before (stat:ino (stat file)))
+                (second (gascity-install-json-object file identity error)))
+           (list first object second
+                 (= before (stat:ino (stat file)))))))))
+
+  (test-equal "an identity the file already has is only a default"
+    (list 'unchanged "{\"user.name\": \"Own\", \"user.email\": \"o@x\"}")
+    (call-with-temporary-directory
+     (lambda (directory)
+       (let ((file (string-append directory "/config_global.json"))
+             (text "{\"user.name\": \"Own\", \"user.email\": \"o@x\"}"))
+         (spit file text)
+         (list (gascity-install-json-object
+                file identity error
+                #:keep-existing '("user.name" "user.email"))
+               (slurp file))))))
+
+  (test-equal "a file that is not a JSON object is moved aside and replaced"
+    (list 'replaced "{\"a\":1" identity 1)
+    (call-with-temporary-directory
+     (lambda (directory)
+       (let* ((file (string-append directory "/config_global.json"))
+              (logged 0)
+              (log (lambda _ (set! logged (+ logged 1)))))
+         (spit file "{\"a\":1")
+         (let ((result (gascity-install-json-object file identity log)))
+           (list result
+                 (match (backups directory)
+                   ((backup) (slurp (string-append directory "/" backup))))
+                 (parse file)
+                 logged))))))
 
   ;; A link belongs to whoever made it (a secrets manager): it is neither
   ;; replaced by a regular file nor written through.
   (test-equal "a symbolic link is never replaced nor written through"
     (list 'skipped 'symlink "{\"a\":1}" 1
-          'unchanged 'symlink 0
-          'skipped "not json" 1)
-    (let* ((directory (string-append (or (getenv "TMPDIR") "/tmp")
-                                     "/gascity-json-link-test-"
-                                     (number->string (getpid))))
-           (file (string-append directory "/config_global.json"))
-           (target (string-append directory "/target.json"))
-           (logged '())
-           (log (lambda (fmt . args)
-                  (set! logged (cons (apply format #f fmt args) logged))))
-           (read (lambda (file)
-                   (call-with-input-file file
-                     (@ (ice-9 textual-ports) get-string-all))))
-           (write (lambda (content)
-                    (call-with-output-file target
-                      (lambda (port) (display content port)))))
-           (type (lambda () (stat:type (lstat file))))
-           (count (lambda ()
-                    (let ((n (length logged)))
-                      (set! logged '())
-                      n))))
-      (mkdir directory)
-      (write "{\"a\":1}")
-      (symlink target file)
-      (let* ((lacking (gascity-install-json-object file identity log))
-             (lacking-result (list lacking (type) (read target) (count)))
-             (complete (begin
-                         (write alice-json)
-                         (gascity-install-json-object file identity log)))
-             (complete-result (list complete (type) (count)))
-             (broken (begin
-                       (write "not json")
-                       (gascity-install-json-object file identity log)))
-             (broken-result (list broken (read target) (count)))
-             (names ((@ (ice-9 ftw) scandir) directory)))
-        (for-each (lambda (name)
-                    (unless (member name '("." ".."))
-                      (delete-file (string-append directory "/" name))))
-                  names)
-        (rmdir directory)
-        (append lacking-result complete-result broken-result)))))
+          'unchanged 0
+          'skipped "not json" 1 '())
+    (call-with-temporary-directory
+     (lambda (directory)
+       (let* ((file (string-append directory "/config_global.json"))
+              (target (string-append directory "/target.json"))
+              (logged 0)
+              (log (lambda _ (set! logged (+ logged 1))))
+              (count (lambda ()
+                       (let ((n logged)) (set! logged 0) n))))
+         (spit target "{\"a\":1}")
+         (symlink target file)
+         (let* ((lacking (gascity-install-json-object file identity log))
+                (lacking-result (list lacking (stat:type (lstat file))
+                                      (slurp target) (count)))
+                (complete (begin
+                            (spit target (scm->json-string identity))
+                            (gascity-install-json-object file identity log)))
+                (complete-result (list complete (count)))
+                (broken (begin
+                          (spit target "not json")
+                          (gascity-install-json-object file identity log)))
+                (broken-result (list broken (slurp target) (count)
+                                     (backups directory))))
+           (append lacking-result complete-result broken-result)))))))
 
 (test-rendered-documents)
 

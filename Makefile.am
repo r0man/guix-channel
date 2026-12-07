@@ -69,6 +69,8 @@ $(gascity_records)/root.go: \
   $(gascity_records)/rigs.scm $(gascity_records)/pack.scm \
   $(gascity_dir)/records.scm
 
+$(gascity_dir)/dolt-config.go: $(gascity_dir)/script.scm
+
 modules/r0man/guix/services/gascity.go: \
   $(toml_sources) $(gascity_dir)/fields.scm $(gascity_record_sources) \
   $(gascity_dir)/script.scm
@@ -109,6 +111,7 @@ SOURCES = \
   modules/r0man/guix/packages/terminals.scm \
   modules/r0man/guix/packages/wm.scm \
   modules/r0man/guix/services/gascity.scm \
+  modules/r0man/guix/services/gascity/dolt-config.scm \
   modules/r0man/guix/services/gascity/fields.scm \
   modules/r0man/guix/services/gascity/records.scm \
   modules/r0man/guix/services/gascity/records/agents.scm \
