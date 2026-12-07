@@ -397,12 +397,10 @@ yet, while every other key is always set."
 
 (define (gascity-supervisor-id-suffix config)
   "Return the suffix that tells the names of the supervisor instance CONFIG
-apart from those of other instances: `-ID' when it has a non-empty id, the
-empty string otherwise."
+apart from those of other instances: `-ID' when it has an id, the empty
+string otherwise."
   (let ((id (gascity-supervisor-configuration-id config)))
-    (if (and (string? id) (not (string-null? id)))
-        (string-append "-" id)
-        "")))
+    (if (toml-unset? id) "" (string-append "-" id))))
 
 (define (gascity-supervisor-log-directory-file config extension)
   "Return `<log-directory>/supervisor<id-suffix>EXTENSION' for the supervisor
@@ -588,14 +586,14 @@ a `gc-home' or a `(bind, port)'.  A lone instance defaults to port 8372."
   (define configs
     (map (lambda (config)
            (let ((id (gascity-supervisor-configuration-id config)))
-             (unless (or (toml-unset? id) (eq? id #f) (gascity-valid-id? id))
+             (unless (or (toml-unset? id) (gascity-valid-id? id))
                (raise (formatted-message
                        (G_ "gascity: invalid supervisor id ~s (expected a \
 non-empty string of letters, digits, '.', '_', and '-')")
                        id)))
              (gascity-supervisor-configuration
               (inherit config)
-              (id (if (or (toml-unset? id) (eq? id #f)) 'unset id)))))
+              (id (if (toml-unset? id) 'unset id)))))
          value))
 
   (define normalized
@@ -1052,21 +1050,16 @@ entry per declared rig (name and path)."
 (define (gascity-supervisor-effective-settings config)
   "Return the settings record whose `supervisor.toml' text the supervisor
 instance CONFIG owns: its `settings' field, with the listener `bind' and
-`port' of CONFIG layered over it (those fields are the authoritative ones)."
-  (let* ((settings (gascity-supervisor-configuration-settings config))
-         (settings (if (toml-unset? settings)
-                       (gascity-supervisor-settings-configuration)
-                       settings))
-         (port (gascity-supervisor-port config))
-         (bind (gascity-supervisor-configuration-bind config)))
+`port' of CONFIG layered over it (those fields are the authoritative ones).
+CONFIG is normalized (see `gascity-supervisor-configurations'), so its port
+is set."
+  (let ((settings (gascity-supervisor-configuration-settings config)))
     (gascity-supervisor-settings-configuration
-     (inherit settings)
-     (port (if (toml-unset? port)
-               (gascity-supervisor-settings-configuration-port settings)
-               port))
-     (bind (if (toml-unset? bind)
-               (gascity-supervisor-settings-configuration-bind settings)
-               bind)))))
+     (inherit (if (toml-unset? settings)
+                  (gascity-supervisor-settings-configuration)
+                  settings))
+     (port (gascity-supervisor-port config))
+     (bind (gascity-supervisor-configuration-bind config)))))
 
 (define (gascity-supervisor-toml-string config)
   "Return a gexp lowering to the `supervisor.toml' text of the supervisor
@@ -1936,8 +1929,9 @@ but no runtime scaffold; initializing over it with --adopt-store" directory)
 `secrets-file' of the supervisor instance CONFIG into its environment (mode
 0600, owned by the service user, or a decrypted path such as a sops-guix
 output) and then execs `gc supervisor run', so no secret enters the store.
-It takes the secrets file and the default secrets file as arguments, since
-they may be runtime file names that Shepherd resolves."
+It takes the secrets file as its first argument, since it may be a runtime
+file name that Shepherd resolves, and `default' as its second when that file
+is the default one, which it creates empty when missing."
   (let ((package (gascity-supervisor-configuration-package config)))
     (program-file
      "gascity-supervisor"
@@ -1956,7 +1950,8 @@ they may be runtime file names that Shepherd resolves."
                     args))
 
            (define secrets-file (cadr (command-line)))
-           (define default-secrets-file (caddr (command-line)))
+           (define default-secrets-file?
+             (string=? (caddr (command-line)) "default"))
 
            (define (unquote-value value)
              (if (and (>= (string-length value) 2)
@@ -2003,13 +1998,13 @@ they may be runtime file names that Shepherd resolves."
             ((file-exists? secrets-file)
              (log "loading secrets from ~a" secrets-file)
              (load-secrets secrets-file))
-            ((string=? secrets-file default-secrets-file)
+            (default-secrets-file?
              ;; An empty default file lets $VAR references resolve to empty
              ;; values; a non-default file is left to its provider.
-             (log "creating empty secrets file ~a" default-secrets-file)
-             (mkdir-p (dirname default-secrets-file))
-             (call-with-output-file default-secrets-file (lambda (port) #t))
-             (chmod default-secrets-file #o600))
+             (log "creating empty secrets file ~a" secrets-file)
+             (mkdir-p (dirname secrets-file))
+             (call-with-output-file secrets-file (lambda (port) #t))
+             (chmod secrets-file #o600))
             (else
              (log "secrets file ~a does not exist; continuing" secrets-file)))
 
@@ -2024,14 +2019,15 @@ they may be runtime file names that Shepherd resolves."
 
 (define (gascity-supervisor-command config)
   "Return a gexp lowering to the command line Shepherd starts the supervisor
-instance CONFIG with: `gascity-supervisor-program', its secrets file and its
-default secrets file, the latter two resolved where Shepherd evaluates
-them."
+instance CONFIG with: `gascity-supervisor-program', its secrets file,
+resolved where Shepherd evaluates it, and `default' when that file is the
+default one, `custom' otherwise."
   #~(list #$(gascity-supervisor-program config)
           #$(gascity-file-name->gexp (gascity-supervisor-secrets-file config))
-          #$(gascity-file-name->gexp
-             (gascity-file-name-append (gascity-supervisor-gc-home config)
-                                       "/secrets.env"))))
+          #$(if (toml-unset? (gascity-supervisor-configuration-secrets-file
+                              config))
+                "default"
+                "custom")))
 
 (define (gascity-supervisor-provision-log-file config)
   "Return the log file of the provision one-shot of the supervisor instance
@@ -2099,10 +2095,8 @@ that."
         (preserve? (gascity-supervisor-configuration-preserve-sessions-on-stop?
                     config)))
     #~(lambda (process . args)
-        (define pid
-          (if (integer? process) process (process-id process)))
         (define (alive?)
-          (false-if-exception (begin (kill pid 0) #t)))
+          (false-if-exception (begin (kill (process-id process) 0) #t)))
         (if (and #$preserve? (not (memq 'stop-all args)))
             ((make-kill-destructor #:grace-period #$timeout) process)
             (let ((status (spawn-command
@@ -2114,7 +2108,7 @@ that."
                                            config))
                            #:environment-variables
                            #$(gascity-supervisor-environment config))))
-              (unless (and (integer? status) (zero? status))
+              (unless (zero? status)
                 (format #t "gc supervisor stop failed with status ~a~%"
                         status))
               (if (alive?)
