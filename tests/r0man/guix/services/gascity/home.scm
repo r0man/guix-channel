@@ -183,6 +183,14 @@ user, as `home-gascity-supervisor-configurations' leaves it."
               (gc-home (gascity-home-file-name ".gc")))))))
    "'gc-home' must be an absolute file name"))
 
+(test-assert "the system service rejects the current user"
+  (string-contains
+   (error-message
+    (lambda ()
+      (gascity-supervisor-configurations
+       (list (gascity-supervisor-configuration (user 'current))))))
+   "'user' must be a user name"))
+
 (test-assert "environment-variables may not move a path's XDG_STATE_HOME"
   (string-contains
    (error-message
