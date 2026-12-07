@@ -89,76 +89,26 @@ Home environment, looked up when it starts."
 
 
 ;;;
-;;; Shepherd service names.
+;;; Shepherd services.
 ;;;
 
 (define (home-gascity-supervisor-provision config)
   "Return the Home Shepherd service name of the provision one-shot of the
 supervisor instance CONFIG: `home-gascity-provision', suffixed with its id."
-  (string->symbol (string-append "home-gascity-provision"
-                                 (gascity-supervisor-id-suffix config))))
+  (gascity-supervisor-provision config #:home? #t))
 
 (define (home-gascity-supervisor-shepherd-service-name config)
   "Return the Home Shepherd service name of the supervisor instance CONFIG:
 `home-gascity-supervisor', suffixed with its id."
-  (string->symbol (string-append "home-gascity-supervisor"
-                                 (gascity-supervisor-id-suffix config))))
-
-
-;;;
-;;; Shepherd services.
-;;;
-
-(define (home-gascity-supervisor-provision-shepherd-service config)
-  "Return the one-shot Home Shepherd service of the supervisor instance
-CONFIG, which runs the provision program as the current user."
-  (shepherd-service
-   (documentation
-    "Provision a Gas City city as a user service: genesis, site binding, \
-packs and registry.")
-   (provision (list (home-gascity-supervisor-provision config)))
-   (requirement
-    (gascity-supervisor-configuration-shepherd-requirement config))
-   (one-shot? #t)
-   (start #~(lambda args
-              (zero? (spawn-command
-                      (list #$(gascity-supervisor-provision-program
-                               config))))))
-   (stop #~(const #f))))
-
-(define (home-gascity-supervisor-shepherd-service config)
-  "Return the long-running Home Shepherd service of the supervisor instance
-CONFIG, which runs `gc supervisor run' as the current user."
-  (let ((home (gascity-file-name->gexp
-               (gascity-supervisor-state-directory config))))
-    (shepherd-service
-     (documentation
-      "Run a Gas City supervisor as a user service (gc supervisor run).")
-     (provision (list (home-gascity-supervisor-shepherd-service-name config)))
-     (requirement
-      (cons (home-gascity-supervisor-provision config)
-            (gascity-supervisor-configuration-shepherd-requirement config)))
-     (start #~(make-forkexec-constructor
-               #$(gascity-supervisor-command config)
-               #:directory #$home
-               #:log-file #$(gascity-file-name->gexp
-                             (gascity-supervisor-log-file config))
-               #:environment-variables
-               #$(gascity-supervisor-environment config)))
-     (stop (gascity-supervisor-stop config))
-     (actions (list (gascity-supervisor-stop-all-action
-                     (home-gascity-supervisor-shepherd-service-name config))))
-     (respawn? #t))))
+  (gascity-supervisor-shepherd-service-name config #:home? #t))
 
 (define (home-gascity-supervisor-shepherd-services value)
-  "Return the Home Shepherd services of the supervisor instances of VALUE:
-for each instance, the provision one-shot followed by the supervisor, which
-requires it."
-  (append-map (lambda (config)
-                (list (home-gascity-supervisor-provision-shepherd-service
-                       config)
-                      (home-gascity-supervisor-shepherd-service config)))
-              (home-gascity-supervisor-configurations value)))
+  "Return the Home Shepherd services of the supervisor instances of VALUE,
+run as the current user."
+  (gascity-supervisor-shepherd-services
+   value
+   #:home? #t
+   #:configurations home-gascity-supervisor-configurations))
 
 
 ;;;
@@ -178,9 +128,8 @@ recorded and skipped, so it cannot abort the rest of the Home activation."
 
 (define (home-gascity-supervisor-profile value)
   "Return the packages of the supervisor instances of VALUE."
-  (delete-duplicates
-   (map gascity-supervisor-configuration-package
-        (home-gascity-supervisor-configurations value))))
+  (gascity-supervisor-profile
+   value #:configurations home-gascity-supervisor-configurations))
 
 
 ;;;
