@@ -249,7 +249,7 @@ relative one would be resolved against the activation's current directory."
 
 (define (maybe-supervisor-id? value)
   ;; The characters an id may hold are checked with the other instances.
-  (or (toml-unset? value) (eq? value #f) (string? value)))
+  (or (toml-unset? value) (string? value)))
 
 (define (maybe-supervisor-user? value)
   ;; `current' is what the Home service sets: the user who runs it.

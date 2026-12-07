@@ -22,7 +22,7 @@
       home-gascity-supervisor-activation))
 
 (define (supervisor . fields)
-  (apply (lambda* (#:key (id #f) (port 8372) (state-directory 'unset)
+  (apply (lambda* (#:key (id 'unset) (port 8372) (state-directory 'unset)
                    (cities '()))
            (gascity-supervisor-configuration
             (id id) (port port) (state-directory state-directory)
