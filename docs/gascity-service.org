@@ -49,9 +49,13 @@ one-element list.
 
 Gas City isolates supervisors by =GC_HOME=: the registry (=cities.toml=), the
 settings (=supervisor.toml=), the control socket, the instance lock and the
-runtime/events state all live under it.  The service pins =GC_HOME= *and*
-=XDG_RUNTIME_DIR= to each instance's =gc-home=, so an isolated supervisor never
-touches the host supervisor's socket or lock.
+runtime/events state all live under it.  The service sets =GC_HOME= to each
+instance's =gc-home= and runs the supervisor without =XDG_RUNTIME_DIR=, so gc
+keeps the socket and lock in =gc-home= too and an instance never touches
+another supervisor's.  A =gc= run by the service user from a login shell, whose
+=XDG_RUNTIME_DIR= is =/run/user/<uid>=, finds the socket there as well: it
+falls back to =~/.gc/supervisor.sock= when there is none under
+=$XDG_RUNTIME_DIR/gc=.
 
 | Concern | Path | Isolated by |
 |---------+------+-------------|
@@ -320,7 +324,7 @@ account, the directories and the paths.  Its =settings= field owns the
 | =user= | =gascity-supervisor-configuration-user= | account (system only; default =gascity=) |
 | =group= | =gascity-supervisor-configuration-group= | group (system only; default =gascity=) |
 | =create-account?= | =gascity-supervisor-configuration-create-account?= | declare the user and its groups (system only; default =#t=); see below |
-| =gc-home= | =gascity-supervisor-configuration-gc-home= | =GC_HOME=/=XDG_RUNTIME_DIR= (default =<state-directory>/.gc=) |
+| =gc-home= | =gascity-supervisor-configuration-gc-home= | =GC_HOME=, with the socket and lock (default =<state-directory>/.gc=) |
 | =state-directory= | =gascity-supervisor-configuration-state-directory= | account home and parent of derived city dirs |
 | =home-directory= | =gascity-supervisor-configuration-home-directory= | the supervisor's =HOME= (default: =state-directory= for the system service, the real =$HOME= for the Home service) |
 | =log-directory= | =gascity-supervisor-configuration-log-directory= | supervisor and provision logs (root-owned for system; see [[*Lifecycle and ownership]]) |
@@ -3050,8 +3054,7 @@ every derived path is keyed off it.  Two phases:
   genesis (see below).
 
 Then Shepherd starts the secrets-loading wrapper that =exec=s =gc supervisor
-run= as the service user, using the instance's =gc-home=, =XDG_RUNTIME_DIR= and
-=port=.
+run= as the service user, using the instance's =gc-home= and =port=.
 
 ** Stopping the supervisor
 :PROPERTIES:
@@ -3130,7 +3133,8 @@ agent) get the same one:
   =GIT_TERMINAL_PROMPT=, the CA bundle variables and =GUIX_LOCPATH=.  The
   others are rejected when the configuration is evaluated, with the field to
   set instead: =HOME= (=home-directory=), =GC_HOME= and =XDG_RUNTIME_DIR=
-  (=gc-home=), =DOLT_ROOT_PATH= and =TMPDIR= (=state-directory=), =PATH=
+  (=gc-home=; the supervisor runs without =XDG_RUNTIME_DIR=),
+  =DOLT_ROOT_PATH= and =TMPDIR= (=state-directory=), =PATH=
   (=packages=, =path-directories=), =GIT_CONFIG_GLOBAL= (=git-config=) and
   =GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL= (=preserve-sessions-on-stop?=,
   which also decides how =herd stop= stops the supervisor) -- the

@@ -690,6 +690,7 @@ letters, digits and `_'."
   ;; controls each instead.
   '(("HOME" . "'home-directory'")
     ("GC_HOME" . "'gc-home'")
+    ;; Unset for the supervisor, so gc keeps its socket and lock in gc-home.
     ("XDG_RUNTIME_DIR" . "'gc-home'")
     ("DOLT_ROOT_PATH" . "'state-directory'")
     ("TMPDIR" . "'state-directory' (it is <state-directory>/tmp)")
@@ -1337,9 +1338,10 @@ so they always agree."
       ;; Keeps Dolt's global configuration in the state directory even when
       ;; HOME is the user's own.
       ("DOLT_ROOT_PATH" . ,state)
+      ;; Without XDG_RUNTIME_DIR, which the environment leaves out, gc
+      ;; keeps its socket and lock in GC_HOME, where a gc run from a login
+      ;; shell also looks for them.
       ("GC_HOME" . ,gc-home)
-      ;; So the supervisor never touches the host's runtime sockets.
-      ("XDG_RUNTIME_DIR" . ,gc-home)
       ,@(if (gascity-supervisor-configuration-preserve-sessions-on-stop? config)
             ;; SIGTERM then shuts gc down without stopping the sessions.
             '(("GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL" . "1"))
@@ -1408,6 +1410,8 @@ startup (`%gascity-resolved-environment'), the operator's
       #$@(map (lambda (entry)
                 #~(setenv #$(car entry) #$(cdr entry)))
               (gascity-supervisor-static-environment config))
+      ;; Not inherited, so gc finds the supervisor's socket in GC_HOME.
+      (unsetenv "XDG_RUNTIME_DIR")
       (for-each (lambda (entry)
                   (setenv (car entry) (cdr entry)))
                 #$%gascity-resolved-environment)
@@ -2144,14 +2148,8 @@ but no runtime scaffold; initializing over it with --adopt-store" directory)
                        (flock (fileno lock-port) LOCK_UN)
                        (close-port lock-port))
                      ;; Best effort; only a running supervisor reloads.
-                     ;; gc puts its socket under $XDG_RUNTIME_DIR/gc when
-                     ;; GC_HOME is ~/.gc, and directly under GC_HOME when
-                     ;; GC_HOME is anywhere else.
-                     (when (any file-exists?
-                                (list (string-append #$gc-home
-                                                     "/gc/supervisor.sock")
-                                      (string-append #$gc-home
-                                                     "/supervisor.sock")))
+                     (when (file-exists? (string-append #$gc-home
+                                                        "/supervisor.sock"))
                        (false-if-exception
                         (system* gc "supervisor" "reload")))))
 
