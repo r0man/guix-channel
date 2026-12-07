@@ -1271,13 +1271,11 @@ without extra-config"
            (string-contains source "SSL_CERT_DIR")
            (string-contains source "GIT_SSL_CAINFO")
            (string-contains source "/etc/ssl/certs/ca-certificates.crt")))
-    (test-assert "the environment has a private TMPDIR"
-      (string-contains source "TMPDIR=/var/lib/gascity/tmp"))
-    (test-assert "git never prompts"
-      (string-contains source "GIT_TERMINAL_PROMPT=0"))
-    (test-assert "the environment resolves GUIX_LOCPATH where the process starts"
-      (string-contains source "GUIX_LOCPATH"))
-    (test-assert "HOME defaults to the state directory"
+    (test-assert "the environment leaves out what the tools default anyway"
+      (not (any (lambda (name) (string-contains source name))
+                '("TMPDIR" "GIT_TERMINAL_PROMPT" "GUIX_LOCPATH"
+                  "DOLT_ROOT_PATH"))))
+    (test-assert "HOME is the state directory"
       (string-contains source "HOME=/var/lib/gascity"))
     (test-assert "no GIT_CONFIG_GLOBAL without git-config"
       (not (string-contains source "GIT_CONFIG_GLOBAL"))))
@@ -1332,9 +1330,8 @@ without extra-config"
   ;; Otherwise the activation would follow the field and the supervisor the
   ;; variable.
   (test-equal "environment-variables cannot set what a field decides"
-    '(("HOME" "home-directory") ("GC_HOME" "gc-home")
-      ("XDG_RUNTIME_DIR" "gc-home") ("DOLT_ROOT_PATH" "state-directory")
-      ("TMPDIR" "state-directory") ("PATH" "path-directories")
+    '(("HOME" "state-directory") ("GC_HOME" "gc-home")
+      ("XDG_RUNTIME_DIR" "gc-home") ("PATH" "path-directories")
       ("GIT_CONFIG_GLOBAL" "git-config")
       ("GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL"
        "preserve-sessions-on-stop?"))
@@ -1352,9 +1349,8 @@ without extra-config"
               (string-contains message (car expected))
               (string-contains message (cadr expected))
               expected)))
-     '(("HOME" "home-directory") ("GC_HOME" "gc-home")
-       ("XDG_RUNTIME_DIR" "gc-home") ("DOLT_ROOT_PATH" "state-directory")
-       ("TMPDIR" "state-directory") ("PATH" "path-directories")
+     '(("HOME" "state-directory") ("GC_HOME" "gc-home")
+       ("XDG_RUNTIME_DIR" "gc-home") ("PATH" "path-directories")
        ("GIT_CONFIG_GLOBAL" "git-config")
        ("GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL"
         "preserve-sessions-on-stop?"))))
@@ -1363,10 +1359,10 @@ without extra-config"
     (pair? (gascity-supervisor-configurations
             (list (gascity-supervisor-configuration
                    (environment-variables
-                    '("USER=gascity" "LOGNAME=gascity" "GIT_TERMINAL_PROMPT=1"
+                    '("USER=gascity" "LOGNAME=gascity" "GIT_TERMINAL_PROMPT=0"
                       "SSL_CERT_FILE=/etc/own.pem" "SSL_CERT_DIR=/etc/own"
                       "GIT_SSL_CAINFO=/etc/own.pem" "GUIX_LOCPATH=/l"
-                      "ANYTHING_ELSE=1")))))))
+                      "TMPDIR=/t" "DOLT_ROOT_PATH=/d" "ANYTHING_ELSE=1")))))))
 
   (test-assert "a name set twice in environment-variables is an error"
     (let ((message (error-message
@@ -1476,18 +1472,16 @@ without extra-config"
                      (path-directories "/run/privileged/bin"))))))
           "path-directories")))
 
-  (test-assert "an explicit home-directory becomes HOME"
+  (test-assert "HOME follows the state directory"
     (string-contains
      (environment (gascity-supervisor-configuration
-                   (home-directory "/home/agent")))
-     "HOME=/home/agent"))
-
-  (test-assert "DOLT_ROOT_PATH stays on the state directory"
-    (string-contains
-     (environment (gascity-supervisor-configuration
-                   (home-directory "/home/agent")
                    (state-directory "/var/lib/agent")))
-     "DOLT_ROOT_PATH=/var/lib/agent"))
+     "HOME=/var/lib/agent"))
+
+  (test-equal "the Dolt identity lives where Dolt looks for it, below HOME"
+    "/var/lib/agent/.dolt/config_global.json"
+    (gascity-supervisor-dolt-config-file
+     (gascity-supervisor-configuration (state-directory "/var/lib/agent"))))
 
   (test-assert "git-config is exported as GIT_CONFIG_GLOBAL"
     (string-contains
@@ -1502,14 +1496,11 @@ without extra-config"
                             (gascity-supervisor-provision-program
                              (gascity-supervisor-configuration
                               (git-config "/etc/gascity/gitconfig"))))))))
-      (and (string-contains source "/var/lib/gascity/tmp")
+      (and (string-contains source "(setenv \"HOME\" \"/var/lib/gascity\")")
            (string-contains source "(setenv \"USER\" \"gascity\")")
            (string-contains source "(setenv \"LOGNAME\" \"gascity\")")
-           (string-contains source "TMPDIR")
-           (string-contains source "DOLT_ROOT_PATH")
-           (string-contains source "GUIX_LOCPATH")
-           (string-contains source "GIT_TERMINAL_PROMPT")
-           (string-contains source "GIT_CONFIG_GLOBAL"))))
+           (string-contains source "GIT_CONFIG_GLOBAL")
+           (not (string-contains source "TMPDIR")))))
 
   (test-equal "the global git config declares beads.role, then includes git-config"
     '("[beads]\n\trole = maintainer\n" "[include]\n\tpath = "

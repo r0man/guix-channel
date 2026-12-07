@@ -310,12 +310,12 @@ its account and the parent of its derived city directories."
     (if (toml-unset? directory) %gascity-state-directory directory)))
 
 (define (gascity-supervisor-home-directory config)
-  "Return the HOME of the supervisor instance CONFIG: its `home-directory'
-field, the state directory (the account's home) otherwise."
-  (let ((directory (gascity-supervisor-configuration-home-directory config)))
-    (if (toml-unset? directory)
-        (gascity-supervisor-state-directory config)
-        directory)))
+  "Return the HOME of the supervisor instance CONFIG, the home of the account
+it runs as: the state directory for the system service, the user's own home
+for the Home service (a `user' of `current')."
+  (if (eq? (gascity-supervisor-configuration-user config) 'current)
+      (gascity-home-file-name)
+      (gascity-supervisor-state-directory config)))
 
 (define (gascity-supervisor-log-directory config)
   "Return the log directory of the supervisor instance CONFIG."
@@ -372,9 +372,8 @@ unset."
 
 (define (gascity-supervisor-dolt-config-file config)
   "Return the path of the Dolt global configuration file of the supervisor
-instance CONFIG: `<state-directory>/.dolt/config_global.json'.  Dolt reads it
-through `$DOLT_ROOT_PATH'/`$HOME', both pinned to the state directory."
-  (gascity-file-name-append (gascity-supervisor-state-directory config)
+instance CONFIG: `$HOME/.dolt/config_global.json', where Dolt looks for it."
+  (gascity-file-name-append (gascity-supervisor-home-directory config)
                             "/.dolt/config_global.json"))
 
 (define (gascity-supervisor-dolt-settings config)
@@ -688,12 +687,11 @@ letters, digits and `_'."
 (define %gascity-reserved-environment-variables
   ;; Variables `environment-variables' may not set, with the field that
   ;; controls each instead.
-  '(("HOME" . "'home-directory'")
+  '(("HOME" . "the account's home (for the system service, \
+'state-directory')")
     ("GC_HOME" . "'gc-home'")
     ;; Unset for the supervisor, so gc keeps its socket and lock in gc-home.
     ("XDG_RUNTIME_DIR" . "'gc-home'")
-    ("DOLT_ROOT_PATH" . "'state-directory'")
-    ("TMPDIR" . "'state-directory' (it is <state-directory>/tmp)")
     ("PATH" . "'packages' and 'path-directories'")
     ("GIT_CONFIG_GLOBAL" . "'git-config'")
     ("GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL"
@@ -807,9 +805,6 @@ may be runtime file names only when RUNTIME-FILE-NAMES? is true.  The
          (maybe file-name?) file-name-expectation)
   (check 'state-directory
          (gascity-supervisor-configuration-state-directory config)
-         (maybe file-name?) file-name-expectation)
-  (check 'home-directory
-         (gascity-supervisor-configuration-home-directory config)
          (maybe file-name?) file-name-expectation)
   (check 'log-directory
          (gascity-supervisor-configuration-log-directory config)
@@ -1264,23 +1259,16 @@ coreutils, git and the tools gc's bundled beads/dolt script runs by name."
       (gascity-supervisor-configuration-packages config)
       (list coreutils git sed gawk which bash sqlite netcat)))))
 
-(define (gascity-supervisor-tmp-directory config)
-  "Return the private TMPDIR of the supervisor instance CONFIG,
-`<state-directory>/tmp', mode 0700."
-  (gascity-file-name-append (gascity-supervisor-state-directory config)
-                            "/tmp"))
-
 (define %gascity-resolved-environment
   ;; A gexp lowering to the (NAME . VALUE) pairs resolved when a process
   ;; starts: the CA bundle variables (git, gh, curl and Go each read a
-  ;; different one) and GUIX_LOCPATH.
+  ;; different one).
   #~(let* ((bundle "/etc/ssl/certs/ca-certificates.crt")
            (file (or (getenv "SSL_CERT_FILE")
                      (and (file-exists? bundle) bundle)))
            (directory (or (getenv "SSL_CERT_DIR")
                           (and (file-exists? "/etc/ssl/certs")
-                               "/etc/ssl/certs")))
-           (locale "/run/current-system/locale"))
+                               "/etc/ssl/certs"))))
       (append
        (if file
            (list (cons "SSL_CERT_FILE" file)
@@ -1288,9 +1276,6 @@ coreutils, git and the tools gc's bundled beads/dolt script runs by name."
            '())
        (if directory
            (list (cons "SSL_CERT_DIR" directory))
-           '())
-       (if (and (not (getenv "GUIX_LOCPATH")) (file-exists? locale))
-           (list (cons "GUIX_LOCPATH" locale))
            '()))))
 
 (define %gascity-git-config-defaults
@@ -1323,21 +1308,14 @@ so they always agree."
   (let ((home (gascity-file-name->gexp
                (gascity-supervisor-home-directory config)))
         (user (gascity-supervisor-user-name config))
-        (state (gascity-file-name->gexp
-                (gascity-supervisor-state-directory config)))
         (gc-home (gascity-file-name->gexp (gascity-supervisor-gc-home config)))
         (packages (gascity-supervisor-path-packages config))
         (directories (gascity-supervisor-configuration-path-directories config))
-        (tmp (gascity-file-name->gexp
-              (gascity-supervisor-tmp-directory config)))
         (git-config (gascity-supervisor-configuration-git-config config)))
     `(("HOME" . ,home)
       ;; Shepherd passes no other environment; git and agents read these.
       ("USER" . ,user)
       ("LOGNAME" . ,user)
-      ;; Keeps Dolt's global configuration in the state directory even when
-      ;; HOME is the user's own.
-      ("DOLT_ROOT_PATH" . ,state)
       ;; Without XDG_RUNTIME_DIR, which the environment leaves out, gc
       ;; keeps its socket and lock in GC_HOME, where a gc run from a login
       ;; shell also looks for them.
@@ -1352,9 +1330,6 @@ so they always agree."
                                   packages)
                           #$@directories)
                     ":"))
-      ("TMPDIR" . ,tmp)
-      ;; A git that wants a password fails instead of hanging an agent.
-      ("GIT_TERMINAL_PROMPT" . "0")
       ,@(if (toml-unset? git-config)
             '()
             `(("GIT_CONFIG_GLOBAL"
@@ -1404,8 +1379,8 @@ which replace the service's entries of the same name."
   "Return a gexp that sets up, in the program running it, the same
 environment `gascity-supervisor-environment' hands the supervisor: the
 entries of `gascity-supervisor-static-environment', the entries resolved at
-startup (`%gascity-resolved-environment'), the operator's
-`environment-variables' over both, and a private TMPDIR created 0700."
+startup (`%gascity-resolved-environment'), and the operator's
+`environment-variables' over both."
   #~(begin
       #$@(map (lambda (entry)
                 #~(setenv #$(car entry) #$(cdr entry)))
@@ -1421,11 +1396,7 @@ startup (`%gascity-resolved-environment'), the operator's
                     (setenv (substring entry 0 equals)
                             (substring entry (+ equals 1)))))
                 '#$(gascity-supervisor-configuration-environment-variables
-                    config))
-      (let ((tmp #$(gascity-file-name->gexp
-                    (gascity-supervisor-tmp-directory config))))
-        (mkdir-p tmp)
-        (chmod tmp #o700))))
+                    config))))
 
 
 ;;;
@@ -1454,8 +1425,6 @@ and writes everything as the user."
         (provision-log-file (gascity-file-name->gexp
                              (gascity-supervisor-provision-log-file config)))
         (gc-home (gascity-file-name->gexp (gascity-supervisor-gc-home config)))
-        (tmp-directory (gascity-file-name->gexp
-                        (gascity-supervisor-tmp-directory config)))
         (supervisor-toml (gascity-supervisor-toml-string config))
         (dolt-config-file (gascity-file-name->gexp
                            (gascity-supervisor-dolt-config-file config)))
@@ -1708,27 +1677,8 @@ and writes everything as the user."
                (when soft-reload?
                  (gascity-soft-reload gc directory warn))))
 
-           (define (prune-tmp-directory directory)
-             ;; Remove entries older than a week, ignoring failures.
-             (define cutoff (- (current-time) (* 7 24 60 60)))
-             (when (directory? directory)
-               (for-each
-                (lambda (name)
-                  (let* ((file (string-append directory "/" name))
-                         (st (false-if-exception (lstat file))))
-                    (when (and st (< (stat:mtime st) cutoff))
-                      (false-if-exception
-                       (if (eq? 'directory (stat:type st))
-                           (delete-file-recursively file)
-                           (delete-file file))))))
-                (scandir directory
-                         (lambda (name)
-                           (not (member name '("." ".."))))))))
-
            (define (materialize)
              (ensure-directory #$gc-home)
-             (ensure-directory #$tmp-directory)
-             (prune-tmp-directory #$tmp-directory)
 
              (install-file (string-append #$gc-home "/supervisor.toml")
                            #$supervisor-toml #o600)
@@ -1736,7 +1686,9 @@ and writes everything as the user."
              ;; Merge the declared keys into Dolt's global configuration,
              ;; which Dolt also writes to itself.
              (let ((dolt-config-file #$dolt-config-file))
-               (ensure-directory (dirname dolt-config-file))
+               ;; For the Home service this is the user's own ~/.dolt, so
+               ;; its mode is left alone.
+               (mkdir-p (dirname dolt-config-file))
                (gascity-install-json-object
                 dolt-config-file '#$dolt-settings warn
                 #:keep-existing '#$dolt-defaults
