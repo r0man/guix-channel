@@ -15,7 +15,6 @@
   #:use-module (srfi srfi-1)
   #:export (home-gascity-service-type
             home-gascity-state-directory
-            home-gascity-log-directory
             home-gascity-gc-home
             home-gascity-supervisor-configuration
             home-gascity-supervisor-configurations
@@ -34,11 +33,6 @@
   "Return the state directory of the Home Gas City service, a runtime file
 name: $XDG_STATE_HOME/gascity, or ~/.local/state/gascity."
   (gascity-state-home-file-name "gascity"))
-
-(define (home-gascity-log-directory)
-  "Return the log directory of the Home Gas City service: the state
-directory."
-  (home-gascity-state-directory))
 
 (define (home-gascity-gc-home)
   "Return the default GC_HOME of the Home Gas City service, a runtime file
@@ -65,7 +59,7 @@ environment has no system accounts."
       (if (toml-unset? directory) (home-gascity-state-directory) directory)))
    (log-directory
     (let ((directory (gascity-supervisor-configuration-log-directory config)))
-      (if (toml-unset? directory) (home-gascity-log-directory) directory)))
+      (if (toml-unset? directory) (home-gascity-state-directory) directory)))
    (gc-home
     (let ((directory (gascity-supervisor-configuration-gc-home config)))
       (if (toml-unset? directory) (home-gascity-gc-home) directory)))))

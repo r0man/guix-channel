@@ -1355,22 +1355,20 @@ and writes everything as the user."
                (set! changed? #t)))
 
            (define (converge-symlink file target)
-             (unless (and (eq? 'symlink (file-type file))
-                          (string=? (readlink file) target))
-               (set! changed? #t))
-             (case (file-type file)
-               ((symlink)
-                (unless (string=? (readlink file) target)
-                  (delete-file file)
-                  (symlink target file)))
-               ((directory)
-                (warn "~a is a directory; not replacing it" file))
-               ((#f)
-                (mkdir-p (dirname file))
-                (symlink target file))
-               (else
-                (delete-file file)
-                (symlink target file))))
+             (let ((type (file-type file)))
+               (unless (and (eq? type 'symlink)
+                            (string=? (readlink file) target))
+                 ;; A directory is left alone but still counts as a change.
+                 (set! changed? #t)
+                 (case type
+                   ((directory)
+                    (warn "~a is a directory; not replacing it" file))
+                   ((#f)
+                    (mkdir-p (dirname file))
+                    (symlink target file))
+                   (else
+                    (delete-file file)
+                    (symlink target file))))))
 
            (define (expand-entries entries)
              ;; Replace every directory source in ENTRIES by one entry per
@@ -1703,6 +1701,7 @@ of `gc init' counts as success."
        #~(begin
            (use-modules (guix build utils)
                         (guix build syscalls)
+                        (ice-9 match)
                         (ice-9 textual-ports)
                         (r0man guix services gascity script)
                         (srfi srfi-1)
@@ -1745,6 +1744,8 @@ reconfigure, then start the supervisor again"
            #$(gascity-supervisor-program-environment config)
 
            (define city-entries
+             ;; Each entry is (directory site genesis? install-packs?
+             ;; register? name).
              (list #$@(map (lambda (city)
                              #~(list #$(gascity-file-name->gexp
                                         (gascity-city-directory config city))
@@ -1758,9 +1759,9 @@ reconfigure, then start the supervisor again"
            (define registry (string-append #$gc-home "/cities.toml"))
 
            (define registry-entries
-             (filter-map (lambda (entry)
-                           (and (list-ref entry 4)
-                                (cons (list-ref entry 0) (list-ref entry 5))))
+             (filter-map (match-lambda
+                           ((directory _ _ _ register? name)
+                            (and register? (cons directory name))))
                          city-entries))
 
            (define stamp-file
@@ -1772,43 +1773,40 @@ reconfigure, then start the supervisor again"
                  (call-with-input-file file get-string-all)
                  ""))
 
-           (define (city-manifest entry)
-             (let* ((directory (list-ref entry 0))
-                    (site (list-ref entry 1))
-                    (genesis? (list-ref entry 2))
-                    (install-packs? (list-ref entry 3))
-                    (register? (list-ref entry 4))
-                    (name (list-ref entry 5)))
-               (string-append
-                "city " name "\n"
-                "directory " directory "\n"
-                "genesis " (if genesis? "yes" "no") "\n"
-                "install-packs " (if install-packs? "yes" "no") "\n"
-                "register " (if register? "yes" "no") "\n"
-                ;; The activation has already written city.toml and
-                ;; pack.toml; site.toml is written below, so use its text.
-                "city.toml\n"
-                (read-file (string-append directory "/city.toml")) "\n"
-                "pack.toml\n"
-                (read-file (string-append directory "/pack.toml")) "\n"
-                "site.toml\n" site "\n")))
+           (define city-manifest
+             (match-lambda
+               ((directory site genesis? install-packs? register? name)
+                (string-append
+                 "city " name "\n"
+                 "directory " directory "\n"
+                 "genesis " (if genesis? "yes" "no") "\n"
+                 "install-packs " (if install-packs? "yes" "no") "\n"
+                 "register " (if register? "yes" "no") "\n"
+                 ;; The activation has already written city.toml and
+                 ;; pack.toml; site.toml is written below, so use its text.
+                 "city.toml\n"
+                 (read-file (string-append directory "/city.toml")) "\n"
+                 "pack.toml\n"
+                 (read-file (string-append directory "/pack.toml")) "\n"
+                 "site.toml\n" site "\n"))))
 
            (define (provision-manifest)
              (string-append "gc " gc "\n"
                             (apply string-append
                                    (map city-manifest city-entries))))
 
-           (define (city-provisioned? entry)
+           (define city-provisioned?
              ;; So that a wiped `.gc' is provisioned again despite the stamp.
-             (let ((directory (list-ref entry 0)))
-               (and (file-exists?
-                     (string-append directory "/.gc/site.toml"))
-                    (or (not (list-ref entry 2))
-                        (and (file-exists?
-                              (string-append directory "/.gc/runtime"))
-                             (file-exists?
-                              (string-append directory
-                                             "/.gc/events.jsonl")))))))
+             (match-lambda
+               ((directory _ genesis? _ _ _)
+                (and (file-exists?
+                      (string-append directory "/.gc/site.toml"))
+                     (or (not genesis?)
+                         (and (file-exists?
+                               (string-append directory "/.gc/runtime"))
+                              (file-exists?
+                               (string-append directory
+                                              "/.gc/events.jsonl"))))))))
 
            (define (registry-provisioned?)
              ;; So that a deleted or truncated registry is restored.
@@ -1845,11 +1843,8 @@ reconfigure, then start the supervisor again"
 skipping")
                (begin
                  (for-each
-                  (lambda (entry)
-                    (let ((directory (list-ref entry 0))
-                          (site (list-ref entry 1))
-                          (genesis? (list-ref entry 2))
-                          (name (list-ref entry 5)))
+                  (match-lambda
+                    ((directory site genesis? _ _ name)
                       (log "provisioning city ~a in ~a" name directory)
                       (mkdir-p (string-append directory "/.gc"))
                       (chmod (string-append directory "/.gc") #o700)
@@ -1883,31 +1878,22 @@ but no runtime scaffold; initializing over it with --adopt-store" directory)
                          site #o600))))
                   city-entries)
 
-                 (let* ((original (if (file-exists? registry)
-                                      (call-with-input-file registry
-                                        get-string-all)
-                                      ""))
-                        (desired (gascity-cities-toml-merge original
-                                                            registry-entries)))
-                   (unless (string=? original desired)
-                     (let ((lock-port
-                            (open-file (string-append registry ".lock") "a")))
-                       (chmod (string-append registry ".lock") #o600)
-                       (flock (fileno lock-port) LOCK_EX)
-                       (let* ((current (if (file-exists? registry)
-                                           (call-with-input-file registry
-                                             get-string-all)
-                                           ""))
-                              (merged (gascity-cities-toml-merge
-                                       current registry-entries)))
-                         (unless (string=? current merged)
-                           (gascity-write-file-atomically registry merged
-                                                          #o600)))
-                       (flock (fileno lock-port) LOCK_UN)
-                       (close-port lock-port))
+                 (let* ((lock-file (string-append registry ".lock"))
+                        (lock-port (open-file lock-file "a")))
+                   (chmod lock-file #o600)
+                   (flock (fileno lock-port) LOCK_EX)
+                   (let* ((current (read-file registry))
+                          (merged (gascity-cities-toml-merge
+                                   current registry-entries))
+                          (changed? (not (string=? current merged))))
+                     (when changed?
+                       (gascity-write-file-atomically registry merged #o600))
+                     (flock (fileno lock-port) LOCK_UN)
+                     (close-port lock-port)
                      ;; Best effort; only a running supervisor reloads.
-                     (when (file-exists? (string-append #$gc-home
-                                                        "/supervisor.sock"))
+                     (when (and changed?
+                                (file-exists?
+                                 (string-append #$gc-home "/supervisor.sock")))
                        (false-if-exception
                         (system* gc "supervisor" "reload")))))
 
@@ -1916,12 +1902,12 @@ but no runtime scaffold; initializing over it with --adopt-store" directory)
 
            ;; On every run, so imports match before the supervisor loads the
            ;; city.  Not fatal: a failure only leaves that city down.
-           (for-each (lambda (entry)
-                       (let ((directory (list-ref entry 0)))
-                         (when (and (list-ref entry 3)
-                                    (file-exists?
-                                     (string-append directory "/city.toml")))
-                           (gascity-sync-packs gc directory log))))
+           (for-each (match-lambda
+                       ((directory _ _ install-packs? _ _)
+                        (when (and install-packs?
+                                   (file-exists?
+                                    (string-append directory "/city.toml")))
+                          (gascity-sync-packs gc directory log))))
                      city-entries))))))
 
 (define (gascity-supervisor-program config)
