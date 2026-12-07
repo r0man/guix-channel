@@ -44,11 +44,52 @@
             gascity-json-object-merge
             gascity-install-json-object
             gascity-write-file-atomically
+            gascity-install-file
+            gascity-user-logger
+            gascity-relative-file-name?
+            gascity-environment-variable-name?
             gascity-gc-init-supports?
             gascity-soft-reload
             gascity-sync-packs))
 
 
+;;;
+;;; Small helpers of the generated programs.
+;;;
+
+(define (gascity-user-logger user)
+  "Return a `format'-style procedure that writes a line prefixed with
+`gascity[USER]: ' to the current error port."
+  (lambda (fmt . args)
+    (apply format (current-error-port)
+           (string-append "gascity[" user "]: " fmt "~%")
+           args)))
+
+(define (gascity-relative-file-name? name)
+  "Return true when NAME is a non-empty relative file name whose components
+are neither empty, `.' nor `..', so it cannot escape the directory it is
+resolved against."
+  (and (string? name)
+       (not (string-null? name))
+       (not (string-prefix? "/" name))
+       (every (lambda (component)
+                (not (member component '("" "." ".."))))
+              (string-split name #\/))))
+
+(define (gascity-environment-variable-name? name)
+  "Return #t when NAME is a shell identifier: a letter or `_' followed by
+letters, digits and `_'."
+  (and (string? name)
+       (not (string-null? name))
+       (let ((first (string-ref name 0)))
+         (and (or (char-alphabetic? first) (char=? first #\_))
+              (string-every (lambda (character)
+                              (or (char-alphabetic? character)
+                                  (char-numeric? character)
+                                  (char=? character #\_)))
+                            name)))))
+
+
 ;;;
 ;;; `cities.toml' read-merge-write.
 ;;;
@@ -582,6 +623,18 @@ and wrote a new one" file (car failure) (cadr failure) backup)
    (else
     (gascity-write-file-atomically file merged mode)
     'written)))
+(define (gascity-install-file file content mode)
+  "Make FILE hold CONTENT, a string, with the permission bits MODE.  FILE is
+rewritten atomically only when its contents differ; otherwise only its mode
+is set.  Return #t when FILE was written, #f otherwise."
+  (if (and (file-exists? file)
+           (string=? content (call-with-input-file file get-string-all)))
+      (begin
+        (chmod file mode)
+        #f)
+      (begin
+        (gascity-write-file-atomically file content mode)
+        #t)))
 
 
 ;;;
