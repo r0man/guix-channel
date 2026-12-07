@@ -41,7 +41,9 @@
                         go-github-com-charmbracelet-x-term
                         go-github-com-charmbracelet-x-windows))
   #:use-module ((gnu packages base)
-                #:select (coreutils-minimal grep))
+                #:select (coreutils-minimal findutils grep))
+  #:use-module ((gnu packages gawk)
+                #:select (gawk))
   #:use-module ((gnu packages bash)
                 #:select (bash-minimal))
   #:use-module (gnu packages icu4c)
@@ -800,10 +802,15 @@ per-city state.")
     ;; must live in the same profile as gc itself: coreutils-minimal and grep
     ;; cover tr/dirname/mktemp/grep, and python-for-gascity is a python3 whose
     ;; baked-in GUIX_PYTHONPATH makes `import yaml` work under the gate's
-    ;; env whitelist.
+    ;; env whitelist.  The recovery hook gc generates for an agent without
+    ;; its own on_boot pipes into awk and xargs, which gc runs from PATH
+    ;; (its built-in versions are used on Windows only), hence gawk and
+    ;; findutils.
     (propagated-inputs (list beads
                              coreutils-minimal
                              dolt
+                             findutils
+                             gawk
                              grep
                              jq
                              lsof
