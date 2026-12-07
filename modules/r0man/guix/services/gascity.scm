@@ -410,12 +410,17 @@ empty string otherwise."
         (string-append "-" id)
         "")))
 
-(define (gascity-supervisor-log-file config)
-  "Return the log file of the supervisor instance CONFIG, named after its id."
+(define (gascity-supervisor-log-directory-file config extension)
+  "Return `<log-directory>/supervisor<id-suffix>EXTENSION' for the supervisor
+instance CONFIG."
   (gascity-file-name-append (gascity-supervisor-log-directory config)
                             "/supervisor"
                             (gascity-supervisor-id-suffix config)
-                            ".log"))
+                            extension))
+
+(define (gascity-supervisor-log-file config)
+  "Return the log file of the supervisor instance CONFIG, named after its id."
+  (gascity-supervisor-log-directory-file config ".log"))
 
 (define (gascity-city-directory config city)
   "Return the directory of CITY under the supervisor instance CONFIG: its
@@ -476,13 +481,8 @@ its id."
   "Return true when DESTINATION is `.' (the root itself, for a directory
 source) or a non-empty relative file name whose components are neither empty,
 `.' nor `..', so it cannot escape its root."
-  (and (string? destination)
-       (or (string=? destination ".")
-           (and (not (string-null? destination))
-                (not (string-prefix? "/" destination))
-                (every (lambda (component)
-                         (not (member component '("" "." ".."))))
-                       (string-split destination #\/))))))
+  (or (equal? destination ".")
+      (gascity-relative-file-name? destination)))
 
 (define (gascity-validate-files city field entries)
   "Raise a `formatted-message' unless ENTRIES, the FIELD (`files' or
@@ -678,19 +678,6 @@ relative one would be resolved against the activation's current directory."
   (and (string? value)
        (string-prefix? "/" value)
        (not (string=? value "/"))))
-
-(define (gascity-environment-variable-name? name)
-  "Return #t when NAME is a shell identifier: a letter or `_' followed by
-letters, digits and `_'."
-  (and (string? name)
-       (not (string-null? name))
-       (let ((first (string-ref name 0)))
-         (and (or (char-alphabetic? first) (char=? first #\_))
-              (string-every (lambda (character)
-                              (or (char-alphabetic? character)
-                                  (char-numeric? character)
-                                  (char=? character #\_)))
-                            name)))))
 
 (define %gascity-reserved-environment-variables
   ;; Variables `environment-variables' may not set, with the field that
@@ -1461,10 +1448,10 @@ and writes everything as the user."
                                       config)
                                      "/bin/gc"))
 
+           (define warn (gascity-user-logger user))
+
            (define (fatal fmt . args)
-             (apply format (current-error-port)
-                    (string-append "gascity[" user "]: " fmt "~%")
-                    args)
+             (apply warn fmt args)
              (exit 1))
 
            ;;
@@ -1480,24 +1467,12 @@ and writes everything as the user."
              #f)
 
            (define (install-file file content mode)
-             (let ((same? (and (file-exists? file)
-                               (let ((old (call-with-input-file file
-                                            get-string-all)))
-                                 (string=? old content)))))
-               (if same?
-                   (chmod file mode)
-                   (begin
-                     (gascity-write-file-atomically file content mode)
-                     (set! changed? #t)))))
+             (when (gascity-install-file file content mode)
+               (set! changed? #t)))
 
            ;;
            ;; `files' and `rig-files': converge each root to its entries.
            ;;
-
-           (define (warn fmt . args)
-             (apply format (current-error-port)
-                    (string-append "gascity[" user "]: " fmt "~%")
-                    args))
 
            (define (file-type file)
              (let ((st (false-if-exception (lstat file))))
@@ -1592,13 +1567,7 @@ and writes everything as the user."
              ;; The manifest lives where the agents can write, so keep only
              ;; entries that cannot name a file outside the root.
              (if (file-exists? file)
-                 (filter (lambda (entry)
-                           (and (not (string-null? entry))
-                                (not (string-prefix? "/" entry))
-                                (every (lambda (component)
-                                         (not (member component
-                                                      '("" "." ".."))))
-                                       (string-split entry #\/))))
+                 (filter gascity-relative-file-name?
                          (string-split (call-with-input-file file
                                          get-string-all)
                                        #\newline))
@@ -1917,10 +1886,7 @@ of `gc init' counts as success."
 
            (define user #$user)
 
-           (define (log fmt . args)
-             (apply format (current-error-port)
-                    (string-append "gascity[" user "]: " fmt "~%")
-                    args))
+           (define log (gascity-user-logger user))
 
            (define (fail fmt . args)
              (apply log fmt args)
@@ -1935,15 +1901,6 @@ of `gc init' counts as success."
                (fail "the last activation failed (~a); fix it and \
 reconfigure, then start the supervisor again"
                      failure-file)))
-
-           (define (install-file file content mode)
-             (let ((same? (and (file-exists? file)
-                               (let ((old (call-with-input-file file
-                                            get-string-all)))
-                                 (string=? old content)))))
-               (if same?
-                   (chmod file mode)
-                   (gascity-write-file-atomically file content mode))))
 
            #$(gascity-supervisor-program-environment config)
 
@@ -2056,8 +2013,8 @@ skipping")
                       (log "provisioning city ~a in ~a" name directory)
                       (mkdir-p (string-append directory "/.gc"))
                       (chmod (string-append directory "/.gc") #o700)
-                      (install-file (string-append directory "/.gc/site.toml")
-                                    site #o600)
+                      (gascity-install-file
+                       (string-append directory "/.gc/site.toml") site #o600)
                       (when genesis?
                         (let ((status
                                (apply
@@ -2081,8 +2038,9 @@ but no runtime scaffold; initializing over it with --adopt-store" directory)
                                   name (status:exit-val status))))
                         ;; `gc init' renames the city after its directory in
                         ;; site.toml; restore the declared identity.
-                        (install-file (string-append directory "/.gc/site.toml")
-                                      site #o600))))
+                        (gascity-install-file
+                         (string-append directory "/.gc/site.toml")
+                         site #o600))))
                   city-entries)
 
                  (let* ((original (if (file-exists? registry)
@@ -2113,7 +2071,7 @@ but no runtime scaffold; initializing over it with --adopt-store" directory)
                        (false-if-exception
                         (system* gc "supervisor" "reload")))))
 
-                 (install-file stamp-file manifest #o600)
+                 (gascity-install-file stamp-file manifest #o600)
                  (log "provisioning complete")))
 
            ;; On every run, so imports match before the supervisor loads the
@@ -2136,10 +2094,12 @@ they may be runtime file names that Shepherd resolves."
   (let ((package (gascity-supervisor-configuration-package config)))
     (program-file
      "gascity-supervisor"
-     (with-imported-modules '((guix build utils))
+     (with-imported-modules '((guix build utils)
+                              (r0man guix services gascity script))
        #~(begin
            (use-modules (guix build utils)
                         (ice-9 textual-ports)
+                        (r0man guix services gascity script)
                         (srfi srfi-1)
                         (srfi srfi-13))
 
@@ -2150,17 +2110,6 @@ they may be runtime file names that Shepherd resolves."
 
            (define secrets-file (cadr (command-line)))
            (define default-secrets-file (caddr (command-line)))
-
-           (define (env-identifier? key)
-             (and (not (string-null? key))
-                  (let ((first (string-ref key 0)))
-                    (and (or (char-alphabetic? first) (char=? first #\_))
-                         (string-every
-                          (lambda (character)
-                            (or (char-alphabetic? character)
-                                (char-numeric? character)
-                                (char=? character #\_)))
-                          key)))))
 
            (define (unquote-value value)
              (if (and (>= (string-length value) 2)
@@ -2190,7 +2139,7 @@ they may be runtime file names that Shepherd resolves."
                         (let ((key (string-trim-both (substring line 0 index)))
                               (value (string-trim-both
                                       (substring line (1+ index)))))
-                          (and (env-identifier? key)
+                          (and (gascity-environment-variable-name? key)
                                (cons key (unquote-value value))))))))))
 
            (define (load-secrets file)
@@ -2240,10 +2189,7 @@ them."
 (define (gascity-supervisor-provision-log-file config)
   "Return the log file of the provision one-shot of the supervisor instance
 CONFIG."
-  (gascity-file-name-append (gascity-supervisor-log-directory config)
-                            "/supervisor"
-                            (gascity-supervisor-id-suffix config)
-                            "-provision.log"))
+  (gascity-supervisor-log-directory-file config "-provision.log"))
 
 (define (gascity-supervisor-provision-stamp-file config)
   "Return the file where the provision one-shot of the supervisor instance
@@ -2470,10 +2416,7 @@ program fails and removes it when the program succeeds; while it exists the
 provision one-shot fails, so the supervisor does not start on files the
 activation left half written.  It lives in the log directory, which stays
 root's on the system, so the service user cannot forge or remove it."
-  (gascity-file-name-append (gascity-supervisor-log-directory config)
-                            "/supervisor"
-                            (gascity-supervisor-id-suffix config)
-                            "-activation-failed"))
+  (gascity-supervisor-log-directory-file config "-activation-failed"))
 
 (define* (gascity-supervisor-activation-gexp configs
                                              #:key
