@@ -49,6 +49,7 @@
   #:use-module (gnu packages base)
   #:use-module (gnu packages bash)
   #:use-module (gnu packages gawk)
+  #:use-module (gnu packages guile)
   #:use-module (gnu packages sqlite)
   #:use-module (gnu packages version-control)
   #:use-module (gnu services configuration)
@@ -118,9 +119,6 @@
             gascity-file-name-append
             gascity-file-name->gexp)
   #:re-export (gascity-cities-toml-merge
-               gascity-json-string
-               gascity-json-object-merge
-               gascity-install-json-object
                gascity-gc-init-supports?
                gascity-soft-reload
                gascity-sync-packs))
@@ -1270,411 +1268,414 @@ and writes everything as the user."
         (cities (gascity-supervisor-cities config)))
     (program-file
      "gascity-activation"
-     (with-imported-modules '((guix build utils)
-                              (r0man guix services gascity script))
-       #~(begin
-           (use-modules (guix build utils)
-                        (ice-9 binary-ports)
-                        (ice-9 ftw)
-                        (ice-9 match)
-                        (ice-9 textual-ports)
-                        (r0man guix services gascity script)
-                        (srfi srfi-1))
+     (with-extensions (list guile-json-4)
+       (with-imported-modules '((guix build utils)
+                                (r0man guix services gascity dolt-config)
+                                (r0man guix services gascity script))
+         #~(begin
+             (use-modules (guix build utils)
+                          (ice-9 binary-ports)
+                          (ice-9 ftw)
+                          (ice-9 match)
+                          (ice-9 textual-ports)
+                          (r0man guix services gascity dolt-config)
+                          (r0man guix services gascity script)
+                          (srfi srfi-1))
 
-           (define user #$user)
-           (define group #$group)
+             (define user #$user)
+             (define group #$group)
 
-           (define gc #$(file-append (gascity-supervisor-configuration-package
-                                      config)
-                                     "/bin/gc"))
+             (define gc #$(file-append (gascity-supervisor-configuration-package
+                                        config)
+                                       "/bin/gc"))
 
-           (define warn (gascity-user-logger user))
+             (define warn (gascity-user-logger user))
 
-           (define (fatal fmt . args)
-             (apply warn fmt args)
-             (exit 1))
+             (define (fatal fmt . args)
+               (apply warn fmt args)
+               (exit 1))
 
-           ;;
-           ;; The service user's part: everything below the state directory.
-           ;;
+             ;;
+             ;; The service user's part: everything below the state directory.
+             ;;
 
-           (define (ensure-directory directory)
-             (mkdir-p directory)
-             (chmod directory #o700))
+             (define (ensure-directory directory)
+               (mkdir-p directory)
+               (chmod directory #o700))
 
-           (define changed?
-             ;; Whether a file of the current city changed; reset per city.
-             #f)
+             (define changed?
+               ;; Whether a file of the current city changed; reset per city.
+               #f)
 
-           (define (install-file file content mode)
-             (when (gascity-install-file file content mode)
-               (set! changed? #t)))
+             (define (install-file file content mode)
+               (when (gascity-install-file file content mode)
+                 (set! changed? #t)))
 
-           ;;
-           ;; `files' and `rig-files': converge each root to its entries.
-           ;;
+             ;;
+             ;; `files' and `rig-files': converge each root to its entries.
+             ;;
 
-           (define (file-type file)
-             (let ((st (false-if-exception (lstat file))))
-               (and st (stat:type st))))
+             (define (file-type file)
+               (let ((st (false-if-exception (lstat file))))
+                 (and st (stat:type st))))
 
-           (define (directory? file)
-             ;; Follows symbolic links, unlike `file-type'.
-             (let ((st (stat file #f)))
-               (and st (eq? 'directory (stat:type st)))))
+             (define (directory? file)
+               ;; Follows symbolic links, unlike `file-type'.
+               (let ((st (stat file #f)))
+                 (and st (eq? 'directory (stat:type st)))))
 
-           (define (file-bytes file)
-             (call-with-input-file file get-bytevector-all #:binary #t))
+             (define (file-bytes file)
+               (call-with-input-file file get-bytevector-all #:binary #t))
 
-           (define (converge-file file source)
-             ;; Make FILE a copy of SOURCE, mode 0755 or 0644 after whether
-             ;; SOURCE is executable, unless it already matches.
-             (let ((mode (if (zero? (logand (stat:perms (stat source)) #o111))
-                             #o644
-                             #o755)))
-               (case (file-type file)
-                 ((directory)
-                  (warn "~a is a directory; not replacing it" file))
-                 ((regular)
-                  (if (equal? (file-bytes file) (file-bytes source))
-                      (unless (= mode (stat:perms (stat file)))
-                        (chmod file mode)
-                        (set! changed? #t))
-                      (replace-file file source mode)))
-                 (else
-                  (replace-file file source mode)))))
-
-           (define (replace-file file source mode)
-             (let ((temporary (string-append file ".gascity-new")))
-               (mkdir-p (dirname file))
-               (when (file-type temporary)
-                 (delete-file temporary))
-               (copy-file source temporary)
-               (chmod temporary mode)
-               (rename-file temporary file)
-               (set! changed? #t)))
-
-           (define (converge-symlink file target)
-             (let ((type (file-type file)))
-               (unless (and (eq? type 'symlink)
-                            (string=? (readlink file) target))
-                 ;; A directory is left alone but still counts as a change.
-                 (set! changed? #t)
-                 (case type
+             (define (converge-file file source)
+               ;; Make FILE a copy of SOURCE, mode 0755 or 0644 after whether
+               ;; SOURCE is executable, unless it already matches.
+               (let ((mode (if (zero? (logand (stat:perms (stat source)) #o111))
+                               #o644
+                               #o755)))
+                 (case (file-type file)
                    ((directory)
                     (warn "~a is a directory; not replacing it" file))
-                   ((#f)
-                    (mkdir-p (dirname file))
-                    (symlink target file))
+                   ((regular)
+                    (if (equal? (file-bytes file) (file-bytes source))
+                        (unless (= mode (stat:perms (stat file)))
+                          (chmod file mode)
+                          (set! changed? #t))
+                        (replace-file file source mode)))
                    (else
-                    (delete-file file)
-                    (symlink target file))))))
+                    (replace-file file source mode)))))
 
-           (define (expand-entries entries)
-             ;; Replace every directory source in ENTRIES by one entry per
-             ;; file below it.
-             (append-map
-              (match-lambda
-                ((destination 'symlink target)
-                 (list (list destination 'symlink target)))
-                ((destination 'file source)
-                 (if (directory? source)
-                     (map (lambda (file)
-                            (let ((relative (string-drop
-                                             file
-                                             (+ 1 (string-length source)))))
-                              (list (if (string=? destination ".")
-                                        relative
-                                        (string-append destination "/"
-                                                       relative))
-                                    'file file)))
-                          (find-files source #:stat stat))
-                     (list (list destination 'file source)))))
-              entries))
+             (define (replace-file file source mode)
+               (let ((temporary (string-append file ".gascity-new")))
+                 (mkdir-p (dirname file))
+                 (when (file-type temporary)
+                   (delete-file temporary))
+                 (copy-file source temporary)
+                 (chmod temporary mode)
+                 (rename-file temporary file)
+                 (set! changed? #t)))
 
-           (define (reserved? entry)
-             ;; A file of a directory source must not replace what the
-             ;; service writes itself.
-             (and (member (car entry) '#$%gascity-reserved-destinations)
-                  (begin
-                    (warn "not installing ~a over a file the service writes"
-                          (car entry))
-                    #t)))
+             (define (converge-symlink file target)
+               (let ((type (file-type file)))
+                 (unless (and (eq? type 'symlink)
+                              (string=? (readlink file) target))
+                   ;; A directory is left alone but still counts as a change.
+                   (set! changed? #t)
+                   (case type
+                     ((directory)
+                      (warn "~a is a directory; not replacing it" file))
+                     ((#f)
+                      (mkdir-p (dirname file))
+                      (symlink target file))
+                     (else
+                      (delete-file file)
+                      (symlink target file))))))
 
-           (define (read-manifest file)
-             ;; The manifest lives where the agents can write, so keep only
-             ;; entries that cannot name a file outside the root.
-             (if (file-exists? file)
-                 (filter gascity-relative-file-name?
-                         (string-split (call-with-input-file file
-                                         get-string-all)
-                                       #\newline))
-                 '()))
-
-           (define (prune-directories directory root)
-             (let loop ((directory directory))
-               (when (and (string-prefix? (string-append root "/") directory)
-                          (false-if-exception (rmdir directory)))
-                 (loop (dirname directory)))))
-
-           (define (converge-root root entries)
-             ;; Return the absolute file names of the removed entries.
-             (let* ((expanded (remove reserved? (expand-entries entries)))
-                    (manifest (string-append root "/" #$%gascity-files-manifest))
-                    (previous (read-manifest manifest))
-                    (current (sort (delete-duplicates (map car expanded))
-                                   string<?)))
-               (for-each
+             (define (expand-entries entries)
+               ;; Replace every directory source in ENTRIES by one entry per
+               ;; file below it.
+               (append-map
                 (match-lambda
-                  ((destination 'file source)
-                   (converge-file (string-append root "/" destination) source))
                   ((destination 'symlink target)
-                   (converge-symlink (string-append root "/" destination)
-                                     target)))
-                expanded)
-               (let ((removed
-                      (filter-map
-                       (lambda (destination)
-                         (let ((file (string-append root "/" destination)))
-                           (and (not (member destination current))
-                                (memq (file-type file) '(regular symlink))
-                                (begin
-                                  (delete-file file)
-                                  (set! changed? #t)
-                                  (warn "removed ~a (no longer declared)" file)
-                                  (prune-directories (dirname file) root)
-                                  file))))
-                       previous)))
-                 (cond
-                  ((pair? current)
-                   (mkdir-p (dirname manifest))
-                   (install-file manifest
-                                 (string-append (string-join current "\n")
-                                                "\n")
-                                 #o600))
-                  ((file-exists? manifest)
-                   (delete-file manifest)))
-                 removed)))
+                   (list (list destination 'symlink target)))
+                  ((destination 'file source)
+                   (if (directory? source)
+                       (map (lambda (file)
+                              (let ((relative (string-drop
+                                               file
+                                               (+ 1 (string-length source)))))
+                                (list (if (string=? destination ".")
+                                          relative
+                                          (string-append destination "/"
+                                                         relative))
+                                      'file file)))
+                            (find-files source #:stat stat))
+                       (list (list destination 'file source)))))
+                entries))
 
-           (define (remove-dangling-formula-links roots removed)
-             ;; gc links `.beads/formulas/' entries to formula files; drop
-             ;; the links to files this activation removed.
-             (for-each
-              (lambda (root)
-                (let ((directory (string-append root "/.beads/formulas")))
-                  (when (directory? directory)
-                    (for-each
-                     (lambda (link)
-                       (when (and (eq? 'symlink (file-type link))
-                                  (not (file-exists? link))
-                                  (member (readlink link) removed))
-                         (delete-file link)
-                         (warn "removed dangling formula link ~a" link)))
-                     (find-files directory
-                                 (lambda (file stat)
-                                   (eq? 'symlink (stat:type stat))))))))
-              roots))
+             (define (reserved? entry)
+               ;; A file of a directory source must not replace what the
+               ;; service writes itself.
+               (and (member (car entry) '#$%gascity-reserved-destinations)
+                    (begin
+                      (warn "not installing ~a over a file the service writes"
+                            (car entry))
+                      #t)))
 
-           (define environment-ready? #f)
+             (define (read-manifest file)
+               ;; The manifest lives where the agents can write, so keep only
+               ;; entries that cannot name a file outside the root.
+               (if (file-exists? file)
+                   (filter gascity-relative-file-name?
+                           (string-split (call-with-input-file file
+                                           get-string-all)
+                                         #\newline))
+                   '()))
 
-           (define (update-running-city directory install-packs? soft-reload?)
-             ;; A soft reload keeps open sessions instead of draining them
-             ;; (the session driving this reconfigure may be one of them).
-             ;; A city that was never provisioned is left to provisioning.
-             (when (and changed?
-                        (file-exists? (string-append directory "/.gc/runtime"))
-                        (or install-packs? soft-reload?))
-               (unless environment-ready?
-                 #$(gascity-supervisor-program-environment config)
-                 (set! environment-ready? #t))
-               (when install-packs?
-                 (gascity-sync-packs gc directory warn))
-               (when soft-reload?
-                 (gascity-soft-reload gc directory warn))))
+             (define (prune-directories directory root)
+               (let loop ((directory directory))
+                 (when (and (string-prefix? (string-append root "/") directory)
+                            (false-if-exception (rmdir directory)))
+                   (loop (dirname directory)))))
 
-           (define (materialize)
-             (ensure-directory #$gc-home)
+             (define (converge-root root entries)
+               ;; Return the absolute file names of the removed entries.
+               (let* ((expanded (remove reserved? (expand-entries entries)))
+                      (manifest (string-append root "/" #$%gascity-files-manifest))
+                      (previous (read-manifest manifest))
+                      (current (sort (delete-duplicates (map car expanded))
+                                     string<?)))
+                 (for-each
+                  (match-lambda
+                    ((destination 'file source)
+                     (converge-file (string-append root "/" destination) source))
+                    ((destination 'symlink target)
+                     (converge-symlink (string-append root "/" destination)
+                                       target)))
+                  expanded)
+                 (let ((removed
+                        (filter-map
+                         (lambda (destination)
+                           (let ((file (string-append root "/" destination)))
+                             (and (not (member destination current))
+                                  (memq (file-type file) '(regular symlink))
+                                  (begin
+                                    (delete-file file)
+                                    (set! changed? #t)
+                                    (warn "removed ~a (no longer declared)" file)
+                                    (prune-directories (dirname file) root)
+                                    file))))
+                         previous)))
+                   (cond
+                    ((pair? current)
+                     (mkdir-p (dirname manifest))
+                     (install-file manifest
+                                   (string-append (string-join current "\n")
+                                                  "\n")
+                                   #o600))
+                    ((file-exists? manifest)
+                     (delete-file manifest)))
+                   removed)))
 
-             (install-file (string-append #$gc-home "/supervisor.toml")
-                           #$supervisor-toml #o600)
+             (define (remove-dangling-formula-links roots removed)
+               ;; gc links `.beads/formulas/' entries to formula files; drop
+               ;; the links to files this activation removed.
+               (for-each
+                (lambda (root)
+                  (let ((directory (string-append root "/.beads/formulas")))
+                    (when (directory? directory)
+                      (for-each
+                       (lambda (link)
+                         (when (and (eq? 'symlink (file-type link))
+                                    (not (file-exists? link))
+                                    (member (readlink link) removed))
+                           (delete-file link)
+                           (warn "removed dangling formula link ~a" link)))
+                       (find-files directory
+                                   (lambda (file stat)
+                                     (eq? 'symlink (stat:type stat))))))))
+                roots))
 
-             ;; Merge the declared keys into Dolt's global configuration,
-             ;; which Dolt also writes to itself.
-             (let ((dolt-config-file #$dolt-config-file))
-               ;; For the Home service this is the user's own ~/.dolt, so
-               ;; its mode is left alone.
-               (mkdir-p (dirname dolt-config-file))
-               (gascity-install-json-object
-                dolt-config-file '#$dolt-settings warn
-                #:keep-existing '#$dolt-defaults
-                #:mode #o600))
+             (define environment-ready? #f)
 
-             #$@(append-map
-                 (lambda (city)
-                   (let* ((directory (gascity-file-name->gexp
-                                      (gascity-city-directory config city)))
-                          (city-toml (gascity-city->toml-string city))
-                          (pack (gascity-city-configuration-pack city))
-                          (files (gascity-city-files city))
-                          (rig-files (gascity-city-configuration-rig-files city))
-                          (rigs (gascity-city-configuration-rigs city))
-                          (rig-directories
-                           (filter-map
-                            (lambda (rig)
-                              (let ((path (gascity-rig-configuration-path rig)))
-                                (and (not (toml-unset? path)) path)))
-                            (if (toml-unset? rigs) '() rigs))))
-                     (append
-                      (list
-                       #~(begin
-                           (set! changed? #f)
-                           (ensure-directory #$directory)
-                           ;; site.toml first: the reload a new city.toml
-                           ;; triggers must already see the rig paths, and gc
-                           ;; does not reload for a site.toml change.
-                           (ensure-directory (string-append #$directory "/.gc"))
-                           (install-file (string-append #$directory
-                                                        "/.gc/site.toml")
-                                         #$(gascity-city-site->toml-string city)
-                                         #o600)
-                           (install-file (string-append #$directory "/city.toml")
-                                         #$city-toml #o600)
-                           #$@(if (toml-unset? pack)
-                                  '()
-                                  (list
-                                   #~(install-file
-                                      (string-append #$directory "/pack.toml")
-                                      #$(gascity-pack->toml-string
-                                         pack
-                                         #:inline-agents?
-                                         (not (gascity-pack-agent-files?
-                                               pack)))
-                                      #o600)))))
-                      (list
-                       #~(let ((removed
-                                (append
-                                 (converge-root
-                                  #$directory
-                                  (list #$@(map gascity-files-entry->gexp
-                                                files)))
-                                 #$@(map (lambda (rig-directory)
-                                           #~(converge-root
-                                              #$rig-directory
-                                              (list #$@(map gascity-files-entry->gexp
-                                                            rig-files))))
-                                         rig-directories))))
-                           (remove-dangling-formula-links
-                            (list #$directory #$@rig-directories)
-                            removed)))
-                      (list
-                       #~(update-running-city
-                          #$directory
-                          #$(gascity-city-configuration-install-packs? city)
-                          #$(gascity-city-configuration-soft-reload? city))))))
-                 cities))
+             (define (update-running-city directory install-packs? soft-reload?)
+               ;; A soft reload keeps open sessions instead of draining them
+               ;; (the session driving this reconfigure may be one of them).
+               ;; A city that was never provisioned is left to provisioning.
+               (when (and changed?
+                          (file-exists? (string-append directory "/.gc/runtime"))
+                          (or install-packs? soft-reload?))
+                 (unless environment-ready?
+                   #$(gascity-supervisor-program-environment config)
+                   (set! environment-ready? #t))
+                 (when install-packs?
+                   (gascity-sync-packs gc directory warn))
+                 (when soft-reload?
+                   (gascity-soft-reload gc directory warn))))
 
-           #$(if chown?
-                 #~(begin
-                     ;; Root only touches root-owned paths here.
-                     (define account
-                       (or (getpwnam user)
-                           (fatal "no such user; not activating")))
+             (define (materialize)
+               (ensure-directory #$gc-home)
 
-                     (define uid (passwd:uid account))
+               (install-file (string-append #$gc-home "/supervisor.toml")
+                             #$supervisor-toml #o600)
 
-                     (define gid
-                       (let ((entry (getgrnam group)))
-                         (if entry
-                             (group:gid entry)
-                             (fatal "no such group ~a; not activating" group))))
+               ;; Merge the declared keys into Dolt's global configuration,
+               ;; which Dolt also writes to itself.
+               (let ((dolt-config-file #$dolt-config-file))
+                 ;; For the Home service this is the user's own ~/.dolt, so
+                 ;; its mode is left alone.
+                 (mkdir-p (dirname dolt-config-file))
+                 (gascity-install-json-object
+                  dolt-config-file '#$dolt-settings warn
+                  #:keep-existing '#$dolt-defaults
+                  #:mode #o600))
 
-                     (define (ensure-root-parents file)
-                       ;; Ensure every ancestor of FILE is a real root-owned
-                       ;; directory nobody else can write, creating missing
-                       ;; ones.
-                       (let loop ((components
-                                   (string-tokenize (dirname file)
-                                                    (char-set-complement
-                                                     (char-set #\/))))
-                                  (directory ""))
-                         (unless (null? components)
-                           (let ((directory (string-append
-                                             directory "/" (car components))))
-                             (match (false-if-exception (lstat directory))
-                               (#f (mkdir directory #o755))
-                               (st
-                                (unless (and (eq? 'directory (stat:type st))
-                                             (zero? (stat:uid st))
-                                             (zero? (logand (stat:perms st)
-                                                            #o022)))
-                                  (fatal "~a is not a root-owned, non-writable \
+               #$@(append-map
+                   (lambda (city)
+                     (let* ((directory (gascity-file-name->gexp
+                                        (gascity-city-directory config city)))
+                            (city-toml (gascity-city->toml-string city))
+                            (pack (gascity-city-configuration-pack city))
+                            (files (gascity-city-files city))
+                            (rig-files (gascity-city-configuration-rig-files city))
+                            (rigs (gascity-city-configuration-rigs city))
+                            (rig-directories
+                             (filter-map
+                              (lambda (rig)
+                                (let ((path (gascity-rig-configuration-path rig)))
+                                  (and (not (toml-unset? path)) path)))
+                              (if (toml-unset? rigs) '() rigs))))
+                       (append
+                        (list
+                         #~(begin
+                             (set! changed? #f)
+                             (ensure-directory #$directory)
+                             ;; site.toml first: the reload a new city.toml
+                             ;; triggers must already see the rig paths, and gc
+                             ;; does not reload for a site.toml change.
+                             (ensure-directory (string-append #$directory "/.gc"))
+                             (install-file (string-append #$directory
+                                                          "/.gc/site.toml")
+                                           #$(gascity-city-site->toml-string city)
+                                           #o600)
+                             (install-file (string-append #$directory "/city.toml")
+                                           #$city-toml #o600)
+                             #$@(if (toml-unset? pack)
+                                    '()
+                                    (list
+                                     #~(install-file
+                                        (string-append #$directory "/pack.toml")
+                                        #$(gascity-pack->toml-string
+                                           pack
+                                           #:inline-agents?
+                                           (not (gascity-pack-agent-files?
+                                                 pack)))
+                                        #o600)))))
+                        (list
+                         #~(let ((removed
+                                  (append
+                                   (converge-root
+                                    #$directory
+                                    (list #$@(map gascity-files-entry->gexp
+                                                  files)))
+                                   #$@(map (lambda (rig-directory)
+                                             #~(converge-root
+                                                #$rig-directory
+                                                (list #$@(map gascity-files-entry->gexp
+                                                              rig-files))))
+                                           rig-directories))))
+                             (remove-dangling-formula-links
+                              (list #$directory #$@rig-directories)
+                              removed)))
+                        (list
+                         #~(update-running-city
+                            #$directory
+                            #$(gascity-city-configuration-install-packs? city)
+                            #$(gascity-city-configuration-soft-reload? city))))))
+                   cities))
+
+             #$(if chown?
+                   #~(begin
+                       ;; Root only touches root-owned paths here.
+                       (define account
+                         (or (getpwnam user)
+                             (fatal "no such user; not activating")))
+
+                       (define uid (passwd:uid account))
+
+                       (define gid
+                         (let ((entry (getgrnam group)))
+                           (if entry
+                               (group:gid entry)
+                               (fatal "no such group ~a; not activating" group))))
+
+                       (define (ensure-root-parents file)
+                         ;; Ensure every ancestor of FILE is a real root-owned
+                         ;; directory nobody else can write, creating missing
+                         ;; ones.
+                         (let loop ((components
+                                     (string-tokenize (dirname file)
+                                                      (char-set-complement
+                                                       (char-set #\/))))
+                                    (directory ""))
+                           (unless (null? components)
+                             (let ((directory (string-append
+                                               directory "/" (car components))))
+                               (match (false-if-exception (lstat directory))
+                                 (#f (mkdir directory #o755))
+                                 (st
+                                  (unless (and (eq? 'directory (stat:type st))
+                                               (zero? (stat:uid st))
+                                               (zero? (logand (stat:perms st)
+                                                              #o022)))
+                                    (fatal "~a is not a root-owned, non-writable \
 directory; refusing to manage ~a as root" directory file))))
-                             (loop (cdr components) directory)))))
+                               (loop (cdr components) directory)))))
 
-                     (define (secure-directory directory owner group mode)
-                       ;; Create DIRECTORY and set its owner and mode without
-                       ;; following a symbolic link.
-                       (ensure-root-parents directory)
-                       (match (false-if-exception (lstat directory))
-                         (#f (mkdir directory mode))
-                         ((= stat:type 'directory) #t)
-                         (st (fatal "~a is a ~a, not a directory; refusing \
+                       (define (secure-directory directory owner group mode)
+                         ;; Create DIRECTORY and set its owner and mode without
+                         ;; following a symbolic link.
+                         (ensure-root-parents directory)
+                         (match (false-if-exception (lstat directory))
+                           (#f (mkdir directory mode))
+                           ((= stat:type 'directory) #t)
+                           (st (fatal "~a is a ~a, not a directory; refusing \
 to touch it" directory (stat:type st))))
-                       (let ((fd (open-fdes directory
-                                            (logior O_RDONLY O_DIRECTORY
-                                                    O_NOFOLLOW O_CLOEXEC))))
-                         (chown fd owner group)
-                         (chmod fd mode)
-                         (close-fdes fd)))
+                         (let ((fd (open-fdes directory
+                                              (logior O_RDONLY O_DIRECTORY
+                                                      O_NOFOLLOW O_CLOEXEC))))
+                           (chown fd owner group)
+                           (chmod fd mode)
+                           (close-fdes fd)))
 
-                     (define (as-service-user thunk)
-                       ;; Run THUNK in a child process as the service user,
-                       ;; without supplementary groups.
-                       (match (primitive-fork)
-                         (0
-                          (catch #t
-                            (lambda ()
-                              (setgroups #())
-                              (setgid gid)
-                              (setuid uid)
-                              (umask #o077)
-                              (setenv "HOME"
-                                      #$(gascity-file-name->gexp
-                                         (gascity-supervisor-home-directory
-                                          config)))
-                              (thunk)
-                              (primitive-exit 0))
-                            (lambda args
-                              (format (current-error-port)
-                                      "gascity[~a]: activation failed: ~s~%"
-                                      user args)
-                              (force-output (current-error-port))
-                              (primitive-exit 1))))
-                         (pid
-                          (match (waitpid pid)
-                            ((_ . status)
-                             (unless (zero? status)
-                               (fatal "activation as the service user \
+                       (define (as-service-user thunk)
+                         ;; Run THUNK in a child process as the service user,
+                         ;; without supplementary groups.
+                         (match (primitive-fork)
+                           (0
+                            (catch #t
+                              (lambda ()
+                                (setgroups #())
+                                (setgid gid)
+                                (setuid uid)
+                                (umask #o077)
+                                (setenv "HOME"
+                                        #$(gascity-file-name->gexp
+                                           (gascity-supervisor-home-directory
+                                            config)))
+                                (thunk)
+                                (primitive-exit 0))
+                              (lambda args
+                                (format (current-error-port)
+                                        "gascity[~a]: activation failed: ~s~%"
+                                        user args)
+                                (force-output (current-error-port))
+                                (primitive-exit 1))))
+                           (pid
+                            (match (waitpid pid)
+                              ((_ . status)
+                               (unless (zero? status)
+                                 (fatal "activation as the service user \
 failed (status ~a)" status)))))))
 
-                     (secure-directory #$state-directory uid gid #o700)
-                     ;; Shepherd opens the supervisor log as root, following
-                     ;; symbolic links, so the service user must not own this.
-                     (secure-directory #$log-directory 0 gid #o750)
-                     ;; Provisioning runs as the service user and appends
-                     ;; to this log.
-                     (let ((fd (open-fdes #$provision-log-file
-                                          (logior O_WRONLY O_CREAT O_APPEND
-                                                  O_NOFOLLOW O_CLOEXEC)
-                                          #o640)))
-                       (chown fd uid gid)
-                       (chmod fd #o640)
-                       (close-fdes fd))
-                     (as-service-user materialize))
-                 #~(begin
-                     (ensure-directory #$state-directory)
-                     (ensure-directory #$log-directory)
-                     (materialize))))))))
+                       (secure-directory #$state-directory uid gid #o700)
+                       ;; Shepherd opens the supervisor log as root, following
+                       ;; symbolic links, so the service user must not own this.
+                       (secure-directory #$log-directory 0 gid #o750)
+                       ;; Provisioning runs as the service user and appends
+                       ;; to this log.
+                       (let ((fd (open-fdes #$provision-log-file
+                                            (logior O_WRONLY O_CREAT O_APPEND
+                                                    O_NOFOLLOW O_CLOEXEC)
+                                            #o640)))
+                         (chown fd uid gid)
+                         (chmod fd #o640)
+                         (close-fdes fd))
+                       (as-service-user materialize))
+                   #~(begin
+                       (ensure-directory #$state-directory)
+                       (ensure-directory #$log-directory)
+                       (materialize)))))))))
 
 (define (gascity-supervisor-provision-program config)
   "Return a Guile program, as a file-like object, that provisions the
