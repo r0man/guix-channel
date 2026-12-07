@@ -79,11 +79,11 @@ distinct ports.
 
 =gc init= of a managed bd store runs Dolt's =init=, which commits a bootstrap
 revision and therefore needs a commit author identity.  Dolt reads it from
-=$DOLT_ROOT_PATH/.dolt/config_global.json= (or =$HOME/.dolt=) and fails at
-genesis when it is absent, so the provision one-shot fails and the supervisor
-never starts.  The root activation (not the one-shot) materializes
-=<state-directory>/.dolt/config_global.json= (=0600=, owned by the service
-user).  What goes into that file is declared with the supervisor's
+=$HOME/.dolt/config_global.json= and fails at genesis when it is absent, so
+the provision one-shot fails and the supervisor never starts.  The activation
+(not the one-shot) materializes that file (=0600=, owned by the service
+user): =<state-directory>/.dolt/config_global.json= for a system instance,
+the user's own =~/.dolt/config_global.json= for a Home instance.  What goes into that file is declared with the supervisor's
 =dolt= field, a =gascity-supervisor-dolt-configuration= record:
 
 | Field | Key in the file | Unset |
@@ -151,13 +151,10 @@ runs in the very moment of a reconfigure can lose its change.  Dolt only
 writes the file for that command and when a SQL server first generates its
 =server_uuid=.
 
-The provision one-shot and the supervisor environment pin =DOLT_ROOT_PATH=
-explicitly to the state directory, which is where the identity file lives; the
-supervisor's =HOME= is =home-directory= (the state directory for a system
-instance, the user's real =$HOME= for a Home instance), so a Home supervisor
-can use the user's own git configuration and credentials without losing the
-service-owned Dolt identity.  This is service configuration, not a Gas City
-TOML key: it is never emitted into =city.toml= or =supervisor.toml=.
+A Home instance therefore shares the user's Dolt identity: with =user-name=
+and =user-email= unset, whatever the user's file already says is kept.  This
+is service configuration, not a Gas City TOML key: it is never emitted into
+=city.toml= or =supervisor.toml=.
 
 ** Multiple cities
 
@@ -326,7 +323,6 @@ account, the directories and the paths.  Its =settings= field owns the
 | =create-account?= | =gascity-supervisor-configuration-create-account?= | declare the user and its groups (system only; default =#t=); see below |
 | =gc-home= | =gascity-supervisor-configuration-gc-home= | =GC_HOME=, with the socket and lock (default =<state-directory>/.gc=) |
 | =state-directory= | =gascity-supervisor-configuration-state-directory= | account home and parent of derived city dirs |
-| =home-directory= | =gascity-supervisor-configuration-home-directory= | the supervisor's =HOME= (default: =state-directory= for the system service, the real =$HOME= for the Home service) |
 | =log-directory= | =gascity-supervisor-configuration-log-directory= | supervisor and provision logs (root-owned for system; see [[*Lifecycle and ownership]]) |
 | =bind= | =gascity-supervisor-configuration-bind= | API bind (default =127.0.0.1=) |
 | =port= | =gascity-supervisor-configuration-port= | API port (required when >1 instance; else 8372) |
@@ -2065,8 +2061,8 @@ share a =gc-home= or a =(bind, port)=, evaluation fails with a =formatted-messag
 #+end_src
 
 The Home defaults: =state-directory= and =log-directory= under
-=$XDG_STATE_HOME/gascity=, =home-directory= to the user's real home and
-=gc-home= under =~/.gc=.  The =user=, =group= and =create-account?= fields
+=$XDG_STATE_HOME/gascity= and =gc-home= under =~/.gc=; =HOME= is the user's
+real home.  The =user=, =group= and =create-account?= fields
 are ignored: a Home environment has no system accounts, and the supervisor
 runs as the user who owns it.
 
@@ -2081,7 +2077,7 @@ the user Shepherd see it (both get it from the Home environment's
 =setup-environment=).
 
 The same runtime file names are available for explicit values, in the
-=gc-home=, =state-directory=, =home-directory=, =log-directory= and
+=gc-home=, =state-directory=, =log-directory= and
 =secrets-file= fields and a city's =directory=: =(gascity-home-file-name
 ".gc-work")= is =~/.gc-work= and =(gascity-state-home-file-name "work")= is
 =$XDG_STATE_HOME/work=, both relative to the account that runs the service.
@@ -2094,8 +2090,8 @@ through).  Values that end up inside a generated file, such as a rig's
 
 Because =HOME= is the real home, the agents see
 that user's own =~/.ssh=, =~/.config/gh=, =~/.gitconfig= and (unless
-=git-config= overrides it) =~/.config/git/config=; a system instance keeps the
-isolated state-directory home unless =home-directory= says otherwise.  Adding a system
+=git-config= overrides it) =~/.config/git/config=; a system instance's home
+is its state directory.  Adding a system
 =gascity-service-type= configuration to a Home environment maps to
 =home-gascity-service-type= via
 =define-service-type-mapping=.
@@ -2417,7 +2413,7 @@ unprivileged container lacks, but the container user owns the node, so the
 wrapper =chmod=s =/dev/pts/ptmx= to =0666=.
 
 The agent CLIs' state needs no workaround: the Home service runs the
-supervisor with the user's real =$HOME= (see =home-directory=), so the shared
+supervisor with the user's real =$HOME=, so the shared
 =~/.claude=, =~/.claude.json= and =~/.pi= are read where the CLIs expect them.
 
 ** What the container shares
@@ -3108,7 +3104,9 @@ Shepherd starts the supervisor with the environment the service builds and
 nothing else.  The activation, the one-shot and the supervisor (and so every
 agent) get the same one:
 
-- =HOME= (=home-directory=), and =USER= and =LOGNAME= naming the account the
+- =HOME=, the home of the account (the state directory for the system
+  service, the user's own home for the Home service), and =USER= and
+  =LOGNAME= naming the account the
   instance runs as: its =user= for the system service, the user who owns the
   Home environment for the Home service (looked up from the uid when the
   supervisor and the one-shot start, so it is right whoever built the home;
@@ -3116,12 +3114,6 @@ agent) get the same one:
   git falls back to them for an identity, and Claude Code and other tools read
   them;
 - =PATH=, see [[#supervisor-path]];
-- =TMPDIR= pointing at =<state-directory>/tmp= (=0700=; the activation
-  creates it and prunes what is older than a week, and the one-shot creates
-  it too should it be gone), so agent temporary files never land in the
-  shared =/tmp=;
-- =GIT_TERMINAL_PROMPT=0=, so a git that wants a password fails instead of
-  hanging a session;
 - =SSL_CERT_FILE=, =SSL_CERT_DIR= and =GIT_SSL_CAINFO=: the values Shepherd
   itself runs with, otherwise =/etc/ssl/certs= when it exists;
 - =GIT_CONFIG_GLOBAL= when =git-config= is set;
@@ -3129,12 +3121,12 @@ agent) get the same one:
   =preserve-sessions-on-stop?= is =#t= (see [[#supervisor-stop]]);
 - your =environment-variables=, last.  An entry replaces the service's own
   variable of the same name, so no name is ever set twice.  That is allowed
-  for the variables no field decides: =USER=, =LOGNAME=,
-  =GIT_TERMINAL_PROMPT=, the CA bundle variables and =GUIX_LOCPATH=.  The
-  others are rejected when the configuration is evaluated, with the field to
-  set instead: =HOME= (=home-directory=), =GC_HOME= and =XDG_RUNTIME_DIR=
-  (=gc-home=; the supervisor runs without =XDG_RUNTIME_DIR=),
-  =DOLT_ROOT_PATH= and =TMPDIR= (=state-directory=), =PATH=
+  for the variables no field decides: =USER=, =LOGNAME= and the CA bundle
+  variables, and for any the service leaves alone, such as =TMPDIR= or
+  =DOLT_ROOT_PATH=.  The others are rejected when the configuration is
+  evaluated, with the field to set instead: =HOME= (=state-directory=, for
+  the system service), =GC_HOME= and =XDG_RUNTIME_DIR= (=gc-home=; the
+  supervisor runs without =XDG_RUNTIME_DIR=), =PATH=
   (=packages=, =path-directories=), =GIT_CONFIG_GLOBAL= (=git-config=) and
   =GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL= (=preserve-sessions-on-stop?=,
   which also decides how =herd stop= stops the supervisor) -- the
@@ -3374,7 +3366,7 @@ registry or supervisor settings changed; a =port=/=bind= change restarts it
 instead.  All of this is non-fatal, and none of it touches the network unless
 =install-packs?= asks for an import install.
 
-** Logs and the private TMPDIR
+** Logs
 
 Each instance writes =supervisor.log= (or =supervisor-<id>.log=) and
 =supervisor-<id>-provision.log= below its =log-directory=.  The supervisor
@@ -3393,11 +3385,6 @@ not own them, ==gc= does):
           (expiry (* 14 24 60 60))))
 #+end_src
 
-The private =TMPDIR= of an instance is =<state-directory>/tmp= (=0700=,
-owned by the service user), so agent temporaries never land in the shared
-=/tmp=.  The activation prunes what has been sitting there for more than a
-week on every reconfigure and boot; anything younger is left alone.
-
 * Adopting the service on a box with an existing city
 :PROPERTIES:
 :CUSTOM_ID: adopting
@@ -3415,7 +3402,8 @@ initialized.  What changes, and what to look at first:
   reconfigure.  Each change to a generated file of a running city costs an
   import check (and an install on drift, which needs the network) and a soft
   reload; done together it happens once.
-- *The Dolt identity file.*  Look at =<state-directory>/.dolt/config_global.json=:
+- *The Dolt identity file.*  Look at =$HOME/.dolt/config_global.json= of the
+  service account (=<state-directory>/.dolt/config_global.json=):
   is it a JSON object, is it a regular file, which =user.name= / =user.email=
   does it hold?  Then decide ([[#dolt-identity]]):
   - leave =user-name= and =user-email= of =dolt= unset to keep what the file

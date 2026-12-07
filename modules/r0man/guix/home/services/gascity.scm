@@ -15,7 +15,6 @@
   #:use-module (srfi srfi-1)
   #:export (home-gascity-service-type
             home-gascity-state-directory
-            home-gascity-home-directory
             home-gascity-log-directory
             home-gascity-gc-home
             home-gascity-supervisor-configuration
@@ -36,14 +35,6 @@
 name: $XDG_STATE_HOME/gascity, or ~/.local/state/gascity."
   (gascity-state-home-file-name "gascity"))
 
-(define (home-gascity-home-directory)
-  "Return the HOME of the Home Gas City service, a runtime file name: the
-home directory of the user who runs the Home environment, so a user-level
-supervisor sees that user's own tools, git configuration and SSH/GitHub
-credentials.  An explicit `home-directory' on the supervisor configuration
-overrides it."
-  (gascity-home-file-name))
-
 (define (home-gascity-log-directory)
   "Return the log directory of the Home Gas City service: the state
 directory."
@@ -63,17 +54,15 @@ user supervisor."
 (define (home-gascity-supervisor-configuration config)
   "Return the <gascity-supervisor-configuration> CONFIG with the Home path
 defaults filled in: `state-directory' and `log-directory' default to
-$XDG_STATE_HOME/gascity, `home-directory' to the user's home and `gc-home' to
-~/.gc.  The `group' and `create-account?' fields are ignored, since a Home
+$XDG_STATE_HOME/gascity and `gc-home' to ~/.gc.  The supervisor's HOME is
+the user's own home, so it sees that user's git configuration, Dolt identity
+and credentials.  The `group' and `create-account?' fields are ignored, since a Home
 environment has no system accounts."
   (gascity-supervisor-configuration
    (inherit config)
    (state-directory
     (let ((directory (gascity-supervisor-configuration-state-directory config)))
       (if (toml-unset? directory) (home-gascity-state-directory) directory)))
-   (home-directory
-    (let ((directory (gascity-supervisor-configuration-home-directory config)))
-      (if (toml-unset? directory) (home-gascity-home-directory) directory)))
    (log-directory
     (let ((directory (gascity-supervisor-configuration-log-directory config)))
       (if (toml-unset? directory) (home-gascity-log-directory) directory)))

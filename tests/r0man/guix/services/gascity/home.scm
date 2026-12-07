@@ -71,8 +71,15 @@ structure holding them, with every nested gexp and program file expanded."
                                      #:placeholder #f
                                      #:expand-program-files? #t)))
 
+(define (as-home config)
+  "Return CONFIG with the Home defaults filled in and running as the current
+user, as `home-gascity-supervisor-configurations' leaves it."
+  (gascity-supervisor-configuration
+   (inherit (home-gascity-supervisor-configuration config))
+   (user 'current)))
+
 (define (default-config)
-  (home-gascity-supervisor-configuration (gascity-supervisor-configuration)))
+  (as-home (gascity-supervisor-configuration)))
 
 (test-equal "the home defaults are runtime file names"
   '("$XDG_STATE_HOME/gascity" "$XDG_STATE_HOME/gascity" "~" "~/.gc")
@@ -114,19 +121,16 @@ structure holding them, with every nested gexp and program file expanded."
 
 (test-equal "derived paths stay runtime file names"
   '("$XDG_STATE_HOME/gascity/swarm"
-    "$XDG_STATE_HOME/gascity/tmp"
-    "$XDG_STATE_HOME/gascity/.dolt/config_global.json"
+    "~/.dolt/config_global.json"
     "~/.gc/secrets.env"
     "~/.gc/.gascity-provision-stamp")
-  (let* ((config (home-gascity-supervisor-configuration
+  (let* ((config (as-home
                   (gascity-supervisor-configuration
                    (cities (list (gascity-city-configuration
                                   (name "swarm")))))))
          (city (car (gascity-supervisor-configuration-cities config))))
     (map key
          (list (gascity-city-directory config city)
-               ((@@ (r0man guix services gascity)
-                    gascity-supervisor-tmp-directory) config)
                (gascity-supervisor-dolt-config-file config)
                (gascity-supervisor-secrets-file config)
                (gascity-supervisor-provision-stamp-file config)))))
@@ -144,16 +148,14 @@ structure holding them, with every nested gexp and program file expanded."
                   (car (gascity-supervisor-configuration-cities config))))))))
 
 (test-equal "explicit paths are not overridden by the home defaults"
-  '("/scratch/state" "/scratch/log" "/scratch/home" "/scratch/gc")
+  '("/scratch/state" "/scratch/log" "/scratch/gc")
   (let ((config (home-gascity-supervisor-configuration
                  (gascity-supervisor-configuration
                   (state-directory "/scratch/state")
                   (log-directory "/scratch/log")
-                  (home-directory "/scratch/home")
                   (gc-home "/scratch/gc")))))
     (list (gascity-supervisor-state-directory config)
           (gascity-supervisor-log-directory config)
-          (gascity-supervisor-home-directory config)
           (gascity-supervisor-gc-home config))))
 
 (test-equal "explicit runtime file names are accepted"
@@ -424,7 +426,6 @@ structure holding them, with every nested gexp and program file expanded."
    (id id)
    (port port)
    (state-directory state-directory)
-   (home-directory state-directory)
    (gc-home (string-append state-directory "/.gc"))
    (log-directory (string-append directory "/log"))))
 

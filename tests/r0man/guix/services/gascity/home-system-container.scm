@@ -283,8 +283,9 @@ home path"))
                                      name actual expected)))))
                 `(("HOME" . ,home)
                   ("GC_HOME" . ,gc-home)
-                  ("DOLT_ROOT_PATH" . ,state-directory)
-                  ("TMPDIR" . ,(string-append state-directory "/tmp"))
+                  ;; Not set: Dolt and the agents use HOME and /tmp.
+                  ("DOLT_ROOT_PATH" . #f)
+                  ("TMPDIR" . #f)
                   ("USER" . ,user)
                   ("LOGNAME" . ,user)))
 

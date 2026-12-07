@@ -58,7 +58,6 @@
             gascity-supervisor-configuration-create-account?
             gascity-supervisor-configuration-gc-home
             gascity-supervisor-configuration-state-directory
-            gascity-supervisor-configuration-home-directory
             gascity-supervisor-configuration-log-directory
             gascity-supervisor-configuration-bind
             gascity-supervisor-configuration-port
@@ -261,10 +260,6 @@ socket and lock.  Unset: `.gc' below the state directory.")
    anything
    "The home of the account and the parent of the city directories that are
 not given one.  Unset: \"/var/lib/gascity\".")
-  (home-directory
-   anything
-   "HOME of the supervisor and its agents.  Unset: the state directory for
-the system service, the user's own home for the Home service.")
   (log-directory
    anything
    "Where the supervisor and provision logs go.  Unset:
