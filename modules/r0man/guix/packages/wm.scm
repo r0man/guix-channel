@@ -1,6 +1,7 @@
 (define-module (r0man guix packages wm)
   #:use-module (gnu packages bash)
   #:use-module (gnu packages freedesktop)
+  #:use-module (gnu packages glib)
   #:use-module (gnu packages gnome)
   #:use-module (gnu packages gtk)
   #:use-module (gnu packages guile)
@@ -36,13 +37,19 @@
         #:phases
         #~(modify-phases %standard-phases
             (delete 'configure)
-            (add-after 'install 'patch-desktop-file
+            (add-after 'install 'patch-session-launcher
               (lambda* (#:key inputs #:allow-other-keys)
+                (substitute* (string-append #$output "/bin/gliver-run")
+                  (("dbus-run-session --")
+                   (string-append
+                    (search-input-file inputs "/bin/dbus-run-session") " --"))
+                  (("river -c gliver")
+                   (string-append (search-input-file inputs "/bin/river")
+                                  " -c " #$output "/bin/gliver")))
                 (substitute* (string-append #$output "/share/wayland-sessions"
                                             "/gliver.desktop")
-                  (("Exec=river -c gliver")
-                   (string-append "Exec=" (search-input-file inputs "/bin/river")
-                                  " -c " #$output "/bin/gliver")))))
+                  (("Exec=gliver-run")
+                   (string-append "Exec=" #$output "/bin/gliver-run")))))
             (add-after 'install 'wrap-programs
               (lambda _
                 (let ((load-path
@@ -61,6 +68,7 @@
                    '("gliver" "gliver-repl"))))))))
       (native-inputs (list pkg-config))
       (inputs (list bash-minimal
+                    dbus
                     guile-3.0-latest
                     guile-cairo
                     librsvg
