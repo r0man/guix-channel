@@ -15,65 +15,67 @@
   #:use-module (guix packages))
 
 (define-public gliver
-  (package
-    (name "gliver")
-    (version "0.0.5")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://codeberg.org/ebeem/gliver.git")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name name version))
-       (sha256
-        (base32 "1n1330amgrp18ghgm9r7gavyqz1n945appr21bnq0bg1bpf0yxn1"))))
-    (build-system gnu-build-system)
-    (arguments
-     (list
-      #:make-flags #~(list (string-append "PREFIX=" #$output))
-      #:phases
-      #~(modify-phases %standard-phases
-          (delete 'configure)
-          (add-after 'install 'patch-desktop-file
-            (lambda* (#:key inputs #:allow-other-keys)
-              (substitute* (string-append #$output "/share/wayland-sessions"
-                                          "/gliver.desktop")
-                (("Exec=river -c gliver")
-                 (string-append "Exec=" (search-input-file inputs "/bin/river")
-                                " -c " #$output "/bin/gliver")))))
-          (add-after 'install 'wrap-programs
-            (lambda _
-              (let ((load-path
-                     (list (string-append #$output "/share/guile/site/3.0")
-                           (string-append #$(this-package-input "guile-cairo")
-                                          "/share/guile/site/3.0")))
-                    (compiled-path
-                     (list (string-append #$output "/lib/guile/3.0/site-ccache")
-                           (string-append #$(this-package-input "guile-cairo")
-                                          "/lib/guile/3.0/site-ccache"))))
-                (for-each
-                 (lambda (program)
-                   (wrap-program (string-append #$output "/bin/" program)
-                     `("GUILE_LOAD_PATH" prefix ,load-path)
-                     `("GUILE_LOAD_COMPILED_PATH" prefix ,compiled-path)))
-                 '("gliver" "gliver-repl"))))))))
-    (native-inputs (list pkg-config))
-    (inputs (list bash-minimal
-                  guile-3.0-latest
-                  guile-cairo
-                  librsvg
-                  libxkbcommon
-                  pango
-                  river
-                  wayland
-                  wayland-protocols))
-    (home-page "https://codeberg.org/ebeem/gliver")
-    (synopsis "Guile Scheme Wayland window manager based on River")
-    (description
-     "Gliver is a keyboard-driven, manually tiling window manager for River
+  (let ((commit "aa652715a9f46a8a716c660f45523e419e5bb512")
+        (revision "0"))
+    (package
+      (name "gliver")
+      (version (git-version "0.0.6" revision commit))
+      (source
+       (origin
+         (method git-fetch)
+         (uri (git-reference
+               (url "https://codeberg.org/ebeem/gliver.git")
+               (commit commit)))
+         (file-name (git-file-name name version))
+         (sha256
+          (base32 "1lhkzfhf0z60pyd6pir0dxj9zpv7p4indz3zil93qlb9z8vp6wmn"))))
+      (build-system gnu-build-system)
+      (arguments
+       (list
+        #:make-flags #~(list (string-append "PREFIX=" #$output))
+        #:phases
+        #~(modify-phases %standard-phases
+            (delete 'configure)
+            (add-after 'install 'patch-desktop-file
+              (lambda* (#:key inputs #:allow-other-keys)
+                (substitute* (string-append #$output "/share/wayland-sessions"
+                                            "/gliver.desktop")
+                  (("Exec=river -c gliver")
+                   (string-append "Exec=" (search-input-file inputs "/bin/river")
+                                  " -c " #$output "/bin/gliver")))))
+            (add-after 'install 'wrap-programs
+              (lambda _
+                (let ((load-path
+                       (list (string-append #$output "/share/guile/site/3.0")
+                             (string-append #$(this-package-input "guile-cairo")
+                                            "/share/guile/site/3.0")))
+                      (compiled-path
+                       (list (string-append #$output "/lib/guile/3.0/site-ccache")
+                             (string-append #$(this-package-input "guile-cairo")
+                                            "/lib/guile/3.0/site-ccache"))))
+                  (for-each
+                   (lambda (program)
+                     (wrap-program (string-append #$output "/bin/" program)
+                       `("GUILE_LOAD_PATH" prefix ,load-path)
+                       `("GUILE_LOAD_COMPILED_PATH" prefix ,compiled-path)))
+                   '("gliver" "gliver-repl"))))))))
+      (native-inputs (list pkg-config))
+      (inputs (list bash-minimal
+                    guile-3.0-latest
+                    guile-cairo
+                    librsvg
+                    libxkbcommon
+                    pango
+                    river
+                    wayland
+                    wayland-protocols))
+      (home-page "https://codeberg.org/ebeem/gliver")
+      (synopsis "Guile Scheme Wayland window manager based on River")
+      (description
+       "Gliver is a keyboard-driven, manually tiling window manager for River
 written in Guile Scheme.  It attempts to be highly customizable while relying
 entirely on the keyboard for input.")
-    (license license:gpl3+)))
+      (license license:gpl3+))))
 
 (define-public stumpwm-next
   (let ((commit "20d839f2ddfdfd25a8460152bc5dc45a9354e773")
