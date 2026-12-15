@@ -452,25 +452,27 @@ protobuf payloads.")
 
 ;; OpenTelemetry packages required by Gas City 1.5.1 and later.  Upstream
 ;; moved to otel 1.45.0 / log 0.21.0, where the log module's value and
-;; attribute types are aliases of go.opentelemetry.io/otel/attribute.  The
+;; attribute types are aliases of go.opentelemetry.io/otel/attribute, and
+;; Gas City 1.5.2 moved to otel 1.47.0, where the log API and SDK became
+;; stable and otel.GetLoggerProvider/SetLoggerProvider were added.  The
 ;; 1.42.0 packages above keep the older, distinct log value types still used
 ;; by beads, so the newer line is kept as a separate "-next" variant.
-(define otel-source/1.45
+(define otel-source/1.47
   (origin
     (method git-fetch)
     (uri (git-reference
           (url "https://github.com/open-telemetry/opentelemetry-go")
-          (commit "93a693edeed0e07ce5ebd1dfe67af42d1e2055d8")))
-    (file-name "opentelemetry-go-1.45.0-checkout")
+          (commit "66cfc9520e205b7d450183532772401bc2b6674c")))
+    (file-name "opentelemetry-go-1.47.0-checkout")
     (sha256
-     (base32 "0nhv8fcjjs1qlvghifih9d9d4gx6fc4hzvfz6gz0nq70qs5ajl8c"))))
+     (base32 "1n848chcfk3nkzg6ahpgjnaf346mfjc518wlsb8x5hwn301ycqv4"))))
 
 (define-public go-go-opentelemetry-io-otel-next
   (package
     (inherit go-go-opentelemetry-io-otel)
     (name "go-go-opentelemetry-io-otel-next")
-    (version "1.45.0")
-    (source otel-source/1.45)))
+    (version "1.47.0")
+    (source otel-source/1.47)))
 
 (define-public go-github-com-anthropics-anthropic-sdk-go
   (let ((base (@ (gnu packages golang-web)

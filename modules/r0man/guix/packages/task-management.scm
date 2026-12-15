@@ -41,7 +41,7 @@
                         go-github-com-charmbracelet-x-term
                         go-github-com-charmbracelet-x-windows))
   #:use-module ((gnu packages base)
-                #:select (coreutils grep))
+                #:select (coreutils-minimal grep))
   #:use-module ((gnu packages bash)
                 #:select (bash-minimal))
   #:use-module (gnu packages icu4c)
@@ -610,7 +610,7 @@ per-city state.")
 (define-public gascity
   (package
     (name "gascity")
-    (version "1.5.1")
+    (version "1.5.2")
     (source
      (origin
        (method git-fetch)
@@ -619,7 +619,7 @@ per-city state.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1kl85q3cd14wbq57pln6szv42nwn7z0zjnjd6216va3sdcf29wv6"))))
+        (base32 "0x6p78xbwbiknnzh0bnwk6w1nhykfwyrh3jdfcycdrndy6k9xyv4"))))
     (build-system go-build-system)
     (arguments
      (list
@@ -634,11 +634,11 @@ per-city state.")
       ;; but go:embed refuses symlinked files.  The standard 'fix-embed-files
       ;; phase materialises every symlink whose base name matches one of these
       ;; patterns (recursively under src/), which covers:
-      ;;   - dolt doltdb        //go:embed AGENT.md          (.md)
-      ;;   - go-mysql-server    //go:embed *_Weights.bin     (.bin)
-      ;;   - beads migrations   //go:embed migrations/*.up.sql (.sql)
-      ;;   - gascity-packs      //go:embed all:gastown all:gascity
-      ;;                        (.md .toml .sh .py .yaml .txt .tmpl .json)
+      ;; - dolt doltdb        //go:embed AGENT.md          (.md)
+      ;; - go-mysql-server    //go:embed *_Weights.bin     (.bin)
+      ;; - beads migrations   //go:embed migrations/*.up.sql (.sql)
+      ;; - gascity-packs      //go:embed all:gastown all:gascity
+      ;; (.md .toml .sh .py .yaml .txt .tmpl .json)
       #:embed-files
       #~(list ".*\\.md"
               ".*\\.bin"
@@ -709,71 +709,72 @@ per-city state.")
                 (mkdir-p (dirname dst))
                 (copy-recursively src dst)))))))
     (native-inputs (list icu4c
-                    go-github-com-burntsushi-toml
-                    go-github-com-cespare-xxhash-v2
-                    go-github-com-danielgtaylor-huma-v2
-                    go-github-com-dolthub-dolt-go-v2
-                    go-github-com-dolthub-driver-v2
-                    ;; Transitive dolt CLI dependencies needed for compilation
-                    ;; of the full dolt source tree (pulled in via the beads
-                    ;; native Dolt store).
-                    go-github-com-abiosoft-readline
-                    go-github-com-andreyvit-diff
-                    go-github-com-dolthub-ishell
-                    go-github-com-flynn-archive-go-shlex
-                    go-github-com-google-go-github-v57
-                    go-github-com-google-shlex
-                    go-github-com-pkg-profile
-                    go-github-com-skratchdot-open-golang
-                    go-github-com-tealeg-xlsx
-                    go-github-com-fsnotify-fsnotify
-                    go-github-com-gastownhall-gascity-packs
-                    go-github-com-go-jose-go-jose-v4
-                    go-github-com-go-logr-stdr
-                    go-github-com-go-sql-driver-mysql
-                    go-github-com-golang-jwt-jwt-v5
-                    go-github-com-google-uuid
-                    go-github-com-gorilla-websocket
-                    go-github-com-invopop-jsonschema
-                    go-github-com-masterminds-semver-v3
-                    go-github-com-oapi-codegen-runtime
-                    go-github-com-rogpeppe-go-internal
-                    go-github-com-shirou-gopsutil-v4/fixed
-                    go-github-com-spf13-cobra
-                    go-github-com-spf13-pflag
-                    go-github-com-steveyegge-beads-next
-                    go-github-com-stretchr-testify
-                    go-go-opentelemetry-io-auto-sdk
-                    ;; 1.5.1 moved to otel 1.45.0 / log 0.21.0, where the log
-                    ;; module's value types are aliases of the attribute
-                    ;; package.  The 1.42.0 packages keep the older, distinct
-                    ;; log value types used by beads.
-                    go-go-opentelemetry-io-otel-next
-                    go-go-opentelemetry-io-proto-otlp
-                    go-github-com-cenkalti-backoff-v4
-                    go-github-com-cenkalti-backoff-v5
-                    go-golang-org-x-mod
-                    go-golang-org-x-sync
-                    go-golang-org-x-sys
-                    go-golang-org-x-term
-                    go-golang-org-x-text
-                    go-golang-org-x-time
-                    go-google-golang-org-grpc
-                    go-gopkg-in-yaml-v3
-                    go-modernc-org-sqlite
-                    go-k8s-io-api
-                    go-k8s-io-apimachinery
-                    go-k8s-io-client-go
-                    go-pgregory-net-rapid))
+                         go-github-com-burntsushi-toml
+                         go-github-com-cespare-xxhash-v2
+                         go-github-com-danielgtaylor-huma-v2
+                         go-github-com-dolthub-dolt-go-v2
+                         go-github-com-dolthub-driver-v2
+                         ;; Transitive dolt CLI dependencies needed for compilation
+                         ;; of the full dolt source tree (pulled in via the beads
+                         ;; native Dolt store).
+                         go-github-com-abiosoft-readline
+                         go-github-com-andreyvit-diff
+                         go-github-com-dolthub-ishell
+                         go-github-com-flynn-archive-go-shlex
+                         go-github-com-google-go-github-v57
+                         go-github-com-google-shlex
+                         go-github-com-pkg-profile
+                         go-github-com-skratchdot-open-golang
+                         go-github-com-tealeg-xlsx
+                         go-github-com-fsnotify-fsnotify
+                         go-github-com-gastownhall-gascity-packs
+                         go-github-com-go-jose-go-jose-v4
+                         go-github-com-go-logr-stdr
+                         go-github-com-go-sql-driver-mysql
+                         go-github-com-golang-jwt-jwt-v5
+                         go-github-com-google-uuid
+                         go-github-com-gorilla-websocket
+                         go-github-com-invopop-jsonschema
+                         go-github-com-masterminds-semver-v3
+                         go-github-com-oapi-codegen-runtime
+                         go-github-com-rogpeppe-go-internal
+                         go-github-com-shirou-gopsutil-v4/fixed
+                         go-github-com-spf13-cobra
+                         go-github-com-spf13-pflag
+                         go-github-com-steveyegge-beads-next
+                         go-github-com-stretchr-testify
+                         go-go-opentelemetry-io-auto-sdk
+                         ;; 1.5.1 moved to otel 1.45.0 / log 0.21.0 and 1.5.2
+                         ;; moved to otel 1.47.0, where the log module's value
+                         ;; types are aliases of the attribute package.  The
+                         ;; 1.42.0 packages keep the older, distinct log value
+                         ;; types used by beads.
+                         go-go-opentelemetry-io-otel-next
+                         go-go-opentelemetry-io-proto-otlp
+                         go-github-com-cenkalti-backoff-v4
+                         go-github-com-cenkalti-backoff-v5
+                         go-golang-org-x-mod
+                         go-golang-org-x-sync
+                         go-golang-org-x-sys
+                         go-golang-org-x-term
+                         go-golang-org-x-text
+                         go-golang-org-x-time
+                         go-google-golang-org-grpc
+                         go-gopkg-in-yaml-v3
+                         go-modernc-org-sqlite
+                         go-k8s-io-api
+                         go-k8s-io-apimachinery
+                         go-k8s-io-client-go
+                         go-pgregory-net-rapid))
     ;; The gate PATH of a Gas City convergence check is rebuilt from the
     ;; directories of bd/gc/dolt/jq plus /usr/local/bin:/usr/bin:/bin (empty
     ;; on Guix System), so every tool a bundled check script looks up on PATH
-    ;; must live in the same profile as gc itself: coreutils and grep cover
-    ;; tr/dirname/mktemp/grep, and python-for-gascity is a python3 whose
+    ;; must live in the same profile as gc itself: coreutils-minimal and grep
+    ;; cover tr/dirname/mktemp/grep, and python-for-gascity is a python3 whose
     ;; baked-in GUIX_PYTHONPATH makes `import yaml` work under the gate's
     ;; env whitelist.
     (propagated-inputs (list beads
-                             coreutils
+                             coreutils-minimal
                              dolt
                              grep
                              jq
