@@ -1069,37 +1069,64 @@ AI assistants to interact with Dolt version-controlled SQL databases.")
        (prepend go-github-com-dolthub-vitess-for-dolt-next)))))
 
 
+(define %dolt-source-2.4.2
+  (origin
+    (method git-fetch)
+    (uri (git-reference
+          (url "https://github.com/dolthub/dolt")
+          (commit "v2.4.2")))
+    (file-name (git-file-name "dolt" "2.4.2"))
+    (sha256
+     (base32 "1p6zmffv2ip7hs95ryxrhya7nvd5r5mp6rx3mmjxydvv0n7nzxg3"))
+    (modules '((guix build utils)))
+    (snippet
+     ;; Replace google.golang.org/grpc/experimental/credentials
+     ;; (not available in grpc v1.69.2) with standard credentials.NewTLS
+     '(begin
+        (substitute* "go/libraries/doltcore/env/grpc_dial_provider.go"
+          (("\texpcreds \"google.golang.org/grpc/experimental/credentials\"\n")
+           "")
+          (("expcreds\\.NewTLSWithALPNDisabled")
+           "credentials.NewTLS"))
+        (substitute* "go/libraries/doltcore/sqle/cluster/controller.go"
+          (("\texpcreds \"google.golang.org/grpc/experimental/credentials\"\n")
+           "")
+          (("expcreds\\.NewTLSWithALPNDisabled")
+           "credentials.NewTLS"))))))
+
+(define %dolt-source-2.6.1
+  (origin
+    (method git-fetch)
+    (uri (git-reference
+          (url "https://github.com/dolthub/dolt")
+          (commit "v2.6.1")))
+    (file-name (git-file-name "dolt" "2.6.1"))
+    (sha256
+     (base32 "08169czk2rd444vfjfp1da0x559yvsgpajzxx9i25q3s70jihsh8"))
+    (modules '((guix build utils)))
+    (snippet
+     '(begin
+        (substitute* "go/libraries/doltcore/env/grpc_dial_provider.go"
+          (("\texpcreds \"google.golang.org/grpc/experimental/credentials\"\n")
+           "")
+          (("expcreds\\.NewTLSWithALPNDisabled")
+           "credentials.NewTLS"))
+        (substitute* "go/libraries/doltcore/sqle/cluster/controller.go"
+          (("\texpcreds \"google.golang.org/grpc/experimental/credentials\"\n")
+           "")
+          (("expcreds\\.NewTLSWithALPNDisabled")
+           "credentials.NewTLS"))))))
+
 (define-public dolt
   (package
     (inherit go-github-com-dolthub-dolt-go)
     (name "dolt")
     ;; Decoupled from go-github-com-dolthub-dolt-go (pinned at 1.88.1 for
-    ;; beads): the standalone CLI tracks the dolt v2 release line.
-    (version "2.4.2")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://github.com/dolthub/dolt")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name "dolt" version))
-       (sha256
-        (base32 "1p6zmffv2ip7hs95ryxrhya7nvd5r5mp6rx3mmjxydvv0n7nzxg3"))
-       (modules '((guix build utils)))
-       (snippet
-        ;; Replace google.golang.org/grpc/experimental/credentials
-        ;; (not available in grpc v1.69.2) with standard credentials.NewTLS
-        '(begin
-           (substitute* "go/libraries/doltcore/env/grpc_dial_provider.go"
-             (("\texpcreds \"google.golang.org/grpc/experimental/credentials\"\n")
-              "")
-             (("expcreds\\.NewTLSWithALPNDisabled")
-              "credentials.NewTLS"))
-           (substitute* "go/libraries/doltcore/sqle/cluster/controller.go"
-             (("\texpcreds \"google.golang.org/grpc/experimental/credentials\"\n")
-              "")
-             (("expcreds\\.NewTLSWithALPNDisabled")
-              "credentials.NewTLS"))))))
+    ;; beads): the standalone CLI tracks the dolt v2 release line.  bd 1.4
+    ;; requires Dolt 2.6.0 or newer, and the stable CLI now carries the 2.6
+    ;; line (previously kept as dolt-next for gascity-next).
+    (version "2.6.1")
+    (source %dolt-source-2.6.1)
     (build-system go-build-system)
     (arguments
      (list
@@ -1153,9 +1180,9 @@ AI assistants to interact with Dolt version-controlled SQL databases.")
                     go-github-com-dolthub-eventsapi-schema
                     go-github-com-dolthub-flatbuffers
                     go-github-com-dolthub-file-locks
-                    go-github-com-dolthub-go-mysql-server-for-dolt
+                    go-github-com-dolthub-go-mysql-server-for-dolt-next
                     go-github-com-dolthub-gozstd
-                    go-github-com-dolthub-vitess-for-dolt
+                    go-github-com-dolthub-vitess-for-dolt-next
                     go-github-com-dustin-go-humanize
                     go-github-com-edsrzf-mmap-go
                     go-github-com-esote-minmaxheap
@@ -1236,57 +1263,23 @@ a CLI for managing versioned databases with full MySQL compatibility.")
     (license license:asl2.0)))
 
 
-(define-public dolt-next
-  ;; Tracks the dolt release line required by gascity-next.  The stable
-  ;; dolt package above stays at 2.4.2 because dolt-go-v2, which beads
-  ;; links against, shares its source tree.
-  (package
-    (inherit dolt)
-    (name "dolt-next")
-    (version "2.6.1")
-    (source
-     (origin
-       (method git-fetch)
-       (uri (git-reference
-             (url "https://github.com/dolthub/dolt")
-             (commit (string-append "v" version))))
-       (file-name (git-file-name "dolt" version))
-       (sha256
-        (base32 "08169czk2rd444vfjfp1da0x559yvsgpajzxx9i25q3s70jihsh8"))
-       (modules '((guix build utils)))
-       (snippet
-        '(begin
-           (substitute* "go/libraries/doltcore/env/grpc_dial_provider.go"
-             (("\texpcreds \"google.golang.org/grpc/experimental/credentials\"\n")
-              "")
-             (("expcreds\\.NewTLSWithALPNDisabled")
-              "credentials.NewTLS"))
-           (substitute* "go/libraries/doltcore/sqle/cluster/controller.go"
-             (("\texpcreds \"google.golang.org/grpc/experimental/credentials\"\n")
-              "")
-             (("expcreds\\.NewTLSWithALPNDisabled")
-              "credentials.NewTLS"))))))
-    (arguments
-     (substitute-keyword-arguments (package-arguments dolt)
-       ((#:go go-version #t) go-1.26)))
-    (native-inputs
-     (modify-inputs (package-native-inputs dolt)
-       (delete "go-github-com-dolthub-go-mysql-server-for-dolt"
-               "go-github-com-dolthub-vitess-for-dolt")
-       (prepend go-github-com-dolthub-go-mysql-server-for-dolt-next
-                go-github-com-dolthub-vitess-for-dolt-next)))))
-
+;; The stable dolt package above now tracks 2.6.x (bd 1.4 requires Dolt
+;; 2.6.0+); keep the old name as an alias for any configuration that still
+;; refers to it.
+(define-public dolt-next dolt)
 
 (define-public go-github-com-dolthub-dolt-go-v2
   ;; Library variant of the dolt v2 release line, needed by
-  ;; go-github-com-dolthub-driver-v2 and beads.  Kept separate from
+  ;; go-github-com-dolthub-driver-v2 and beads 1.3.x.  Kept separate from
   ;; go-github-com-dolthub-dolt-go (pinned at 1.88.1), which is still used
-  ;; by go-github-com-steveyegge-beads and gastown-next.
+  ;; by go-github-com-steveyegge-beads and gastown-next.  Gas City 1.5.2
+  ;; and its beads 1.3.2 library stay on the 2.4.2 source; beads 1.4 (bd)
+  ;; uses the -next variant below with the dolt 2.6 source.
   (package
     (inherit go-github-com-dolthub-dolt-go)
     (name "go-github-com-dolthub-dolt-go-v2")
-    (version (package-version dolt))
-    (source (package-source dolt))
+    (version "2.4.2")
+    (source %dolt-source-2.4.2)
     (propagated-inputs
      (modify-inputs (package-propagated-inputs go-github-com-dolthub-dolt-go)
        (delete "go-github-com-dolthub-fslock"
@@ -1295,6 +1288,20 @@ a CLI for managing versioned databases with full MySQL compatibility.")
        (prepend go-github-com-dolthub-file-locks
                 go-github-com-dolthub-go-mysql-server-for-dolt
                 go-github-com-dolthub-vitess-for-dolt)))))
+
+(define-public go-github-com-dolthub-dolt-go-v2-next
+  ;; Library variant of the dolt 2.6 release line, linked into bd 1.4.
+  (package
+    (inherit go-github-com-dolthub-dolt-go-v2)
+    (name "go-github-com-dolthub-dolt-go-v2-next")
+    (version "2.6.1")
+    (source %dolt-source-2.6.1)
+    (propagated-inputs
+     (modify-inputs (package-propagated-inputs go-github-com-dolthub-dolt-go-v2)
+       (delete "go-github-com-dolthub-go-mysql-server-for-dolt"
+               "go-github-com-dolthub-vitess-for-dolt")
+       (prepend go-github-com-dolthub-go-mysql-server-for-dolt-next
+                go-github-com-dolthub-vitess-for-dolt-next)))))
 
 
 (define-public go-github-com-dolthub-eventkit
