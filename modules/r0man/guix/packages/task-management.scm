@@ -61,10 +61,14 @@
   #:use-module (guix packages)
   #:use-module (guix utils))
 
+;; Short alias for the long package name, used in the beads inputs below.
+(define %otel-otlpmetrichttp-next
+  go-go-opentelemetry-io-otel-exporters-otlp-otlpmetric-otlpmetrichttp-next)
+
 (define-public beads
   (package
     (name "beads")
-    (version "1.3.2")
+    (version "1.4.0")
     (source
      (origin
        (method git-fetch)
@@ -73,11 +77,11 @@
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "032iy52w0wmla858ndka9dpji755mpc529jc98s34jm6vzksyzkz"))))
+        (base32 "13rm6i3ga3s5w964l6mywy7m7nw3vpm4m5dfgnsvlyijppp95abl"))))
     (build-system go-build-system)
     (arguments
      (list
-      #:go go-1.26
+      #:go go-1.27
       #:install-source? #f
       #:import-path "github.com/steveyegge/beads/cmd/bd"
       #:unpack-path "github.com/steveyegge/beads"
@@ -156,8 +160,12 @@
                     go-github-com-charmbracelet-x-term
                     go-github-com-charmbracelet-x-windows
                     go-github-com-anthropics-anthropic-sdk-go
+                    go-github-com-creack-pty
+                    go-github-com-gowebpki-jcs
+                    go-github-com-google-uuid
                     go-github-com-invopop-jsonschema
                     go-github-com-mattn-go-sqlite3
+                    go-github-com-microcosm-cc-bluemonday
                     go-github-com-burntsushi-toml
                     go-github-com-cenkalti-backoff-v4
                     go-github-com-cenkalti-backoff-v5
@@ -165,6 +173,9 @@
                     go-charm-land-huh-v2
                     go-charm-land-lipgloss-v2
                     go-github-com-charmbracelet-lipgloss
+                    go-github-com-dolthub-go-mysql-server-for-dolt-next
+                    go-github-com-dolthub-vitess-for-dolt-next
+                    go-github-com-dolthub-dolt-go-v2-next
                     go-github-com-dolthub-driver-v2
                     go-github-com-dolthub-eventkit
                     ;; Transitive dolt CLI dependencies needed for
@@ -183,15 +194,24 @@
                     go-github-com-muesli-termenv
                     go-github-com-olebedev-when
                     go-github-com-spf13-cobra
+                    go-github-com-spf13-pflag
                     go-github-com-spf13-viper
                     go-github-com-stretchr-testify
-                    go-go-opentelemetry-io-otel
-                    go-go-opentelemetry-io-otel-exporters-otlp-otlpmetric-otlpmetrichttp
-                    go-go-opentelemetry-io-otel-exporters-stdout-stdoutmetric
-                    go-go-opentelemetry-io-otel-exporters-stdout-stdouttrace
-                    go-go-opentelemetry-io-otel-sdk
-                    go-go-opentelemetry-io-otel-sdk-metric
+                    go-github-com-subosito-gotenv
+                    go-github-com-yuin-goldmark
+                    go-go-opentelemetry-io-otel-next
+                    go-go-opentelemetry-io-otel-trace-next
+                    go-go-opentelemetry-io-otel-metric-next
+                    go-go-opentelemetry-io-otel-sdk-next
+                    go-go-opentelemetry-io-otel-sdk-metric-next
+                    go-go-opentelemetry-io-otel-log-next
+                    go-go-opentelemetry-io-otel-sdk-log-next
+                    %otel-otlpmetrichttp-next
+                    go-go-opentelemetry-io-otel-exporters-stdout-stdoutmetric-next
+                    go-go-opentelemetry-io-otel-exporters-stdout-stdouttrace-next
                     go-go-opentelemetry-io-proto-otlp
+                    go-golang-org-x-mod
+                    go-golang-org-x-net
                     go-golang-org-x-sync
                     go-golang-org-x-sys
                     go-golang-org-x-term
@@ -229,10 +249,7 @@ machines.")
                (commit commit)))
          (file-name (git-file-name name version))
          (sha256
-          (base32 "0v2ihg1hmzg5mcjxvpblnx5jpz5ibp2fkyhhvrs50rpwi94fvp6j"))))
-      (native-inputs
-       (modify-inputs (package-native-inputs beads)
-         (prepend go-github-com-gowebpki-jcs))))))
+          (base32 "0v2ihg1hmzg5mcjxvpblnx5jpz5ibp2fkyhhvrs50rpwi94fvp6j")))))))
 
 (define-public go-github-com-steveyegge-beads
   (let ((commit "3a7a2e852a739f43e3c6c58ee36693dea8bac693")
@@ -288,12 +305,23 @@ and utility functions needed to interact with Beads databases.")
 (define-public go-github-com-steveyegge-beads-next
   ;; Library variant of beads, required by gascity 1.3.5+.  Kept
   ;; separate from go-github-com-steveyegge-beads (pinned at 1.0.4), which is
-  ;; still used by gastown-next via the dolt v1 release line.
+  ;; still used by gastown-next via the dolt v1 release line.  Pinned to
+  ;; 1.3.2 because Gas City 1.5.2 links the beads v1.3.2 library; the beads
+  ;; CLI package moved to 1.4.0 (bd 1.4 uses the beads CLI through gc, not
+  ;; this library).
   (package
     (inherit go-github-com-steveyegge-beads)
     (name "go-github-com-steveyegge-beads-next")
-    (version (package-version beads))
-    (source (package-source beads))
+    (version "1.3.2")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/gastownhall/beads")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name "beads" version))
+       (sha256
+        (base32 "032iy52w0wmla858ndka9dpji755mpc529jc98s34jm6vzksyzkz"))))
     (propagated-inputs
      (modify-inputs (package-propagated-inputs go-github-com-steveyegge-beads)
        (delete "go-github-com-dolthub-driver")
@@ -304,8 +332,8 @@ and utility functions needed to interact with Beads databases.")
   ;; The beads release the main branch of Gas City pins (BD_VERSION in its
   ;; deps.env and the library version in its go.mod).  Upstream wants the bd
   ;; on PATH and the linked library to be the same beads, so gascity-next
-  ;; propagates this instead of the stable beads package, which stays at
-  ;; 1.3.2 together with the stable gascity release.
+  ;; propagates this instead of the stable beads CLI package, which is now
+  ;; 1.4.0.  The library linked into stable Gas City 1.5.2 stays at 1.3.2.
   (package
     (inherit beads)
     (name "beads-for-gascity-next")
@@ -826,9 +854,7 @@ runtime backends including tmux, subprocess, exec, ACP, and Kubernetes.")
                   go-mvdan-cc-sh-v3)))
       (propagated-inputs
        (modify-inputs (package-propagated-inputs gascity)
-         ;; Main requires dolt 2.6.0 or later; the stable release still works
-         ;; with the 2.4.2 CLI shared with the beads library line.
-         (delete "dolt")
-         ;; Keep the bd on PATH at the beads release the binary links.
+         ;; Both lines now propagate dolt 2.6.1.  Keep the bd on PATH at the
+         ;; beads release the gascity-next binary links.
          (delete "beads")
-         (prepend beads-for-gascity-next dolt-next))))))
+         (prepend beads-for-gascity-next))))))

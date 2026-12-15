@@ -450,13 +450,14 @@ be used by bridges between existing logging libraries and OpenTelemetry.")
 protobuf payloads.")
     (license license:asl2.0)))
 
-;; OpenTelemetry packages required by Gas City 1.5.1 and later.  Upstream
-;; moved to otel 1.45.0 / log 0.21.0, where the log module's value and
-;; attribute types are aliases of go.opentelemetry.io/otel/attribute, and
-;; Gas City 1.5.2 moved to otel 1.47.0, where the log API and SDK became
-;; stable and otel.GetLoggerProvider/SetLoggerProvider were added.  The
-;; 1.42.0 packages above keep the older, distinct log value types still used
-;; by beads, so the newer line is kept as a separate "-next" variant.
+;; OpenTelemetry packages required by Gas City 1.5.1 and later and by
+;; bd 1.4.  Upstream moved to otel 1.45.0 / log 0.21.0, where the log
+;; module's value and attribute types are aliases of
+;; go.opentelemetry.io/otel/attribute, and Gas City 1.5.2 and bd 1.4 moved
+;; to otel 1.47.0, where the log API and SDK became stable and
+;; otel.GetLoggerProvider/SetLoggerProvider were added.  The 1.42.0 packages
+;; above keep the older, distinct log value types still used by beads
+;; 1.3.x, so the newer line is kept as a separate "-next" variant.
 (define otel-source/1.47
   (origin
     (method git-fetch)
@@ -472,6 +473,80 @@ protobuf payloads.")
     (inherit go-go-opentelemetry-io-otel)
     (name "go-go-opentelemetry-io-otel-next")
     (version "1.47.0")
+    (source otel-source/1.47)))
+
+;; The 1.47.0 sibling modules; all come from the same opentelemetry-go
+;; monorepo commit as go-go-opentelemetry-io-otel-next.  bd 1.4 links the
+;; 1.47 line, whose root internal/global package imports the matching log
+;; module; mixing it with the 1.42.0 modules above yields an import cycle.
+(define-public go-go-opentelemetry-io-otel-trace-next
+  (package
+    (inherit go-go-opentelemetry-io-otel-trace)
+    (name "go-go-opentelemetry-io-otel-trace-next")
+    (version "1.47.0")
+    (source otel-source/1.47)))
+
+(define-public go-go-opentelemetry-io-otel-metric-next
+  (package
+    (inherit go-go-opentelemetry-io-otel-metric)
+    (name "go-go-opentelemetry-io-otel-metric-next")
+    (version "1.47.0")
+    (source otel-source/1.47)))
+
+(define-public go-go-opentelemetry-io-otel-sdk-next
+  (package
+    (inherit go-go-opentelemetry-io-otel-sdk)
+    (name "go-go-opentelemetry-io-otel-sdk-next")
+    (version "1.47.0")
+    (source otel-source/1.47)))
+
+(define-public go-go-opentelemetry-io-otel-sdk-metric-next
+  (package
+    (inherit go-go-opentelemetry-io-otel-sdk-metric)
+    (name "go-go-opentelemetry-io-otel-sdk-metric-next")
+    (version "1.47.0")
+    (source otel-source/1.47)))
+
+(define-public go-go-opentelemetry-io-otel-exporters-stdout-stdouttrace-next
+  (package
+    (inherit go-go-opentelemetry-io-otel-exporters-stdout-stdouttrace)
+    (name "go-go-opentelemetry-io-otel-exporters-stdout-stdouttrace-next")
+    (version "1.47.0")
+    (source otel-source/1.47)))
+
+(define-public go-go-opentelemetry-io-otel-exporters-stdout-stdoutmetric-next
+  (package
+    (inherit go-go-opentelemetry-io-otel-exporters-stdout-stdoutmetric)
+    (name "go-go-opentelemetry-io-otel-exporters-stdout-stdoutmetric-next")
+    (version "1.47.0")
+    (source otel-source/1.47)))
+
+(define-public go-go-opentelemetry-io-otel-exporters-otlp-otlpmetric-otlpmetrichttp-next
+  (package
+    (inherit go-go-opentelemetry-io-otel-exporters-otlp-otlpmetric-otlpmetrichttp)
+    (name "go-go-opentelemetry-io-otel-exporters-otlp-otlpmetric-otlpmetrichttp-next")
+    (version "1.47.0")
+    (source otel-source/1.47)))
+
+(define-public go-go-opentelemetry-io-otel-log-next
+  (package
+    (inherit go-go-opentelemetry-io-otel-log)
+    (name "go-go-opentelemetry-io-otel-log-next")
+    (version "1.47.0")
+    (source otel-source/1.47)))
+
+(define-public go-go-opentelemetry-io-otel-sdk-log-next
+  (package
+    (inherit go-go-opentelemetry-io-otel-sdk-log)
+    (name "go-go-opentelemetry-io-otel-sdk-log-next")
+    (version "1.47.0")
+    (source otel-source/1.47)))
+
+(define-public go-go-opentelemetry-io-otel-exporters-otlp-otlplog-otlploghttp-next
+  (package
+    (inherit go-go-opentelemetry-io-otel-exporters-otlp-otlplog-otlploghttp)
+    (name "go-go-opentelemetry-io-otel-exporters-otlp-otlplog-otlploghttp-next")
+    (version "0.21.0")
     (source otel-source/1.47)))
 
 (define-public go-github-com-anthropics-anthropic-sdk-go
