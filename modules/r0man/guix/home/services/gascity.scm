@@ -66,20 +66,21 @@ environment has no system accounts."
 
 (define (home-gascity-supervisor-configurations value)
   "Return the supervisor configurations of the Home service VALUE with the
-Home path defaults filled in, validated as the system service does except
-that path fields may be runtime file names.  The `user' of each
-configuration becomes `current': the supervisor runs as the user who owns the
-Home environment, looked up when it starts."
-  (map (lambda (config)
-         (gascity-supervisor-configuration
-          (inherit config)
-          (user 'current)))
-       (gascity-supervisor-configurations
-        (if (and (list? value)
-                 (every gascity-supervisor-configuration? value))
-            (map home-gascity-supervisor-configuration value)
+Home path defaults filled in and the `user' of each set to `current' before
+validation, as the system service does except that path fields may be runtime
+file names.  The supervisor runs as the user who owns the Home environment,
+looked up when it starts.  A value that is not a list of configurations is
+passed on unchanged so `gascity-supervisor-configurations' reports it."
+  (gascity-supervisor-configurations
+   (if (and (list? value)
+            (every gascity-supervisor-configuration? value))
+       (map (lambda (config)
+              (gascity-supervisor-configuration
+               (inherit (home-gascity-supervisor-configuration config))
+               (user 'current)))
             value)
-        #:runtime-file-names? #t)))
+       value)
+   #:runtime-file-names? #t))
 
 
 ;;;

@@ -760,11 +760,18 @@ without extra-config"
 ;;;
 
 (test-group "supervisor configurations"
+  (define supervisor-toml-string
+    (@@ (r0man guix services gascity) gascity-supervisor-toml-string))
+
   (test-equal "a lone instance defaults to port 8372"
     '(8372)
     (map gascity-supervisor-configuration-port
          (gascity-supervisor-configurations
           (list (gascity-supervisor-configuration)))))
+
+  (test-equal "a supervisor without a bind defaults to 127.0.0.1"
+    "127.0.0.1"
+    (gascity-supervisor-bind (gascity-supervisor-configuration)))
 
   (test-equal "gascity-service-config wraps a single record in a list"
     '(8372)
@@ -803,7 +810,124 @@ without extra-config"
   (test-assert "a duplicate (bind, port) is rejected"
     (raises? (gascity-supervisor-configurations
               (list (gascity-supervisor-configuration (id "a") (gc-home "/gc-a") (port 8372))
-                    (gascity-supervisor-configuration (id "b") (gc-home "/gc-b") (port 8372)))))))
+                    (gascity-supervisor-configuration (id "b") (gc-home "/gc-b") (port 8372))))))
+
+  (test-equal "settings.bind is used when the top-level bind is unset"
+    (list "0.0.0.0"
+          (string-append "[supervisor]\n"
+                         "port = 8372\n"
+                         "bind = \"0.0.0.0\"\n"))
+    (let ((config (car (gascity-supervisor-configurations
+                        (list (gascity-supervisor-configuration
+                               (settings
+                                (gascity-supervisor-settings-configuration
+                                 (bind "0.0.0.0")))))))))
+      (list (gascity-supervisor-bind config)
+            (eval-gexp (supervisor-toml-string config)))))
+
+  (test-equal "top-level bind overrides settings.bind"
+    (list "192.0.2.1"
+          (string-append "[supervisor]\n"
+                         "port = 8372\n"
+                         "bind = \"192.0.2.1\"\n"))
+    (let ((config (car (gascity-supervisor-configurations
+                        (list (gascity-supervisor-configuration
+                               (bind "192.0.2.1")
+                               (settings
+                                (gascity-supervisor-settings-configuration
+                                 (bind "0.0.0.0")))))))))
+      (list (gascity-supervisor-bind config)
+            (eval-gexp (supervisor-toml-string config)))))
+
+  (test-assert "a duplicate (bind, port) is detected through settings.bind"
+    (let ((message (error-message
+                    (lambda ()
+                      (gascity-supervisor-configurations
+                       (list
+                        (gascity-supervisor-configuration
+                         (id "a") (gc-home "/gc-a") (port 8372)
+                         (bind "0.0.0.0"))
+                        (gascity-supervisor-configuration
+                         (id "b") (gc-home "/gc-b") (port 8372)
+                         (settings
+                          (gascity-supervisor-settings-configuration
+                           (bind "0.0.0.0"))))))))))
+      (and message (string-contains message "0.0.0.0:8372"))))
+
+  (test-equal "an empty or blank settings bind falls back to 127.0.0.1"
+    (let ((expected (list "127.0.0.1"
+                          (string-append "[supervisor]\n"
+                                         "port = 8372\n"
+                                         "bind = \"127.0.0.1\"\n"))))
+      (list expected expected))
+    (map (lambda (bind)
+           (let ((config (car (gascity-supervisor-configurations
+                               (list (gascity-supervisor-configuration
+                                      (settings
+                                       (gascity-supervisor-settings-configuration
+                                        (bind bind)))))))))
+             (list (gascity-supervisor-bind config)
+                   (eval-gexp (supervisor-toml-string config)))))
+         '("" "   ")))
+
+  (test-equal "a settings record without bind falls back to 127.0.0.1"
+    (list "127.0.0.1"
+          (string-append "[supervisor]\n"
+                         "port = 8372\n"
+                         "bind = \"127.0.0.1\"\n"
+                         "patrol_interval = \"30s\"\n"))
+    (let ((config (car (gascity-supervisor-configurations
+                        (list (gascity-supervisor-configuration
+                               (settings
+                                (gascity-supervisor-settings-configuration
+                                 (patrol-interval "30s")))))))))
+      (list (gascity-supervisor-bind config)
+            (eval-gexp (supervisor-toml-string config)))))
+
+  (test-assert "a duplicate (bind, port) is detected through an empty settings bind"
+    (let ((message (error-message
+                    (lambda ()
+                      (gascity-supervisor-configurations
+                       (list
+                        (gascity-supervisor-configuration
+                         (id "a") (gc-home "/gc-a") (port 8372))
+                        (gascity-supervisor-configuration
+                         (id "b") (gc-home "/gc-b") (port 8372)
+                         (settings
+                          (gascity-supervisor-settings-configuration
+                           (bind ""))))))))))
+      (and message (string-contains message "127.0.0.1:8372"))))
+
+  (test-equal "a settings port <= 0 defaults to 8372 for a lone instance"
+    (let ((expected (list 8372
+                          (string-append "[supervisor]\n"
+                                         "port = 8372\n"
+                                         "bind = \"127.0.0.1\"\n"))))
+      (list expected expected))
+    (map (lambda (port)
+           (let ((config (car (gascity-supervisor-configurations
+                               (list (gascity-supervisor-configuration
+                                      (settings
+                                       (gascity-supervisor-settings-configuration
+                                        (port port)))))))))
+             (list (gascity-supervisor-port config)
+                   (eval-gexp (supervisor-toml-string config)))))
+         '(0 -1)))
+
+  (test-assert "a settings port <= 0 does not satisfy the multi-instance port rule"
+    (let ((message (error-message
+                    (lambda ()
+                      (gascity-supervisor-configurations
+                       (list
+                        (gascity-supervisor-configuration
+                         (id "a") (gc-home "/gc-a")
+                         (settings
+                          (gascity-supervisor-settings-configuration
+                           (port 0))))
+                        (gascity-supervisor-configuration
+                         (id "b") (gc-home "/gc-b") (port 8372))))))))
+      (and message
+           (string-contains message "must set 'port' explicitly")))))
 
 
 ;;;
@@ -846,6 +970,31 @@ without extra-config"
   (test-assert "an empty bind is rejected"
     (rejected? (lambda () (supervisor (bind "")))))
 
+  (test-assert "a whitespace-only bind is rejected"
+    (rejected? (lambda () (supervisor (bind " ")))))
+
+  (test-assert "a settings port above 65535 is rejected"
+    (let ((message (error-message
+                    (lambda ()
+                      (supervisor
+                       (settings
+                        (gascity-supervisor-settings-configuration
+                         (port 70000))))))))
+      (and message
+           (string-contains message "70000")
+           (string-contains message "65535"))))
+
+  (test-assert "a non-package file-like is rejected for package"
+    (let ((message (error-message
+                    (lambda ()
+                      (supervisor (package (plain-file "gc" "")))))))
+      (and message
+           (string-contains message "invalid value")
+           (string-contains message "for field 'package'"))))
+
+  (test-assert "an explicit package is accepted"
+    (supervisor (package gascity)))
+
   (test-assert "a relative state-directory is rejected"
     (rejected? (lambda () (supervisor (state-directory "state")))))
 
@@ -872,6 +1021,200 @@ without extra-config"
 
   (test-assert "an empty city name is rejected"
     (rejected? (lambda () (city (name "")))))
+
+  (test-assert "a city name with a leading '.', '-', '_' or a space is rejected"
+    (and (rejected? (lambda () (city (name ".town"))))
+         (rejected? (lambda () (city (name "-town"))))
+         (rejected? (lambda () (city (name "_town"))))
+         (rejected? (lambda () (city (name "two towns"))))))
+
+  (test-assert "city names starting with an ASCII letter or digit are accepted"
+    (and (city (name "Town"))
+         (city (name "9town_1.a-b"))
+         (city (name "a..b"))))
+
+  (test-assert "two cities with the same name in one supervisor are rejected"
+    (let ((message (error-message
+                    (lambda ()
+                      (supervisor
+                       (cities
+                        (list
+                         (gascity-city-configuration (name "town"))
+                         (gascity-city-configuration
+                          (name "town")
+                          (directory "/srv/town-copy")))))))))
+      (and message
+           (string-contains message "town")
+           (string-contains message "more than once"))))
+
+  (test-assert "two enabled cities sharing a directory in one supervisor are rejected"
+    (let ((message (error-message
+                    (lambda ()
+                      (supervisor
+                       (cities
+                        (list
+                         (gascity-city-configuration
+                          (name "one") (directory "/srv/shared"))
+                         (gascity-city-configuration
+                          (name "two") (directory "/srv/shared")))))))))
+      (and message
+           (string-contains message "/srv/shared")
+           (string-contains message "directory"))))
+
+  (test-assert "two supervisors whose default city directories coincide are rejected"
+    (let ((message (error-message
+                    (lambda ()
+                      (gascity-supervisor-configurations
+                       (list
+                        (gascity-supervisor-configuration
+                         (id "a") (gc-home "/gc-a") (port 8372)
+                         (state-directory "/srv/gascity")
+                         (cities (list (gascity-city-configuration
+                                        (name "town")))))
+                        (gascity-supervisor-configuration
+                         (id "b") (gc-home "/gc-b") (port 8373)
+                         (state-directory "/srv/gascity")
+                         (cities (list (gascity-city-configuration
+                                        (name "town")))))))))))
+      (and message
+           (string-contains message "/srv/gascity/town")
+           (string-contains message "directory"))))
+
+  (test-assert "two supervisors sharing an explicit city directory are rejected"
+    (let ((message (error-message
+                    (lambda ()
+                      (gascity-supervisor-configurations
+                       (list
+                        (gascity-supervisor-configuration
+                         (id "a") (gc-home "/gc-a") (port 8372)
+                         (state-directory "/srv/state-a")
+                         (cities (list (gascity-city-configuration
+                                        (name "one")
+                                        (directory "/srv/shared")))))
+                        (gascity-supervisor-configuration
+                         (id "b") (gc-home "/gc-b") (port 8373)
+                         (state-directory "/srv/state-b")
+                         (cities (list (gascity-city-configuration
+                                        (name "two")
+                                        (directory "/srv/shared")))))))))))
+      (and message
+           (string-contains message "/srv/shared")
+           (string-contains message "directory"))))
+
+  (test-assert "two supervisors with the same user and city name are rejected"
+    (let ((message (error-message
+                    (lambda ()
+                      (gascity-supervisor-configurations
+                       (list
+                        (gascity-supervisor-configuration
+                         (id "a") (gc-home "/gc-a") (port 8372)
+                         (state-directory "/srv/state-a")
+                         (cities (list (gascity-city-configuration
+                                        (name "town")))))
+                        (gascity-supervisor-configuration
+                         (id "b") (gc-home "/gc-b") (port 8373)
+                         (state-directory "/srv/state-b")
+                         (cities (list (gascity-city-configuration
+                                        (name "town")))))))))))
+      (and message
+           (string-contains message "tmux socket")
+           (string-contains message "town"))))
+
+  (test-assert "distinct [session].socket values allow the same city name and user"
+    (pair? (gascity-supervisor-configurations
+            (list
+             (gascity-supervisor-configuration
+              (id "a") (gc-home "/gc-a") (port 8372)
+              (state-directory "/srv/state-a")
+              (cities (list (gascity-city-configuration
+                             (name "town")
+                             (session (gascity-session-configuration
+                                       (socket "town-a")))))))
+             (gascity-supervisor-configuration
+              (id "b") (gc-home "/gc-b") (port 8373)
+              (state-directory "/srv/state-b")
+              (cities (list (gascity-city-configuration
+                             (name "town")
+                             (session (gascity-session-configuration
+                                       (socket "town-b")))))))))))
+
+  (test-assert "two supervisors sharing an explicit tmux socket for one user are rejected"
+    (let ((message (error-message
+                    (lambda ()
+                      (gascity-supervisor-configurations
+                       (list
+                        (gascity-supervisor-configuration
+                         (id "a") (gc-home "/gc-a") (port 8372)
+                         (state-directory "/srv/state-a")
+                         (cities (list (gascity-city-configuration
+                                        (name "one")
+                                        (session (gascity-session-configuration
+                                                  (socket "shared")))))))
+                        (gascity-supervisor-configuration
+                         (id "b") (gc-home "/gc-b") (port 8373)
+                         (state-directory "/srv/state-b")
+                         (cities (list (gascity-city-configuration
+                                        (name "two")
+                                        (session (gascity-session-configuration
+                                                  (socket "shared")))))))))))))
+      (and message
+           (string-contains message "tmux socket")
+           (string-contains message "shared"))))
+
+  (test-assert "a blank [session].socket falls back to the city name"
+    (let ((message (error-message
+                    (lambda ()
+                      (gascity-supervisor-configurations
+                       (list
+                        (gascity-supervisor-configuration
+                         (id "a") (gc-home "/gc-a") (port 8372)
+                         (state-directory "/srv/state-a")
+                         (cities (list (gascity-city-configuration
+                                        (name "town")
+                                        (session (gascity-session-configuration
+                                                  (socket "  ")))))))
+                        (gascity-supervisor-configuration
+                         (id "b") (gc-home "/gc-b") (port 8373)
+                         (state-directory "/srv/state-b")
+                         (cities (list (gascity-city-configuration
+                                        (name "town")))))))))))
+      (and message
+           (string-contains message "tmux socket")
+           (string-contains message "town"))))
+
+  (test-assert "different users may share a tmux socket name"
+    (pair? (gascity-supervisor-configurations
+            (list
+             (gascity-supervisor-configuration
+              (id "a") (user "alice") (group "alice")
+              (gc-home "/gc-a") (port 8372)
+              (state-directory "/srv/state-a")
+              (cities (list (gascity-city-configuration (name "town")))))
+             (gascity-supervisor-configuration
+              (id "b") (user "bob") (group "bob")
+              (gc-home "/gc-b") (port 8373)
+              (state-directory "/srv/state-b")
+              (cities (list (gascity-city-configuration (name "town")))))))))
+
+  (test-assert "a disabled city may share a directory and socket with an enabled city"
+    (pair? (gascity-supervisor-configurations
+            (list
+             (gascity-supervisor-configuration
+              (id "a") (gc-home "/gc-a") (port 8372)
+              (state-directory "/srv/state-a")
+              (cities
+               (list
+                (gascity-city-configuration
+                 (name "one")
+                 (directory "/srv/shared")
+                 (session (gascity-session-configuration
+                           (socket "shared"))))
+                (gascity-city-configuration
+                 (name "two")
+                 (enabled? #f)
+                 (directory "/srv/shared")
+                 (session (gascity-session-configuration
+                           (socket "shared")))))))))))
 
   (test-assert "a relative city directory is rejected"
     (rejected? (lambda () (city (name "town") (directory "town")))))

@@ -92,6 +92,7 @@
             gascity-supervisor-home-directory
             gascity-supervisor-log-directory
             gascity-supervisor-gc-home
+            gascity-supervisor-bind
             gascity-supervisor-port
             gascity-supervisor-secrets-file
             gascity-supervisor-dolt-user-name
@@ -145,7 +146,10 @@
 ;;; The value of `gascity-service-type' is a list of
 ;;; <gascity-supervisor-configuration> records, one per supervisor process.
 ;;; Gas City isolates supervisors by `GC_HOME', so instances must not share a
-;;; `gc-home' or a bind address and port.
+;;; `gc-home' or an effective bind address and port.  Enabled cities must not
+;;; share a directory anywhere in the service, and enabled cities of
+;;; supervisors running as the same user must not share an effective tmux
+;;; socket.
 ;;;
 ;;; Each instance is a Shepherd service running `gc supervisor run' plus a
 ;;; one-shot provision service that runs genesis, fetches packs and updates
@@ -166,6 +170,11 @@
 
 (define %gascity-log-directory
   "/var/log/gascity")
+
+(define %gascity-default-bind
+  ;; The address the API listens on when neither the instance nor its
+  ;; settings sets one.
+  "127.0.0.1")
 
 (define %gascity-default-port
   ;; The API port a lone instance binds; Gas City resolves any `<= 0' value to
@@ -326,15 +335,37 @@ and instance lock all live under it."
                                   "/.gc")
         home)))
 
+(define (gascity-supervisor-bind config)
+  "Return the API bind address of the supervisor instance CONFIG: its `bind'
+field, falling back to the bind of its settings record, or \"127.0.0.1\".  A
+settings bind that is unset or blank counts as absent, as Gas City defaults a
+blank bind to 127.0.0.1."
+  (let ((bind (gascity-supervisor-configuration-bind config)))
+    (if (toml-unset? bind)
+        (let ((settings (gascity-supervisor-configuration-settings config)))
+          (if (toml-unset? settings)
+              %gascity-default-bind
+              (let ((settings-bind
+                     (gascity-supervisor-settings-configuration-bind settings)))
+                (if (gascity-blank? settings-bind)
+                    %gascity-default-bind
+                    settings-bind))))
+        bind)))
+
 (define (gascity-supervisor-port config)
   "Return the API port the supervisor instance CONFIG binds (an integer), or
-`unset': its `port' field, falling back to the port of its settings record."
+`unset': its `port' field, falling back to the port of its settings record.  A
+settings port `<= 0' counts as unset, as Gas City resolves it to the default."
   (let ((port (gascity-supervisor-configuration-port config)))
     (if (toml-unset? port)
         (let ((settings (gascity-supervisor-configuration-settings config)))
           (if (toml-unset? settings)
               'unset
-              (gascity-supervisor-settings-configuration-port settings)))
+              (let ((settings-port
+                     (gascity-supervisor-settings-configuration-port settings)))
+                (if (or (toml-unset? settings-port) (<= settings-port 0))
+                    'unset
+                    settings-port))))
         port)))
 
 (define (gascity-supervisor-secrets-file config)
@@ -420,6 +451,17 @@ instance CONFIG."
         (gascity-file-name-append (gascity-supervisor-state-directory config)
                                   "/" (gascity-city-configuration-name city))
         directory)))
+
+(define (gascity-city-effective-socket city)
+  "Return the tmux socket name of CITY: its `[session].socket' when that is
+set to a non-blank string, its name otherwise."
+  (let ((session (gascity-city-configuration-session city)))
+    (if (toml-unset? session)
+        (gascity-city-configuration-name city)
+        (let ((socket (gascity-session-configuration-socket session)))
+          (if (gascity-blank? socket)
+              (gascity-city-configuration-name city)
+              socket)))))
 
 (define* (gascity-supervisor-service-symbol base config #:key home?)
   "Return the Shepherd service name BASE of the supervisor instance CONFIG,
@@ -571,8 +613,12 @@ only when RUNTIME-FILE-NAMES? is true, which is what the Home service passes.
 
 Raise a `formatted-message' when VALUE is not a list of records, when an id
 is invalid or two instances would provide the same Shepherd service, when a
-multi-instance service leaves a `port' implicit, or when two instances share
-a `gc-home' or a `(bind, port)'.  A lone instance defaults to port 8372."
+multi-instance service leaves an effective `port' implicit, when two
+instances share a `gc-home' or an effective `(bind, port)', when two enabled
+cities share a directory, or when two enabled cities of supervisors running
+as the same user share an effective tmux socket.  A lone instance defaults to
+port 8372; blank settings binds and non-positive settings ports count as
+unset."
   (unless (and (list? value)
                (every gascity-supervisor-configuration? value))
     (raise (formatted-message
@@ -638,7 +684,7 @@ the Shepherd service '~a'; give each instance a distinct 'id'")
 
   (let ((duplicates (gascity-find-duplicates
                      (map (lambda (config)
-                            (cons (gascity-supervisor-configuration-bind config)
+                            (cons (gascity-supervisor-bind config)
                                   (gascity-supervisor-port config)))
                           normalized))))
     (unless (null? duplicates)
@@ -646,6 +692,65 @@ the Shepherd service '~a'; give each instance a distinct 'id'")
               (G_ "gascity: more than one supervisor instance binds \
 ~a:~a; each instance needs a distinct (bind, port)")
               (car (car duplicates)) (cdr (car duplicates))))))
+
+  (let ((cities
+         (append-map (lambda (config)
+                       (map (lambda (city) (cons config city))
+                            (gascity-supervisor-cities config)))
+                     normalized)))
+    (let ((duplicates
+           (gascity-find-duplicates
+            (map (lambda (entry)
+                   (gascity-file-name-key
+                    (gascity-city-directory (car entry) (cdr entry))))
+                 cities))))
+      (unless (null? duplicates)
+        (let* ((directory (car duplicates))
+               (owners (filter
+                        (lambda (entry)
+                          (string=? directory
+                                    (gascity-file-name-key
+                                     (gascity-city-directory
+                                      (car entry) (cdr entry)))))
+                        cities)))
+          (raise (formatted-message
+                  (G_ "gascity: the enabled cities ~s of ~a and ~s of ~a \
+share the directory ~s; each enabled city needs its own directory")
+                  (gascity-city-configuration-name (cdr (car owners)))
+                  (gascity-supervisor-shepherd-service-name (car (car owners)))
+                  (gascity-city-configuration-name (cdr (cadr owners)))
+                  (gascity-supervisor-shepherd-service-name (car (cadr owners)))
+                  directory)))))
+    (let ((duplicates
+           (gascity-find-duplicates
+            (map (lambda (entry)
+                   (cons (gascity-supervisor-user (car entry))
+                         (gascity-city-effective-socket (cdr entry))))
+                 cities))))
+      (unless (null? duplicates)
+        (let* ((key (car duplicates))
+               (user (car key))
+               (user-label (if (eq? user 'current)
+                               "the current user"
+                               user))
+               (socket (cdr key))
+               (owners (filter
+                        (lambda (entry)
+                          (and (equal? user
+                                       (gascity-supervisor-user (car entry)))
+                               (string=? socket
+                                         (gascity-city-effective-socket
+                                          (cdr entry)))))
+                        cities)))
+          (raise (formatted-message
+                  (G_ "gascity: the enabled cities ~s of ~a and ~s of ~a \
+run as the same user (~a) and would share the tmux socket ~s; set a distinct \
+[session].socket or city name")
+                  (gascity-city-configuration-name (cdr (car owners)))
+                  (gascity-supervisor-shepherd-service-name (car (car owners)))
+                  (gascity-city-configuration-name (cdr (cadr owners)))
+                  (gascity-supervisor-shepherd-service-name (car (cadr owners)))
+                  user-label socket))))))
 
   normalized)
 
@@ -673,13 +778,19 @@ the Shepherd service '~a'; give each instance a distinct 'id'")
   "Return the name of ENTRY, a `NAME=value' string."
   (substring entry 0 (string-index entry #\=)))
 
+(define %gascity-city-name-start-char-set
+  ;; ASCII letters and digits.
+  (char-set-intersection char-set:ascii char-set:letter+digit))
+
 (define (gascity-city-name? name)
   "Return #t when NAME can be the registry name of a city and the last
-component of its default directory."
+component of its default directory: a non-empty string matching
+^[a-zA-Z0-9][a-zA-Z0-9._-]*$."
   (and (string? name)
        (not (string-null? name))
-       (not (member name '("." "..")))
-       (not (string-contains name "/"))))
+       (char-set-contains? %gascity-city-name-start-char-set
+                           (string-ref name 0))
+       (string-every %gascity-id-char-set name)))
 
 (define (gascity-validate-supervisor-dolt supervisor dolt)
   "Raise a `formatted-message' when the `extra-settings' of DOLT, the
@@ -712,6 +823,17 @@ fields may be runtime file names only when RUNTIME-FILE-NAMES? is true, and
 `user' may be `current' only then.  The `city.toml' and `pack.toml' fields
 are left to the TOML emitter."
   (define name (gascity-supervisor-shepherd-service-name config))
+
+  (let* ((settings (gascity-supervisor-configuration-settings config))
+         (port (if (toml-unset? settings)
+                   'unset
+                   (gascity-supervisor-settings-configuration-port settings))))
+    (unless (toml-unset? port)
+      (when (> port 65535)
+        (raise (formatted-message
+                (G_ "gascity: ~a: the settings port ~a is out of range; a \
+port is an integer from 1 to 65535 (a value <= 0 means the default)")
+                name port)))))
 
   ;; What only the Home service may use.
   (unless runtime-file-names?
@@ -791,7 +913,17 @@ give it a group of its own")
               (gascity-validate-city
                config city #:runtime-file-names? runtime-file-names?)
               (gascity-validate-city-providers city))
-            (gascity-supervisor-configuration-cities config)))
+            (gascity-supervisor-configuration-cities config))
+
+  (let ((duplicates
+         (gascity-find-duplicates
+          (map gascity-city-configuration-name
+               (gascity-supervisor-configuration-cities config)))))
+    (unless (null? duplicates)
+      (raise (formatted-message
+              (G_ "gascity: ~a: the city ~s is declared more than once; \
+city names must be unique per supervisor")
+              name (car duplicates))))))
 
 (define (gascity-validate-path-packages config)
   "Raise a `formatted-message' when the `packages' of the supervisor instance
@@ -800,12 +932,10 @@ a package would be shadowed and never run.  Packages are compared by home
 page, since variants of a project share it but not their names."
   (let* ((name (gascity-supervisor-shepherd-service-name config))
          (package (gascity-supervisor-configuration-package config))
-         (own (if (package? package)
-                  (cons package
-                        (filter-map gascity-input-package
-                                    (package-transitive-propagated-inputs
-                                     package)))
-                  '())))
+         (own (cons package
+                    (filter-map gascity-input-package
+                                (package-transitive-propagated-inputs
+                                 package)))))
     (for-each
      (lambda (extra)
        (when (and (package? extra)
@@ -898,8 +1028,8 @@ when RUNTIME-FILE-NAMES? is true."
 
   (unless (gascity-city-name? name)
     (raise (formatted-message
-            (G_ "gascity: ~a: city ~s: 'name' must be a non-empty name \
-without '/'")
+            (G_ "gascity: ~a: city ~s: 'name' must be a non-empty string of \
+ASCII letters, digits, '.', '_' and '-', starting with a letter or digit")
             supervisor name)))
   (let ((directory (gascity-city-configuration-directory city)))
     (when (and (not runtime-file-names?)
@@ -1047,8 +1177,8 @@ entry per declared rig (name and path)."
 
 (define (gascity-supervisor-effective-settings config)
   "Return the settings record whose `supervisor.toml' text the supervisor
-instance CONFIG owns: its `settings' field, with the listener `bind' and
-`port' of CONFIG layered over it (those fields are the authoritative ones).
+instance CONFIG owns: its `settings' field, with the effective listener
+`bind' and `port' of CONFIG layered over it.
 CONFIG is normalized (see `gascity-supervisor-configurations'), so its port
 is set."
   (let ((settings (gascity-supervisor-configuration-settings config)))
@@ -1057,7 +1187,7 @@ is set."
                   (gascity-supervisor-settings-configuration)
                   settings))
      (port (gascity-supervisor-port config))
-     (bind (gascity-supervisor-configuration-bind config)))))
+     (bind (gascity-supervisor-bind config)))))
 
 (define (gascity-supervisor-toml-string config)
   "Return a gexp lowering to the `supervisor.toml' text of the supervisor
