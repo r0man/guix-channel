@@ -283,6 +283,55 @@ user, as `home-gascity-supervisor-configurations' leaves it."
              (supervisor #:id "b" #:port 8373)))))
    "gc-home"))
 
+(test-assert "home instances declaring different users still share the current user's tmux socket"
+  (let ((message (error-message
+                  (lambda ()
+                    (home-gascity-supervisor-configurations
+                     (list
+                      (gascity-supervisor-configuration
+                       (id "a") (user "alice")
+                       (port 8372) (gc-home "/srv/gc-a")
+                       (state-directory "/srv/state-a")
+                       (log-directory "/srv/log-a")
+                       (cities (list (gascity-city-configuration
+                                      (name "town")))))
+                      (gascity-supervisor-configuration
+                       (id "b") (user "bob")
+                       (port 8373) (gc-home "/srv/gc-b")
+                       (state-directory "/srv/state-b")
+                       (log-directory "/srv/log-b")
+                       (cities (list (gascity-city-configuration
+                                      (name "town")))))))))))
+    (and message
+         (string-contains message "tmux socket")
+         (string-contains message "town")
+         (string-contains message "the current user")
+         (not (string-contains message "alice")))))
+
+(test-equal "home instances with distinct [session].socket values are accepted"
+  '(8372 8373)
+  (map gascity-supervisor-port
+       (home-gascity-supervisor-configurations
+        (list
+         (gascity-supervisor-configuration
+          (id "a") (user "alice")
+          (port 8372) (gc-home "/srv/gc-a")
+          (state-directory "/srv/state-a")
+          (log-directory "/srv/log-a")
+          (cities (list (gascity-city-configuration
+                         (name "town")
+                         (session (gascity-session-configuration
+                                   (socket "town-a")))))))
+         (gascity-supervisor-configuration
+          (id "b") (user "bob")
+          (port 8373) (gc-home "/srv/gc-b")
+          (state-directory "/srv/state-b")
+          (log-directory "/srv/log-b")
+          (cities (list (gascity-city-configuration
+                         (name "town")
+                         (session (gascity-session-configuration
+                                   (socket "town-b")))))))))))
+
 ;;;
 ;;; Home Shepherd services.
 ;;;

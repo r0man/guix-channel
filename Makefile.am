@@ -159,6 +159,7 @@ UNIT_TESTS = \
 # defines is built and run.
 SYSTEM_TEST_FILES = \
   tests/r0man/guix/services/gascity/system.scm \
+  tests/r0man/guix/services/gascity/home-system.scm \
   tests/r0man/guix/services/github-actions-system.scm \
   tests/r0man/guix/services/github-actions-vm-system.scm
 
@@ -192,7 +193,6 @@ EXTRA_DIST =					\
   examples/gascity/system.scm			\
   scripts/gascity/container-smoke-test		\
   tests/r0man/guix/services/gascity/container.scm	\
-  tests/r0man/guix/services/gascity/home-system-container.scm	\
   tests/r0man/guix/services/gascity/parity-home.scm	\
   tests/r0man/guix/services/gascity/stop-home.scm	\
   tests/r0man/guix/services/gascity/test-support.scm	\
@@ -302,11 +302,6 @@ check-gascity-system-container:
 	@echo "Running the system Gas City container smoke test (needs the Guix daemon; falls back to a VM)..."
 	$(top_srcdir)/scripts/gascity/container-smoke-test system
 .PHONY: check-gascity-system-container
-
-check-gascity-home-system-container:
-	@echo "Running the Home-in-system Gas City smoke test (needs the Guix daemon; falls back to a VM)..."
-	$(top_srcdir)/scripts/gascity/container-smoke-test home-system
-.PHONY: check-gascity-home-system-container
 
 check-gascity-containers:
 	@echo "Running all Gas City container smoke tests (needs the Guix daemon; falls back to a VM)..."

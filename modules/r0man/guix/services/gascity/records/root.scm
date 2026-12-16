@@ -38,6 +38,7 @@
   #:use-module (guix diagnostics)
   #:use-module (guix gexp)
   #:use-module (guix i18n)
+  #:use-module (guix packages)
   #:use-module (guix records)
   #:use-module (r0man guix packages task-management)
   #:use-module (r0man guix services gascity fields)
@@ -336,9 +337,10 @@ contain `user.name' or `user.email'."))
 the Shepherd service, the log file and the socket.  Unset: none, for a lone
 supervisor.")
   (package
-   (file-like gascity)
-   "The `gc' package.  It and everything it propagates come first on the
-supervisor's PATH.")
+   (package gascity)
+   "The `gc' package, a package record rather than an arbitrary file-like
+object.  It and everything it propagates come first on the supervisor's
+PATH.")
   (user
    maybe-supervisor-user
    "The account the supervisor runs as (system service only).  Unset:
@@ -364,8 +366,10 @@ not given one.  Unset: \"/var/lib/gascity\".")
    "Where the supervisor and provision logs go.  Unset:
 \"/var/log/gascity\".")
   (bind
-   (non-empty-string "127.0.0.1")
-   "The address the API listens on.")
+   maybe-non-blank-string
+   "The non-blank address the API listens on, overriding a non-blank
+`settings.bind' when set.  Unset: a non-blank `settings.bind', otherwise
+\"127.0.0.1\".")
   (port
    maybe-network-port
    "The port the API listens on.  Unset: 8372 for a lone supervisor; every
@@ -738,8 +742,9 @@ leave out."
 (define-configuration gascity-city-configuration
   (name
    anything
-   "The name of the city in the supervisor's registry, and of its tmux socket;
-unique among the cities of a supervisor.  Required."
+   "The name of the city in the supervisor's registry and the default name of
+its tmux socket; must match `^[a-zA-Z0-9][a-zA-Z0-9._-]*$' and be unique
+among the cities of a supervisor.  Required."
    (serializer gascity-empty-serializer))
   (directory
    maybe-service-file-name

@@ -62,15 +62,20 @@ falls back to =~/.gc/supervisor.sock= when there is none under
 | city registry | =$GC_HOME/cities.toml= | =gc-home= |
 | supervisor settings | =$GC_HOME/supervisor.toml= | =gc-home= |
 | control socket / lock | =$GC_HOME/supervisor.{sock,lock}= | =gc-home= |
-| API listener | =bind=:=port= | =port= (must be distinct) |
+| API listener | =bind=:=port= | effective =(bind, port)= (must be distinct) |
 | per-city tmux server | =tmux -L <city-name>= | city name / =[session].socket= |
 | per-city Dolt | port hashed from the city path | city path |
 
-Two instances that share a =gc-home= or a =(bind, port)= fail closed at
-evaluation.  A lone instance defaults to port =8372=; every instance of a
-multi-instance service must set =port= explicitly.  A system supervisor and a
-home supervisor on the same host share the network namespace, so they too need
-distinct ports.
+Two instances that share a =gc-home= or an effective =(bind, port)= fail
+closed at evaluation.  So do two enabled cities that resolve to the same
+directory (anywhere in the service), and two enabled cities of supervisors
+running as the same user whose effective tmux sockets coincide
+(=[session].socket= when set and non-blank, the city name otherwise).  A lone
+instance defaults to port =8372= (a settings port =<= 0= counts as unset);
+every instance of a multi-instance service must set an effective =port=
+explicitly.  A system supervisor and a home supervisor on the same host share
+the network namespace, so they too need distinct effective =(bind, port)=
+pairs.
 
 ** Dolt author identity
 :PROPERTIES:
@@ -160,9 +165,11 @@ is service configuration, not a Gas City TOML key: it is never emitted into
 
 One supervisor manages a list of cities.  Each city owns a directory, its
 generated =city.toml=/=pack.toml=, its =files=, and its registration in the
-instance's =cities.toml=.  City names must be unique per supervisor (they become
-the tmux socket names); distinct supervisors may manage disjoint or disjointly
-named cities.
+instance's =cities.toml=.  City names must match
+=^[a-zA-Z0-9][a-zA-Z0-9._-]*$= and be unique per supervisor (they are the
+default tmux socket names).  Enabled cities must have distinct directories
+across the whole service, and enabled cities of supervisors running as the
+same user must use distinct effective tmux sockets.
 
 #+begin_src scheme
 (service gascity-service-type
@@ -317,15 +324,15 @@ account, the directories and the paths.  Its =settings= field owns the
 | Field | Accessor | Role |
 |-------+----------+------|
 | =id= | =gascity-supervisor-configuration-id= | unique; suffixes the Shepherd service, log file and socket |
-| =package= | =gascity-supervisor-configuration-package= | the =gc= package (default =gascity=, the release the records model; see [[*Which gc]]) |
+| =package= | =gascity-supervisor-configuration-package= | the =gc= package, a package record (default =gascity=, the release the records model; see [[*Which gc]]) |
 | =user= | =gascity-supervisor-configuration-user= | account (system only; default =gascity=) |
 | =group= | =gascity-supervisor-configuration-group= | group (system only; default =gascity=) |
 | =create-account?= | =gascity-supervisor-configuration-create-account?= | declare the user and its groups (system only; default =#t=); see below |
 | =gc-home= | =gascity-supervisor-configuration-gc-home= | =GC_HOME=, with the socket and lock (default =<state-directory>/.gc=) |
 | =state-directory= | =gascity-supervisor-configuration-state-directory= | account home and parent of derived city dirs |
 | =log-directory= | =gascity-supervisor-configuration-log-directory= | supervisor and provision logs (root-owned for system; see [[*Lifecycle and ownership]]) |
-| =bind= | =gascity-supervisor-configuration-bind= | API bind (default =127.0.0.1=) |
-| =port= | =gascity-supervisor-configuration-port= | API port (required when >1 instance; else 8372) |
+| =bind= | =gascity-supervisor-configuration-bind= | API bind; non-blank; overrides a non-blank =settings.bind= when set (unset: =settings.bind=, else =127.0.0.1=) |
+| =port= | =gascity-supervisor-configuration-port= | API port; overrides =settings.port= when set (effective port required when >1 instance; else 8372; a settings port =<= 0= means unset) |
 | =settings= | =gascity-supervisor-configuration-settings= | =<gascity-supervisor-settings-configuration>= |
 | =packages= | =gascity-supervisor-configuration-packages= | *extra* packages on the supervisor =PATH=.  Do not list =gc=, =bd= or =dolt=: =package= and everything it propagates are on =PATH= already, first (see [[#supervisor-path]]) |
 | =path-directories= | =gascity-supervisor-configuration-path-directories= | absolute directories appended to =PATH= after the package =bin= directories (default ='()=); see [[#supervisor-environment]] |
@@ -395,14 +402,23 @@ The settings record (=gascity-supervisor-settings-configuration=) owns
 | =[events.export].batch_interval= | =gascity-supervisor-settings-configuration-events-export-batch-interval= |
 | =[events.export].export_ref= | =gascity-supervisor-settings-configuration-events-export-export-ref= |
 
+The supervisor instance's =bind= and =port= fields override
+=[supervisor].bind= and =[supervisor].port= of the settings record when set.
+The instance's =bind= must be non-blank, and a blank or whitespace-only
+=settings.bind= counts as unset.  The generated =supervisor.toml= always
+carries the effective values: =bind= falls back to =settings.bind= (when
+non-blank) and then =127.0.0.1=, and =port= to =settings.port= (a value =<= 0=
+counts as unset) and then 8372 for a lone instance.  A positive settings port
+above 65535 is rejected at evaluation.
+
 The city record (=gascity-city-configuration=) has identity fields (service
 configuration, *not* emitted to =city.toml=) and the =city.toml= container
 fields (emitted):
 
 | Field | Accessor | Emitted? |
 |-------+----------+----------|
-| =name= | =gascity-city-configuration-name= | no (registry name; required) |
-| =directory= | =gascity-city-configuration-directory= | no (default =<state-directory>/<name>=) |
+| =name= | =gascity-city-configuration-name= | no (registry name; required; =^[a-zA-Z0-9][a-zA-Z0-9._-]*$=) |
+| =directory= | =gascity-city-configuration-directory= | no (default =<state-directory>/<name>=; distinct among enabled cities) |
 | =enabled?= | =gascity-city-configuration-enabled?= | no (default =#t=) |
 | =genesis?= | =gascity-city-configuration-genesis?= | no (default =#t=) |
 | =install-packs?= | =gascity-city-configuration-install-packs?= | no (default =#f=) |
@@ -2029,8 +2045,9 @@ every instance:
                           (install-packs? #f)))))))
 #+end_src
 
-If any instance of a multi-instance value leaves =port= unset, or two instances
-share a =gc-home= or a =(bind, port)=, evaluation fails with a =formatted-message=.
+If any instance of a multi-instance value leaves its effective =port= unset,
+or two instances share a =gc-home= or an effective =(bind, port)=, evaluation
+fails with a =formatted-message=.
 
 ** A home config
 
@@ -2260,6 +2277,28 @@ service defaults, so neither hardcodes the host's =$HOME= or a state path.
   guix system build -L modules examples/gascity/github-machine-user.scm
   #+end_src
 
+=make check-system= runs the marionette VM tests of the service modules:
+
+#+begin_src sh
+make check-system SYSTEM_TEST_FILES=tests/r0man/guix/services/gascity/system.scm
+make check-system SYSTEM_TEST_FILES=tests/r0man/guix/services/gascity/home-system.scm
+#+end_src
+
+- =system.scm= boots three machine-wide supervisors with separate
+  =gc-home=, ports, cities and accounts, and checks service startup, account
+  reuse, ownership, registries, sockets and locks.
+- =home-system.scm= boots a machine-wide supervisor and alice's Home service
+  at once (distinct ports, =gc-home=, registries and sockets).  It waits for
+  the Home activation, simulates alice's login to start her user Shepherd,
+  and checks that both cities are materialized, owned and valid, that the
+  Home supervisor runs as alice with her paths and no builder =$HOME=, and
+  that both services stay isolated.
+
+The container smoke tests below cover additional ground that the VM tests do
+not: =guix home container= and =guix system container= invocation, the
+read-only =git-config=, rig and file parity checks, =gc prime=/=gc reload=,
+split storage, =herd= stop/preserve lifecycle and the interactive demos.
+
 =scripts/gascity/container-smoke-test= wraps the image invocations:
 
 #+begin_src sh
@@ -2268,7 +2307,7 @@ scripts/gascity/container-smoke-test split    # a split city's SQLite binding co
 scripts/gascity/container-smoke-test system   # machine-wide lifecycle
 scripts/gascity/container-smoke-test stop     # herd stop ends the sessions
 scripts/gascity/container-smoke-test stop-preserve  # they survive and are adopted
-scripts/gascity/container-smoke-test all      # both, in that order
+scripts/gascity/container-smoke-test all      # all of the above, in order
 #+end_src
 
 The =home= check builds =examples/gascity/home.scm= with
@@ -3264,20 +3303,24 @@ deleted on disk.  Re-enabling or re-adding a city re-registers it.
 | =register?= | =#t= | include the city in the declared =[[cities]]= set of the instance's registry |
 | =soft-reload?= | =#t= | after an activation changed the city's files, ask its controller for =gc reload --soft= (see [[*Reload and restart]]) |
 
-A city with =register? #f= is materialized and genesis-ed but never registered
-(useful for a city another supervisor owns).  =install-packs? #t= makes the
-supervisor wait on a network fetch; a fetch failure leaves the city visibly down
-without failing the system reconfigure.
+A city with =register? #f= is materialized and genesis-ed but never registered,
+so the supervisor does not manage it (useful when the city is started outside
+the supervisor); enabled cities still need their own directory and tmux socket
+whether registered or not.  =install-packs? #t= makes the supervisor wait on a
+network fetch; a fetch failure leaves the city visibly down without failing the
+system reconfigure.
 
 ** Per-instance port rules
 
 Gas City cannot disable its API listener (=[supervisor].port <= 0= resolves to
 8372, and a failed bind exits with a port-in-use code, which under Shepherd
-would crash-loop).  A lone instance defaults to =8372=; every instance of a
-multi-instance value must set =port= explicitly, and two instances that share a
-=(bind, port)= — or a =gc-home= — fail closed at evaluation.  Never persist an
-ephemeral port.  The service forwards =[supervisor].port= into the generated
-=supervisor.toml=.
+would crash-loop).  The service treats a settings port =<= 0= as unset: a lone
+instance defaults to =8372=; every instance of a multi-instance value must set
+an effective =port= explicitly (either =port= field), and two instances that
+share an effective =(bind, port)= — or a =gc-home= — fail closed at evaluation.
+A positive settings port above 65535 is rejected.  Never persist an ephemeral
+port.  The service forwards the effective =[supervisor].port= and
+=[supervisor].bind= into the generated =supervisor.toml=.
 
 ** Workspace identity
 :PROPERTIES:
