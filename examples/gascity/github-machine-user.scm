@@ -47,6 +47,9 @@
              (r0man guix services gascity)
              (r0man guix services github-token))
 
+;;; The minimal-city helper.
+(load (string-append (dirname (current-filename)) "/common.scm"))
+
 ;;; The machine user's identity.  Keep its email private on GitHub and
 ;;; enable "Block command line pushes that expose my email"; commits then
 ;;; use the `<id>+<login>@users.noreply.github.com' address.
@@ -71,14 +74,4 @@
                                             #:token-file %token-file))
              (packages (list (github-token-gh %token-file github-cli)))
              (cities
-              (list
-               (gascity-city-configuration
-                (name "upstream")
-                (install-packs? #f)
-                (workspace (gascity-workspace-configuration
-                            (name "upstream")
-                            (provider "claude")))
-                (providers
-                 (list (cons "claude"
-                             (gascity-provider-configuration
-                              (base "builtin:claude")))))))))))))
+              (list (minimal-city "upstream"))))))))

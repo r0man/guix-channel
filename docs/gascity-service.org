@@ -1608,7 +1608,11 @@ All records are written by hand, as =define-configuration= records, one module p
 
 | Module | Contents |
 |--------+----------|
-| =(r0man guix services gascity)= | the service: validation, the activation and provision programs, the Shepherd services, the service type |
+| =(r0man guix services gascity)= | the service: validation, the program wrappers, the Shepherd services, the service type |
+| =(r0man guix services gascity activation)= | the body of the activation program: materializing files, `files'/`rig-files' convergence, reloading a changed city |
+| =(r0man guix services gascity provision)= | the body of the provision one-shot: genesis, the registry merge, the stamp and import sync |
+| =(r0man guix services gascity script)= | the helpers shared by the service and the generated programs |
+| =(r0man guix services gascity dolt-config)= | the merge of keys into Dolt's `config_global.json' |
 | =(r0man guix services gascity records root)= | the root records: supervisor, supervisor settings, city and pack; the document builders |
 | =(r0man guix services gascity records providers)= | workspace, providers, upstreams, imports, model prices |
 | =(r0man guix services gascity records agents)= | agents, agent defaults, context advisory, overrides, agent and named-session patches, named sessions |

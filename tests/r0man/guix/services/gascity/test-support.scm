@@ -7,6 +7,7 @@
   #:use-module (guix gexp)
   #:use-module (r0man guix toml)
   #:use-module (tests r0man guix toml support)
+  #:use-module (srfi srfi-13)
   #:use-module (srfi srfi-34)
   #:use-module (ice-9 popen)
   #:use-module (ice-9 textual-ports)
@@ -16,6 +17,7 @@
                test-rendered-documents)
   #:export (approximate-deeply
             %guix-modules
+            module-source
             write-program-source
             run-program
             formatted-message-text
@@ -52,6 +54,16 @@ replaces that sub-expression."
   ;; programs under test import.
   (let ((utils (search-path %load-path "guix/build/utils.scm")))
     (dirname (dirname (dirname utils)))))
+
+(define (module-source name)
+  "Return the source text of the module NAME, a list of symbols."
+  (let ((file (search-path %load-path
+                           (string-append
+                            (string-join (map symbol->string name) "/")
+                            ".scm"))))
+    (unless file
+      (error "module source not found" name))
+    (call-with-input-file file get-string-all)))
 
 (define* (write-program-source program file #:key (rewrite (const #f)))
   "Write the approximate source of PROGRAM, a program file, to FILE so that

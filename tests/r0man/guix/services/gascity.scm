@@ -7,7 +7,9 @@
   #:use-module (gnu system accounts)
   #:use-module (guix diagnostics)
   #:use-module (guix gexp)
-  #:use-module ((guix packages) #:select (package-name))
+  #:use-module ((guix packages)
+                #:select (package-name
+                          package-transitive-propagated-inputs))
   #:use-module ((r0man guix packages task-management)
                 #:select (gascity gascity-next beads))
   #:use-module ((r0man guix packages golang-dolthub) #:select (dolt))
@@ -1747,17 +1749,37 @@ without extra-config"
       (string-suffix? expected path)))
 
   ;; PATH is first-wins and starts with `package' and what it propagates.
-  (test-equal "the gc package and what it propagates head PATH, before packages"
-    '("gascity-next" "beads-for-gascity-next" "dolt-next")
-    (let ((names (map package-name
-                      ((@@ (r0man guix services gascity)
-                           gascity-supervisor-path-packages)
-                       (gascity-supervisor-configuration
-                        (package gascity-next)
-                        (packages (list hello)))))))
-      (and (< (list-index (lambda (name) (string=? name "dolt-next")) names)
-              (list-index (lambda (name) (string=? name "hello")) names))
-           (list-head names 3))))
+  (test-assert "the gc package and what it propagates head PATH, before packages"
+    (let* ((packages ((@@ (r0man guix services gascity)
+                          gascity-supervisor-path-packages)
+                      (gascity-supervisor-configuration
+                       (package gascity-next)
+                       (packages (list hello)))))
+           (names (map package-name packages))
+           (hello-index (list-index (lambda (name)
+                                      (string=? name "hello"))
+                                    names))
+           (propagated (cons gascity-next
+                             (filter-map
+                              (@@ (r0man guix services gascity)
+                                  gascity-input-package)
+                              (package-transitive-propagated-inputs
+                               gascity-next)))))
+      (and
+       ;; dolt-next is an alias of dolt; coreutils-minimal and the other
+       ;; propagated tools may come before it, but all of them must be here.
+       (every (lambda (name) (member name names))
+              '("gascity-next" "beads-for-gascity-next" "dolt"))
+       ;; Every package gc propagates precedes the operator's packages.
+       (every (lambda (package)
+                (let ((index (list-index
+                              (lambda (name)
+                                (string=? name (package-name package)))
+                              names)))
+                  (and index hello-index (< index hello-index))))
+              propagated)
+       ;; No package appears twice, so PATH has no dead bin directory.
+       (= (length names) (length (delete-duplicates names))))))
 
   (test-assert "another build of a propagated tool in packages is refused"
     (let ((message (error-message
@@ -1965,11 +1987,13 @@ inspection."
       (string-contains source ".gascity-provision-stamp"))
 
     (test-assert "the program tolerates gc init's already-initialized exit"
-      (and (string-contains source "already-initialized?")
-           (string-contains source "status:exit-val")))
+      (let ((module (module-source '(r0man guix services gascity provision))))
+        (and (string-contains module "already-initialized?")
+             (string-contains module "status:exit-val"))))
 
     (test-assert "the program skips a rerun whose inputs still match"
-      (string-contains source "provision-complete?"))))
+      (string-contains (module-source '(r0man guix services gascity provision))
+                       "provision-complete?"))))
 
 
 ;;;

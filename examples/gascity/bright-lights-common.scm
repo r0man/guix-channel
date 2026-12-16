@@ -16,6 +16,9 @@
              (r0man guix services gascity)
              (srfi srfi-1))
 
+;;; The builtin-pack and minimal-city helpers.
+(load (string-append (dirname (current-filename)) "/common.scm"))
+
 (define %demo-agent-clis
   ;; gc's builtin provider name and the package of its CLI.
   `(("claude" . ,claude-code)
@@ -46,9 +49,7 @@
 (define %demo-provider-records
   ;; gc wants every provider declared, builtin ones too.
   (map (lambda (provider)
-         (cons (car provider)
-               (gascity-provider-configuration
-                (base (string-append "builtin:" (car provider))))))
+         (builtin-provider (car provider)))
        %demo-providers))
 
 (define %demo-port
@@ -95,3 +96,37 @@ When you find nothing, say so.
 (define %demo-files
   ;; The `files' of the city: what gc reads as files, here the prompt.
   (list (cons "agents/reviewer/prompt.template.md" %demo-reviewer-prompt)))
+
+(define (bright-lights-city rig-path)
+  "Return the bright-lights city configuration with its rig at RIG-PATH."
+  (gascity-city-configuration
+   (inherit (minimal-city "bright-lights"))
+   (workspace (gascity-workspace-configuration
+               (name "bright-lights")
+               (provider %demo-default-provider)))
+   (providers %demo-provider-records)
+   ;; The controller initializes a declared rig itself, as the service
+   ;; account; do not also run `gc rig add'.
+   (rigs
+    (list
+     (gascity-rig-configuration
+      (name "my-project")
+      (path rig-path)
+      (prefix "mp"))))
+   (daemon (gascity-daemon-configuration
+            (patrol-interval "30s")
+            (max-restarts 5)))
+   ;; The tutorial's code reviewer, bound to the rig: sling to
+   ;; `my-project/reviewer'.
+   (pack (gascity-pack-configuration
+          (inherit (builtin-pack "bright-lights"))
+          (agents (list %demo-reviewer-agent))))
+   ;; Its prompt.
+   (files %demo-files)
+   ;; Read mail is purged a day after it was read; mail itself stays
+   ;; with the default provider (beads).
+   (mail (gascity-mail-configuration
+          (retention-ttl "24h")))
+   ;; The city API listens on the loopback interface only.
+   (api (gascity-api-configuration
+         (bind "127.0.0.1")))))

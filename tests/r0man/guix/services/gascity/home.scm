@@ -531,7 +531,8 @@ user, as `home-gascity-supervisor-configurations' leaves it."
          (source (deep-string
                   (gascity-supervisor-provision-program config))))
     (and (string-contains source (failure-file "/srv" "a"))
-         (string-contains source "the last activation failed"))))
+         (string-contains (module-source '(r0man guix services gascity provision))
+                          "the last activation failed"))))
 
 ;;;
 ;;; System to Home service mapping.

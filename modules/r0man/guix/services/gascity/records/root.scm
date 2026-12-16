@@ -23,8 +23,9 @@
 ;;; them: the supervisor and its `supervisor.toml' settings, the pack
 ;;; (`pack.toml') and the city (`city.toml').  The supervisor record is
 ;;; service configuration and is not serialized.  The city record is
-;;; serialized field by field; the settings and the pack keep a hand-written
-;;; `->toml', because they group flat fields into tables.
+;;; serialized field by field; the settings and the pack group their fields
+;;; into tables with a field placement (see
+;;; `gascity-serialize-record-tables').
 ;;;
 ;;; The document builders layer `extra-config' over the generated nodes,
 ;;; refuse literal secrets, and return gexps that lower to the text of each
@@ -510,73 +511,125 @@ city at gc's defaults)."))
 `[events.export].export_ref'.")
   (prefix gascity-))
 
+;;;
+;;; Field tables.
+;;;
+
+;; The supervisor settings and the pack group their fields into tables.
+;; Their `->toml' procedures derive the tables from the fields of the record
+;; and a placement procedure, so that a field added to either record cannot
+;; be left out of the TOML.
+
+(define (gascity-record-field-nodes config field key)
+  "Return the TOML nodes of FIELD of CONFIG, serialized as KEY, or the empty
+list when FIELD owns no TOML key."
+  (let ((serializer (configuration-field-serializer field)))
+    (if (or (not serializer) (eq? serializer empty-serializer))
+        '()
+        (serializer key ((configuration-field-getter field) config)))))
+
+(define (gascity-add-node-group groups path nodes)
+  "Return GROUPS, an ordered alist of table path to TOML nodes, with NODES
+appended to the group of PATH: a new group is added at the end when PATH has
+none."
+  (let ((entry (assoc path groups)))
+    (if entry
+        (map (lambda (group)
+               (if (eq? group entry)
+                   (cons path (append (cdr group) nodes))
+                   group))
+             groups)
+        (append groups (list (cons path nodes))))))
+
+(define (gascity-table-buckets entries)
+  "Return ENTRIES, an ordered list of (PATH . NODES), as an ordered alist of
+the first key of PATH to the entries with that key dropped, or to the entries
+whose PATH is empty under #f.  Keys are in order of first appearance."
+  (let loop ((entries entries) (buckets '()) (order '()))
+    (if (null? entries)
+        (map (lambda (key)
+               (cons key (reverse (cdr (assoc key buckets)))))
+             (reverse order))
+        (let* ((entry (car entries))
+               (path (car entry))
+               (key (and (pair? path) (car path)))
+               (subentry (cons (if key (cdr path) '()) (cdr entry)))
+               (bucket (assoc key buckets)))
+          (if bucket
+              (loop (cdr entries)
+                    (cons (cons key (cons subentry (cdr bucket)))
+                          (remove (lambda (candidate)
+                                    (equal? (car candidate) key))
+                                  buckets))
+                    order)
+              (loop (cdr entries)
+                    (cons (cons key (list subentry)) buckets)
+                    (cons key order)))))))
+
+(define (gascity-table-nodes entries)
+  "Return the TOML nodes of ENTRIES, an ordered list of (PATH . NODES), nested
+into tables along PATH: the empty PATH holds the nodes of the current table,
+and a table is left out when it has no nodes.  Nodes and tables keep the
+order in which they first appear."
+  (append-map
+   (lambda (bucket)
+     (let ((key (car bucket))
+           (subentries (cdr bucket)))
+       (if key
+           (let ((nodes (gascity-table-nodes subentries)))
+             (if (null? nodes)
+                 '()
+                 (list (apply toml-table key nodes))))
+           (append-map cdr subentries))))
+   (gascity-table-buckets entries)))
+
+(define (gascity-serialize-record-tables config fields placement)
+  "Return the TOML nodes of CONFIG, whose fields are FIELDS, grouped into
+tables.  PLACEMENT is called with the name of each field, a symbol, and
+returns (PATH . KEY): PATH is the list of table keys from the root, empty for
+nodes of the root table, and KEY is the name or TOML key the serializer of the
+field is called with."
+  (gascity-table-nodes
+   (fold (lambda (field groups)
+           (let* ((name (configuration-field-name field))
+                  (placement (placement name))
+                  (path (car placement))
+                  (nodes (gascity-record-field-nodes
+                          config field (cdr placement))))
+             (if (null? nodes)
+                 groups
+                 (gascity-add-node-group groups path nodes))))
+         '()
+         fields)))
+
+(define %gascity-supervisor-settings-sections
+  ;; The table path of each group of settings fields and the prefix of their
+  ;; names, longest prefix first.  The rest of a field name is its TOML key,
+  ;; so a field named `events-export-token-file' is `token_file' in
+  ;; `[events.export]'.
+  '(("publication-tenant-auth-" "publication" "tenant_auth")
+    ("publication-" "publication")
+    ("events-export-" "events" "export")
+    ("" "supervisor")))
+
+(define (gascity-supervisor-settings-field-placement field)
+  "Return the (TABLE-PATH . KEY) placement of FIELD, a field name of the
+supervisor settings."
+  (let* ((name (symbol->string field))
+         (section (find (lambda (entry)
+                          (string-prefix? (car entry) name))
+                        %gascity-supervisor-settings-sections))
+         (key (substring name (string-length (car section)))))
+    (cons (cdr section) (string->symbol key))))
+
 (define (gascity-supervisor-settings-configuration->toml config)
   "Return the ordered list of TOML nodes for the body of CONFIG, a
-<gascity-supervisor-settings-configuration>: the `[supervisor]' and
-`[publication]' tables and the `[events.export]' table."
-  (match-record config <gascity-supervisor-settings-configuration>
-    (port bind patrol-interval allow-mutations? allowed-origins allowed-hosts
-          write-auth-verify-key write-auth-required?
-          write-auth-allow-unverified? read-auth-verify-key read-auth-required?
-          publication-provider publication-tenant-slug
-          publication-public-base-domain publication-tenant-base-domain
-          publication-tenant-auth-policy-ref events-export-endpoint
-          events-export-cities events-export-token events-export-token-file
-          events-export-actor-salt events-export-batch-max-events
-          events-export-batch-interval events-export-export-ref)
-    (append
-     (gascity-serialize-subtable
-      "supervisor"
-      (append
-       (gascity-serialize-maybe-integer "port" port)
-       (gascity-serialize-maybe-string "bind" bind)
-       (gascity-serialize-maybe-string "patrol_interval" patrol-interval)
-       (gascity-serialize-maybe-boolean "allow_mutations" allow-mutations?)
-       (gascity-serialize-list-of-strings "allowed_origins" allowed-origins)
-       (gascity-serialize-list-of-strings "allowed_hosts" allowed-hosts)
-       (gascity-serialize-maybe-string "write_auth_verify_key"
-                                       write-auth-verify-key)
-       (gascity-serialize-maybe-boolean "write_auth_required"
-                                        write-auth-required?)
-       (gascity-serialize-maybe-boolean "write_auth_allow_unverified"
-                                        write-auth-allow-unverified?)
-       (gascity-serialize-maybe-string "read_auth_verify_key"
-                                       read-auth-verify-key)
-       (gascity-serialize-maybe-boolean "read_auth_required"
-                                        read-auth-required?))
-      identity)
-     (gascity-serialize-subtable
-      "publication"
-      (append
-       (gascity-serialize-maybe-string "provider" publication-provider)
-       (gascity-serialize-maybe-string "tenant_slug" publication-tenant-slug)
-       (gascity-serialize-maybe-string "public_base_domain"
-                                       publication-public-base-domain)
-       (gascity-serialize-maybe-string "tenant_base_domain"
-                                       publication-tenant-base-domain)
-       (gascity-serialize-subtable
-        "tenant_auth"
-        (gascity-serialize-maybe-string "policy_ref"
-                                        publication-tenant-auth-policy-ref)
-        identity))
-      identity)
-     (gascity-serialize-subtable
-      "events"
-      (gascity-serialize-subtable
-       "export"
-       (append
-        (gascity-serialize-maybe-string "endpoint" events-export-endpoint)
-        (gascity-serialize-list-of-strings "cities" events-export-cities)
-        (gascity-serialize-maybe-string "token" events-export-token)
-        (gascity-serialize-maybe-string "token_file" events-export-token-file)
-        (gascity-serialize-maybe-string "actor_salt" events-export-actor-salt)
-        (gascity-serialize-maybe-integer "batch_max_events"
-                                         events-export-batch-max-events)
-        (gascity-serialize-maybe-string "batch_interval"
-                                        events-export-batch-interval)
-        (gascity-serialize-maybe-boolean "export_ref" events-export-export-ref))
-       identity)
-      identity))))
+<gascity-supervisor-settings-configuration>: the `[supervisor]',
+`[publication]', `[publication.tenant_auth]' and `[events.export]' tables."
+  (gascity-serialize-record-tables
+   config
+   gascity-supervisor-settings-configuration-fields
+   gascity-supervisor-settings-field-placement))
 
 (define-gascity-record gascity-supervisor-settings-configuration
   (serializer gascity-supervisor-settings-configuration->toml))
@@ -657,60 +710,34 @@ to its prompt; a schema-1 pack keeps them as `[[agent]]' tables.")
    "Emitted as `[[pricing]]'.")
   (prefix gascity-))
 
+(define %gascity-pack-meta-fields
+  ;; The fields of the pack record that form the `[pack]' table of
+  ;; `pack.toml'; the rest are root-level tables, in schema order.
+  '(name schema version requires-gc description includes requires))
+
+(define (gascity-pack-configuration-field-placement field)
+  "Return the (TABLE-PATH . KEY) placement of FIELD, a field name of the pack
+record: the fields of `[pack]' go there, the rest are root-level tables."
+  (cons (if (memq field %gascity-pack-meta-fields) '("pack") '())
+        field))
+
 (define (gascity-pack-configuration->toml config)
   "Return the ordered list of TOML nodes for the body of CONFIG, a
 <gascity-pack-configuration>.  Raise when two services or two webhooks have
 the same name."
-  (match-record config <gascity-pack-configuration>
-    (name schema version requires-gc description includes requires imports
-          agent-defaults agents named-sessions services webhooks providers
-          upstreams runtimes patches doctor commands global pricing)
-    (gascity-validate-agents "gascity-pack-configuration" agents)
-    (gascity-validate-named-sessions "gascity-pack-configuration"
-                                     named-sessions)
-    (gascity-validate-services "gascity-pack-configuration" services)
-    (gascity-validate-webhooks "gascity-pack-configuration" webhooks)
-    (append
-     (gascity-serialize-subtable
-      "pack"
-      (append
-       (gascity-serialize-maybe-string "name" name)
-       (gascity-serialize-maybe-integer "schema" schema)
-       (gascity-serialize-maybe-string "version" version)
-       (gascity-serialize-maybe-string "requires_gc" requires-gc)
-       (gascity-serialize-maybe-string "description" description)
-       (gascity-serialize-list-of-strings "includes" includes)
-       (gascity-serialize-subtables "requires" requires
-                                    gascity-pack-requirement-configuration->toml))
-      identity)
-     (gascity-serialize-alist-subtables "imports" imports
-                                        gascity-import-configuration->toml)
-     (gascity-serialize-subtable "agent_defaults" agent-defaults
-                                 gascity-agent-defaults-configuration->toml)
-     (gascity-serialize-subtables "agent" agents
-                                  gascity-agent-configuration->toml)
-     (gascity-serialize-subtables "named_session" named-sessions
-                                  gascity-named-session-configuration->toml)
-     (gascity-serialize-subtables "service" services
-                                  gascity-service-configuration->toml)
-     (gascity-serialize-subtables "webhook" webhooks
-                                  gascity-webhook-configuration->toml)
-     (gascity-serialize-alist-subtables "providers" providers
-                                        gascity-provider-configuration->toml)
-     (gascity-serialize-alist-subtables "upstreams" upstreams
-                                        gascity-upstream-configuration->toml)
-     (gascity-serialize-alist-subtables "runtimes" runtimes
-                                        gascity-pack-runtime-entry-configuration->toml)
-     (gascity-serialize-subtable "patches" patches
-                                 gascity-pack-patches-configuration->toml)
-     (gascity-serialize-subtables "doctor" doctor
-                                  gascity-pack-doctor-entry-configuration->toml)
-     (gascity-serialize-subtables "commands" commands
-                                  gascity-pack-command-entry-configuration->toml)
-     (gascity-serialize-subtable "global" global
-                                 gascity-pack-global-configuration->toml)
-     (gascity-serialize-subtables "pricing" pricing
-                                  gascity-model-pricing-configuration->toml))))
+  (gascity-validate-agents "gascity-pack-configuration"
+                           (gascity-pack-configuration-agents config))
+  (gascity-validate-named-sessions
+   "gascity-pack-configuration"
+   (gascity-pack-configuration-named-sessions config))
+  (gascity-validate-services "gascity-pack-configuration"
+                             (gascity-pack-configuration-services config))
+  (gascity-validate-webhooks "gascity-pack-configuration"
+                             (gascity-pack-configuration-webhooks config))
+  (gascity-serialize-record-tables
+   config
+   gascity-pack-configuration-fields
+   gascity-pack-configuration-field-placement))
 
 (define-gascity-record gascity-pack-configuration
   (serializer gascity-pack-configuration->toml))

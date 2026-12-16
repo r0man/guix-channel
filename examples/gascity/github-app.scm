@@ -57,6 +57,9 @@
              (r0man guix services github-app-token)
              (r0man guix services github-token))
 
+;;; The minimal-city helper.
+(load (string-append (dirname (current-filename)) "/common.scm"))
+
 ;;; The App's bot identity: `<slug>[bot]' and
 ;;; `<bot-user-id>+<slug>[bot]@users.noreply.github.com', where the bot user
 ;;; id is the `id' of https://api.github.com/users/<slug>%5Bbot%5D.
@@ -109,17 +112,7 @@
              (git-config %git-config)
              (packages (list (github-token-gh %token-file github-cli)))
              (cities
-              (list
-               (gascity-city-configuration
-                (name "guix-channel")
-                (install-packs? #f)
-                (workspace (gascity-workspace-configuration
-                            (name "guix-channel")
-                            (provider "claude")))
-                (providers
-                 (list (cons "claude"
-                             (gascity-provider-configuration
-                              (base "builtin:claude"))))))))))
+              (list (minimal-city "guix-channel")))))
    ;; The same git configuration for interactive sessions as the account.
    ;; An explicit, minimal service list: `%base-home-services' would start a
    ;; user Shepherd from login shells.

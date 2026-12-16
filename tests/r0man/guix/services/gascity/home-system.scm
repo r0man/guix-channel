@@ -7,8 +7,6 @@
 ;;;   guix build --log-file $(guix build -e '(@ (tests r0man guix services gascity home-system) %test-gascity-home-system)')
 
 (define-module (tests r0man guix services gascity home-system)
-  #:use-module (gnu bootloader)
-  #:use-module (gnu bootloader u-boot)
   #:use-module (gnu home)
   #:use-module (gnu home services)
   #:use-module (gnu packages bash)
@@ -27,58 +25,8 @@
   #:use-module (r0man guix home services gascity)
   #:use-module (r0man guix services gascity)
   #:use-module (srfi srfi-64)
+  #:use-module (tests r0man guix services gascity system-support)
   #:export (%test-gascity-home-system))
-
-;; Never installed (the VM boots with -kernel); unlike GRUB it builds on
-;; aarch64.
-(define %bootloader
-  (bootloader-configuration
-   (bootloader u-boot-bootloader)
-   (targets '("/dev/sdX"))))
-
-;; On aarch64 the serial console is the PL011 UART of the virt machine.
-;; `net.ifnames=0' names the NIC eth0, which %qemu-static-networking expects.
-(define %marionette-qemu-args
-  (if (target-aarch64?) '("-M" "virt" "-cpu" "max") '()))
-
-(define %kernel-arguments
-  (delete
-   "quiet"
-   (append
-    (if (target-aarch64?)
-        '("earlycon=pl011,0x9000000" "console=ttyAMA0")
-        '())
-    '("net.ifnames=0")
-    %default-kernel-arguments)))
-
-(define %pin
-  ;; The builtin packs gc ships, so genesis needs no network.
-  "sha:f895c0ff47d6ee9334ed282a416387eb5b084d24")
-
-(define (city name)
-  (gascity-city-configuration
-   (name name)
-   (install-packs? #f)
-   (workspace (gascity-workspace-configuration
-               (name name)
-               (provider "claude")))
-   (providers
-    (list (cons "claude"
-                (gascity-provider-configuration
-                 (base "builtin:claude")))))
-   (pack (gascity-pack-configuration
-          (name name)
-          (schema 2)
-          (imports
-           (list
-            (cons "core"
-                  (gascity-import-configuration
-                   (source "https://github.com/gastownhall/gascity.git//internal/bootstrap/packs/core")
-                   (version %pin)))
-            (cons "bd"
-                  (gascity-import-configuration
-                   (source "https://github.com/gastownhall/gascity.git//examples/bd")
-                   (version %pin)))))))))
 
 (define %system-supervisor
   (gascity-supervisor-configuration
@@ -86,7 +34,7 @@
    (dolt (gascity-supervisor-dolt-configuration
           (user-name "Gas City")
           (user-email "gascity@example.com")))
-   (cities (list (city "system-city")))))
+   (cities (list (minimal-city "system-city")))))
 
 (define %home-supervisor
   (gascity-supervisor-configuration
@@ -96,7 +44,7 @@
    (dolt (gascity-supervisor-dolt-configuration
           (user-name "Gas City")
           (user-email "gascity@example.com")))
-   (cities (list (city "home-city")))))
+   (cities (list (minimal-city "home-city")))))
 
 (define %home
   (home-environment
@@ -451,15 +399,6 @@ alice's Home supervisor."
           (test-end))))
   (gexp->derivation "gascity-home-system-test" test))
 
-(define %supported-systems '("x86_64-linux" "aarch64-linux"))
-
-(define (skip-derivation)
-  (gexp->derivation
-   "gascity-home-system-test"
-   #~(begin
-       (display "SKIP: the VM test requires an x86_64 or aarch64 host.\n")
-       (exit 0))))
-
 (define %test-gascity-home-system
   (system-test
    (name "gascity-home-system")
@@ -471,4 +410,4 @@ accounts, and that the Home supervisor uses only alice's paths.")
    (value
     (if (member (%current-system) %supported-systems)
         (run-gascity-home-system-test)
-        (skip-derivation)))))
+        (skip-derivation "gascity-home-system-test")))))

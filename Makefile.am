@@ -34,52 +34,6 @@ SUFFIXES = .scm .go
 .scm.go:
 	$(AM_V_GEN)$(top_builddir)/pre-inst-env $(GUILE_TOOLS) compile $(GUILE_WARNINGS) -L "$(top_srcdir)/modules" -o "$@" "$<"
 
-# Guile inlines procedures and expands macros across modules, so a compiled
-# Gas City module also depends on the modules it imports.
-gascity_dir = modules/r0man/guix/services/gascity
-
-toml_sources = \
-  modules/r0man/guix/toml.scm modules/r0man/guix/toml/configuration.scm
-
-modules/r0man/guix/toml/configuration.go: modules/r0man/guix/toml.scm
-
-$(gascity_dir)/fields.go: $(toml_sources)
-
-gascity_records = $(gascity_dir)/records
-gascity_leaf_records = \
-  $(gascity_records)/operations.scm $(gascity_records)/services.scm \
-  $(gascity_records)/providers.scm $(gascity_records)/agents.scm \
-  $(gascity_records)/storage.scm
-gascity_record_sources = \
-  $(gascity_leaf_records) $(gascity_records)/rigs.scm \
-  $(gascity_records)/pack.scm $(gascity_dir)/records.scm \
-  $(gascity_records)/root.scm
-
-$(gascity_leaf_records:.scm=.go): $(toml_sources) $(gascity_dir)/fields.scm
-
-$(gascity_records)/rigs.go $(gascity_records)/pack.go: \
-  $(toml_sources) $(gascity_dir)/fields.scm $(gascity_leaf_records)
-
-$(gascity_dir)/records.go: \
-  $(toml_sources) $(gascity_dir)/fields.scm $(gascity_leaf_records) \
-  $(gascity_records)/rigs.scm $(gascity_records)/pack.scm
-
-$(gascity_records)/root.go: \
-  $(toml_sources) $(gascity_dir)/fields.scm $(gascity_leaf_records) \
-  $(gascity_records)/rigs.scm $(gascity_records)/pack.scm \
-  $(gascity_dir)/records.scm
-
-$(gascity_dir)/dolt-config.go: $(gascity_dir)/script.scm
-
-modules/r0man/guix/services/gascity.go: \
-  $(toml_sources) $(gascity_dir)/fields.scm $(gascity_record_sources) \
-  $(gascity_dir)/script.scm
-
-modules/r0man/guix/home/services/gascity.go: \
-  modules/r0man/guix/services/gascity.scm $(toml_sources) \
-  $(gascity_dir)/fields.scm $(gascity_record_sources) \
-  $(gascity_dir)/script.scm
-
 NOCOMP_SOURCES = \
   modules/r0man/guix/files/gnu-head.svg
 
@@ -111,8 +65,10 @@ SOURCES = \
   modules/r0man/guix/packages/terminals.scm \
   modules/r0man/guix/packages/wm.scm \
   modules/r0man/guix/services/gascity.scm \
+  modules/r0man/guix/services/gascity/activation.scm \
   modules/r0man/guix/services/gascity/dolt-config.scm \
   modules/r0man/guix/services/gascity/fields.scm \
+  modules/r0man/guix/services/gascity/provision.scm \
   modules/r0man/guix/services/gascity/records.scm \
   modules/r0man/guix/services/gascity/records/agents.scm \
   modules/r0man/guix/services/gascity/records/operations.scm \
@@ -130,6 +86,31 @@ SOURCES = \
   modules/r0man/guix/services/github-token.scm \
   modules/r0man/guix/toml.scm \
   modules/r0man/guix/toml/configuration.scm
+
+# Guile inlines procedures and expands macros across modules, so the Gas
+# City modules are compiled together: a change to any of them rebuilds all of
+# them, instead of maintaining an import graph by hand.
+gascity_sources = \
+  modules/r0man/guix/toml.scm \
+  modules/r0man/guix/toml/configuration.scm \
+  modules/r0man/guix/home/services/gascity.scm \
+  modules/r0man/guix/services/gascity.scm \
+  modules/r0man/guix/services/gascity/activation.scm \
+  modules/r0man/guix/services/gascity/dolt-config.scm \
+  modules/r0man/guix/services/gascity/fields.scm \
+  modules/r0man/guix/services/gascity/provision.scm \
+  modules/r0man/guix/services/gascity/records.scm \
+  modules/r0man/guix/services/gascity/script.scm \
+  modules/r0man/guix/services/gascity/records/agents.scm \
+  modules/r0man/guix/services/gascity/records/operations.scm \
+  modules/r0man/guix/services/gascity/records/pack.scm \
+  modules/r0man/guix/services/gascity/records/providers.scm \
+  modules/r0man/guix/services/gascity/records/rigs.scm \
+  modules/r0man/guix/services/gascity/records/root.scm \
+  modules/r0man/guix/services/gascity/records/services.scm \
+  modules/r0man/guix/services/gascity/records/storage.scm
+
+$(gascity_sources:.scm=.go): $(gascity_sources)
 
 # Regular, fast SRFI-64 tests — run by `make check`.
 UNIT_TESTS = \
@@ -184,6 +165,7 @@ EXTRA_DIST =					\
   bootstrap					\
   examples/gascity/bright-lights-common.scm	\
   examples/gascity/bright-lights-home.scm	\
+  examples/gascity/common.scm			\
   examples/gascity/bright-lights-system.scm	\
   examples/gascity/github-app.scm		\
   examples/gascity/github-machine-user.scm	\
@@ -194,6 +176,7 @@ EXTRA_DIST =					\
   tests/r0man/guix/services/gascity/container.scm	\
   tests/r0man/guix/services/gascity/parity-home.scm	\
   tests/r0man/guix/services/gascity/stop-home.scm	\
+  tests/r0man/guix/services/gascity/system-support.scm	\
   tests/r0man/guix/services/gascity/test-support.scm	\
   tests/r0man/guix/toml/support.scm			\
   scripts/gascity/demo-lib.sh			\
