@@ -42,10 +42,37 @@ run; NAME tells the files of one test run apart."
                                      (user-email "alice@example.com"))))
                       "identity"))
 
-(define* (run-scenario setup report #:optional (program %program))
+(define (activation-gexp-program configs chown? name)
+  "Return the activation gexp of CONFIGS as a file that plain `guile' can
+run; NAME tells the files of one test run apart."
+  (let ((file (string-append (or (getenv "TMPDIR") "/tmp")
+                             "/gascity-activation-gexp-test-" name "-"
+                             (number->string (getpid)) ".scm")))
+    (write-program-source
+     (program-file "activation"
+                   (gascity-supervisor-activation-gexp configs
+                                                      #:chown? chown?))
+     file)
+    file))
+
+(define %system-gexp-program
+  (activation-gexp-program (list %config) #t "system"))
+
+(define %system-pair-gexp-program
+  (activation-gexp-program
+   (list (gascity-supervisor-configuration (inherit %config) (id "a"))
+         (gascity-supervisor-configuration (inherit %config) (id "b")))
+   #t "system-pair"))
+
+(define %home-gexp-program
+  (activation-gexp-program (list %config) #f "home"))
+
+(define* (run-scenario setup report #:optional (program %program)
+                       #:key capture-stderr?)
   "Run the activation program PROGRAM in a fresh namespace after the shell
 commands SETUP, then the shell commands REPORT.  Return the combined output,
-which starts with a `status=N' line for the program's exit status."
+which starts with a `status=N' line for the program's exit status.  With
+CAPTURE-STDERR?, include the standard error of the program in the output."
   (let* ((script
           (string-append
            "set -e\n"
@@ -56,7 +83,9 @@ which starts with a `status=N' line for the program's exit status."
            setup "\n"
            "set +e\n"
            "guile --no-auto-compile -L " %guix-modules " " program
-           " >/dev/null 2>&1\n"
+           (if capture-stderr?
+               " 2>&1 >/dev/null\n"
+               " >/dev/null 2>&1\n")
            "echo status=$?\n"
            report "\n"))
          (port (open-pipe* OPEN_READ "unshare" "--map-auto" "--map-root-user"
@@ -175,9 +204,110 @@ which starts with a `status=N' line for the program's exit status."
     (and (string-contains output "status=1")
          (string-contains output "state-absent"))))
 
+(test-group "a system activation failure into a world-writable log directory"
+  (define output
+    (run-scenario
+     (string-append "mkdir -p /mnt/gascity/log\n"
+                    "chmod 0777 /mnt/gascity/log")
+     (string-append "test -e /mnt/gascity/log/supervisor-activation-failed"
+                    " && echo marker-present || echo marker-absent\n"
+                    (stat-line "/mnt/gascity/log"))
+     %system-gexp-program
+     #:capture-stderr? #t))
+
+  (test-assert "does not record the failure marker"
+    (string-contains output "marker-absent"))
+  (test-assert "prints a clear diagnostic"
+    (string-contains output
+                     "/mnt/gascity/log is not a root-owned, \
+non-writable directory"))
+  (test-assert "leaves the log directory unchanged"
+    (string-contains output "/mnt/gascity/log root root 777 directory")))
+
+(test-group "a system activation failure into a user-owned log directory"
+  (define output
+    (run-scenario
+     (string-append "mkdir -p /mnt/gascity/log\n"
+                    "chown 65534:997 /mnt/gascity/log")
+     "test -e /mnt/gascity/log/supervisor-activation-failed \
+&& echo marker-present || echo marker-absent"
+     %system-gexp-program))
+
+  (test-assert "does not record the failure marker"
+    (string-contains output "marker-absent")))
+
+(test-group "a system activation failure below a user-owned parent"
+  (define output
+    (run-scenario
+     (string-append "mkdir -p /mnt/gascity\n"
+                    "chown 65534:997 /mnt/gascity")
+     (string-append "test -e /mnt/gascity/log && echo log-present \
+|| echo log-absent\n"
+                    "test -e /mnt/gascity/log/supervisor-activation-failed \
+&& echo marker-present || echo marker-absent")
+     %system-gexp-program))
+
+  (test-assert "does not create the log directory"
+    (string-contains output "log-absent"))
+  (test-assert "does not record the failure marker"
+    (string-contains output "marker-absent")))
+
+(test-group "a system activation failure creates a root-owned log directory"
+  (define output
+    (run-scenario
+     ""
+     (string-join
+      (map stat-line
+           '("/mnt/gascity" "/mnt/gascity/log"
+             "/mnt/gascity/log/supervisor-activation-failed"))
+      "\n")
+     %system-gexp-program))
+
+  (test-assert "creates the missing components with mode 0755"
+    (and (string-contains output "/mnt/gascity root root 755 directory")
+         (string-contains output "/mnt/gascity/log root root 755 directory")))
+  (test-assert "records the failure marker as root, mode 0600"
+    (string-contains output
+                     "/mnt/gascity/log/supervisor-activation-failed root root 600 regular")))
+
+(test-group "system instances whose activation programs fail"
+  (define output
+    (run-scenario
+     ""
+     (string-join
+      (map stat-line
+           '("/mnt/gascity/log/supervisor-a-activation-failed"
+             "/mnt/gascity/log/supervisor-b-activation-failed"))
+      "\n")
+     %system-pair-gexp-program))
+
+  (test-assert "do not abort the system activation"
+    (string-contains output "status=0"))
+  (test-assert "are each recorded"
+    (and (string-contains output
+                          "supervisor-a-activation-failed root root 600 regular")
+         (string-contains output
+                          "supervisor-b-activation-failed root root 600 regular"))))
+
+(test-group "a home activation failure into a user-owned log directory"
+  (define output
+    (run-scenario
+     (string-append "mkdir -p /mnt/gascity/log\n"
+                    "chown 65534:997 /mnt/gascity/log\n"
+                    "chmod 0777 /mnt/gascity/log")
+     "test -e /mnt/gascity/log/supervisor-activation-failed \
+&& echo marker-present || echo marker-absent"
+     %home-gexp-program))
+
+  (test-assert "records the failure marker"
+    (string-contains output "marker-present")))
+
 (test-rendered-documents)
 
 (test-end "gascity-activation")
 
 (delete-file %program)
 (delete-file %identity-program)
+(delete-file %system-gexp-program)
+(delete-file %system-pair-gexp-program)
+(delete-file %home-gexp-program)

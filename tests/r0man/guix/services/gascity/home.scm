@@ -165,6 +165,17 @@ user, as `home-gascity-supervisor-configurations' leaves it."
     (list (key (gascity-supervisor-gc-home config))
           (key (gascity-supervisor-state-directory config)))))
 
+(test-equal "runtime file name keys normalize lexical aliases"
+  '("~" "~/.gc" "~/.gc" "~/.gc" "$XDG_STATE_HOME/city"
+    "$XDG_STATE_HOME/city")
+  (map key
+       (list (gascity-home-file-name ".")
+             (gascity-home-file-name ".gc")
+             (gascity-home-file-name "./.gc/")
+             (gascity-home-file-name "a/../.gc")
+             (gascity-state-home-file-name "city")
+             (gascity-state-home-file-name "./city/"))))
+
 (test-assert "a runtime file name must be relative"
   (guard (c ((formatted-message? c) #t))
     (gascity-home-file-name "/etc")
@@ -282,6 +293,97 @@ user, as `home-gascity-supervisor-configurations' leaves it."
        (list (supervisor #:id "a" #:port 8372)
              (supervisor #:id "b" #:port 8373)))))
    "gc-home"))
+
+(test-assert "runtime gc-home aliases are rejected as duplicates"
+  (let ((message
+         (error-message
+          (lambda ()
+            (home-gascity-supervisor-configurations
+             (list
+              (gascity-supervisor-configuration
+               (id "a") (port 8372)
+               (gc-home (gascity-home-file-name ".gc"))
+               (state-directory "/srv/state-a")
+               (log-directory "/srv/log-a"))
+              (gascity-supervisor-configuration
+               (id "b") (port 8373)
+               (gc-home (gascity-home-file-name "a/../.gc/"))
+               (state-directory "/srv/state-b")
+               (log-directory "/srv/log-b"))))))))
+    (and message
+         (string-contains message "'gc-home'")
+         (string-contains message "~/.gc"))))
+
+(test-assert "runtime XDG state-home gc-home aliases are rejected as duplicates"
+  (let ((message
+         (error-message
+          (lambda ()
+            (home-gascity-supervisor-configurations
+             (list
+              (gascity-supervisor-configuration
+               (id "a") (port 8372)
+               (gc-home (gascity-state-home-file-name "city"))
+               (state-directory "/srv/state-a")
+               (log-directory "/srv/log-a"))
+              (gascity-supervisor-configuration
+               (id "b") (port 8373)
+               (gc-home (gascity-state-home-file-name "./city/"))
+               (state-directory "/srv/state-b")
+               (log-directory "/srv/log-b"))))))))
+    (and message
+         (string-contains message "'gc-home'")
+         (string-contains message "$XDG_STATE_HOME/city"))))
+
+(test-assert "runtime city directory aliases are rejected as duplicates"
+  (let ((message
+         (error-message
+          (lambda ()
+            (home-gascity-supervisor-configurations
+             (list
+              (gascity-supervisor-configuration
+               (id "a") (port 8372)
+               (gc-home "/srv/gc-a")
+               (state-directory "/srv/state-a")
+               (log-directory "/srv/log-a")
+               (cities (list (gascity-city-configuration
+                              (name "one")
+                              (directory (gascity-state-home-file-name
+                                          "cities/swarm"))))))
+              (gascity-supervisor-configuration
+               (id "b") (port 8373)
+               (gc-home "/srv/gc-b")
+               (state-directory "/srv/state-b")
+               (log-directory "/srv/log-b")
+               (cities (list (gascity-city-configuration
+                              (name "two")
+                              (directory (gascity-state-home-file-name
+                                          "cities/other/../swarm/"))))))))))))
+    (and message
+         (string-contains message "directory")
+         (string-contains message "$XDG_STATE_HOME/cities/swarm"))))
+
+(test-equal "distinct runtime gc-home and city directory paths are accepted"
+  '(8372 8373)
+  (map gascity-supervisor-port
+       (home-gascity-supervisor-configurations
+        (list
+         (gascity-supervisor-configuration
+          (id "a") (port 8372)
+          (gc-home (gascity-home-file-name ".gc-a"))
+          (state-directory "/srv/state-a")
+          (log-directory "/srv/log-a")
+          (cities (list (gascity-city-configuration
+                         (name "one")
+                         (directory (gascity-home-file-name "cities/one"))))))
+         (gascity-supervisor-configuration
+          (id "b") (port 8373)
+          (gc-home (gascity-home-file-name ".gc-b"))
+          (state-directory "/srv/state-b")
+          (log-directory "/srv/log-b")
+          (cities (list (gascity-city-configuration
+                         (name "two")
+                         (directory (gascity-home-file-name
+                                     "cities/two"))))))))))
 
 (test-assert "home instances declaring different users still share the current user's tmux socket"
   (let ((message (error-message
@@ -459,9 +561,6 @@ user, as `home-gascity-supervisor-configurations' leaves it."
 ;;; programs are store items, which `write-program-source' replaces by a file
 ;;; that does not exist (so the program fails), or, with %SUCCEED, by `true'.
 
-(define system-activation
-  (@@ (r0man guix services gascity) gascity-supervisor-activation))
-
 (define %succeed
   (lambda (thing)
     (and (equal? thing '(*approximate*)) "true")))
@@ -513,18 +612,6 @@ user, as `home-gascity-supervisor-configurations' leaves it."
   (test-assert "a successful activation clears an earlier failure"
     (not (file-exists? (failure-file directory "good")))))
 
-(test-group "system instances whose activation programs fail"
-  (define directory (activation-directory "system"))
-  (define status
-    (run-activation
-     (system-activation
-      (list (instance directory "a" (string-append directory "/a") 8372)
-            (instance directory "b" (string-append directory "/b") 8373)))
-     directory))
-  (test-eqv "do not abort the system activation" 0 status)
-  (test-assert "are each recorded"
-    (and (file-exists? (failure-file directory "a"))
-         (file-exists? (failure-file directory "b")))))
 
 (test-assert "the provision refuses to run after a failed activation"
   (let* ((config (instance "/srv" "a" "/srv/a" 8372))

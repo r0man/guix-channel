@@ -16,6 +16,7 @@
   #:use-module ((gnu packages base) #:select (hello))
   #:use-module (r0man guix services gascity)
   #:use-module (r0man guix services gascity dolt-config)
+  #:use-module (r0man guix services gascity script)
   #:use-module (r0man guix toml)
   #:use-module (tests r0man guix services gascity test-support)
   #:use-module (srfi srfi-1)
@@ -693,6 +694,273 @@ without extra-config"
                (workspace (gascity-workspace-configuration
                            (env '(("ANTHROPIC_API_KEY" . "sk-ant-abc123"))))))))))
 
+
+;;;
+;;; Dotenv secrets parser.
+;;;
+
+(test-group "dotenv secrets parser"
+  (define (parsed content)
+    "Return (ENTRIES ERRORS), with ENTRIES sorted by key."
+    (call-with-values (lambda () (gascity-parse-env-file content))
+      (lambda (entries errors)
+        (list (sort entries
+                    (lambda (left right)
+                      (string<? (car left) (car right))))
+              errors))))
+
+  (test-equal "core syntax, comments, export, quotes, empty and literal values"
+    '((("ANTHROPIC_AUTH_TOKEN" . "sk-live-123")
+       ("EMPTY_VALUE" . "")
+       ("GC_DOLT_PASSWORD" . "secret with spaces")
+       ("OPENAI_API_KEY" . "sk-openai-456")
+       ("QUOTED_DOUBLE" . "value with = and # inside")
+       ("QUOTED_SINGLE" . "single value")
+       ("TRAILING_INLINE" . "keep#notacomment"))
+      ())
+    (parsed (string-append
+             "# leading comment\n"
+             "ANTHROPIC_AUTH_TOKEN=sk-live-123\n"
+             "\n"
+             "export OPENAI_API_KEY=sk-openai-456\n"
+             "GC_DOLT_PASSWORD = secret with spaces\n"
+             "QUOTED_DOUBLE=\"value with = and # inside\"\n"
+             "QUOTED_SINGLE='single value'\n"
+             "   # indented comment\n"
+             "EMPTY_VALUE=\n"
+             "TRAILING_INLINE=keep#notacomment\n")))
+
+  (test-equal "empty content yields no entries and no errors"
+    '(() ())
+    (parsed ""))
+
+  (test-equal "only an exact export prefix is stripped"
+    '((("EXPORTED" . "yes")
+       ("exportFLEX" . "no"))
+      ("line 3: invalid key"))
+    (parsed (string-append
+             "  export EXPORTED=yes\n"
+             "exportFLEX=no\n"
+             "export\tTABBED=no\n")))
+
+  (test-equal "quotes unquote one layer and literals keep = and #"
+    '((("A" . "a=b#c")
+       ("B" . "d=e#f")
+       ("C" . "'inner'")
+       ("D" . "\"inner\"")
+       ("E" . "\"a\"b'"))
+      ())
+    (parsed (string-append
+             "A=\"a=b#c\"\n"
+             "B='d=e#f'\n"
+             "C=\"'inner'\"\n"
+             "D='\"inner\"'\n"
+             "E=\"a\"b'\n")))
+
+  (test-equal "last duplicate key wins"
+    '((("KEY" . "second"))
+      ())
+    (parsed "KEY=first\nKEY=second\n"))
+
+  (test-equal "malformed lines are reported individually and keep valid entries"
+    '((("GOOD_ONE" . "first")
+       ("GOOD_TWO" . "second"))
+      ("line 2: missing '='"
+       "line 3: empty key"))
+    (parsed (string-append
+             "GOOD_ONE=first\n"
+             "MISSING EQUALS HERE\n"
+             "=empty-key\n"
+             "GOOD_TWO=second\n")))
+
+  (test-equal "an empty key after whitespace is malformed"
+    '((("KEY" . "x"))
+      ("line 1: empty key"))
+    (parsed "   =value\nKEY=x\n"))
+
+  (test-equal "non-identifier keys are reported without their text"
+    '((("GOOD" . "1")
+       ("_ok_2" . "y"))
+      ("line 2: invalid key"
+       "line 3: invalid key"
+       "line 4: invalid key"
+       "line 5: invalid key"))
+    (parsed (string-append
+             "GOOD=1\n"
+             "\"quoted\": \"x=\"\n"
+             "1LEADING_DIGIT=x\n"
+             "HAS-DASH=x\n"
+             "export HAS SPACE=x\n"
+             "_ok_2=y\n")))
+
+  (test-equal "a multi-line quoted value skips the whole block"
+    '((("AFTER" . "kept-after")
+       ("BEFORE" . "kept-before"))
+      ("lines 2-3: multi-line quoted value for \"GC_NOMAD_AGENT_LAUNCH_SCRIPT\" is not supported; skipped"))
+    (parsed (string-append
+             "BEFORE=kept-before\n"
+             "GC_NOMAD_AGENT_LAUNCH_SCRIPT=\"export PATH=/mnt/nomad/gc/bin/current:$PATH\n"
+             "export CODEX_HOME=$NOMAD_SECRETS_DIR/codex-home\"\n"
+             "AFTER=kept-after\n")))
+
+  (test-equal "a multi-line PEM or JSON paste is skipped as one block"
+    '((("ANTHROPIC_AUTH_TOKEN" . "sk-after-block"))
+      ("lines 1-3: multi-line quoted value for \"PEM_KEY\" is not supported; skipped"
+       "lines 4-6: multi-line quoted value for \"CODEX_AUTH_JSON\" is not supported; skipped"))
+    (parsed (string-append
+             "PEM_KEY=\"-----BEGIN PRIVATE KEY-----\n"
+             "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC==\n"
+             "-----END PRIVATE KEY-----\"\n"
+             "CODEX_AUTH_JSON='{\n"
+             "  \"token\": \"eyJhbGciOi\"\n"
+             "}'\n"
+             "ANTHROPIC_AUTH_TOKEN=sk-after-block\n")))
+
+  (test-equal "a double-quoted JSON paste is one block"
+    '((("AFTER" . "kept"))
+      ("lines 1-7: multi-line quoted value for \"CODEX_AUTH_JSON\" is not supported; skipped"))
+    (parsed (string-append
+             "CODEX_AUTH_JSON=\"{\n"
+             "  \"tokens\": {\n"
+             "    \"access\": \"at-SECRET\",\n"
+             "    \"refresh_token\": \"rt-SECRET=\"\n"
+             "  },\n"
+             "  \"last\": \"x\"\n"
+             "}\"\n"
+             "AFTER=kept\n")))
+
+  (test-equal "a script block closed by a quoted assignment is one block"
+    '((("AFTER" . "kept"))
+      ("lines 1-3: multi-line quoted value for \"S\" is not supported; skipped"))
+    (parsed (string-append
+             "S=\"export PATH=/x:$PATH\n"
+             "export CODEX_HOME=/c\n"
+             "export FOO=\"bar\"\"\n"
+             "AFTER=kept\n")))
+
+  (test-equal "an unclosed quote at EOF skips only its opening line"
+    '((("GOOD_ONE" . "first")
+       ("GOOD_TWO" . "second"))
+      ("line 2: unterminated quote in value for \"BROKEN\"; skipped"))
+    (parsed "GOOD_ONE=first\nBROKEN=\"never closed\nGOOD_TWO=second\n"))
+
+  (test-equal "an unclosed quote does not swallow later valid assignments"
+    '((("GITHUB_TOKEN" . "ghp_plain")
+       ("LAST" . "z")
+       ("OPENAI_API_KEY" . "sk-o"))
+      ("line 1: unterminated quote in value for \"ANTHROPIC_API_KEY\"; skipped"))
+    (parsed (string-append
+             "ANTHROPIC_API_KEY=\"sk-ant-1\n"
+             "GITHUB_TOKEN=ghp_plain\n"
+             "OPENAI_API_KEY=\"sk-o\"\n"
+             "LAST=z\n")))
+
+  (test-equal "a lone opening quote does not close on a balanced assignment"
+    '((("B" . "sk-b"))
+      ("line 1: unterminated quote in value for \"A\"; skipped"))
+    (parsed "A=\"\nB=\"sk-b\"\n"))
+
+  (test-equal "an apostrophe-opened value keeps later apostrophes literal"
+    '((("GREETING" . "hello")
+       ("LAST" . "z")
+       ("SAY" . "it's"))
+      ("line 1: unterminated quote in value for \"NOTE\"; skipped"))
+    (parsed (string-append
+             "NOTE='it\n"
+             "SAY=it's\n"
+             "GREETING='hello'\n"
+             "LAST=z\n")))
+
+  (test-equal "a quoted value with trailing text stays literal"
+    '((("CONCAT" . "\"a\"'b'c")
+       ("OPENAI_API_KEY" . "\"sk-o\" # work key"))
+      ())
+    (parsed (string-append
+             "OPENAI_API_KEY=\"sk-o\" # work key\n"
+             "CONCAT=\"a\"'b'c\n")))
+
+  (test-equal "CRLF line endings work for quoted values and skipped blocks"
+    '((("AFTER" . "after")
+       ("DOUBLE" . "double value")
+       ("SINGLE" . "single value"))
+      ("lines 3-4: multi-line quoted value for \"BLOCK\" is not supported; skipped"))
+    (parsed (string-append
+             "DOUBLE=\"double value\"\r\n"
+             "SINGLE='single value'\r\n"
+             "BLOCK=\"first\r\n"
+             "export STRAY=second\"\r\n"
+             "AFTER=after\r\n")))
+
+  (test-assert "malformed and skipped lines never leak secret material"
+    (let* ((content (string-append
+                     "  \"token\": \"s3cr3t-no-equals\"\n"
+                     "=s3cr3t-empty-key\n"
+                     "BLOCK_KEY=\"s3cr3t-block-open\n"
+                     "s3cr3t-block-mid\n"
+                     "s3cr3t-block-close\"\n"
+                     "EOF_KEY='s3cr3t-eof\n"))
+           (errors (cadr (parsed content)))
+           (secrets '("s3cr3t-no-equals"
+                      "s3cr3t-empty-key"
+                      "s3cr3t-block-open"
+                      "s3cr3t-block-mid"
+                      "s3cr3t-block-close"
+                      "s3cr3t-eof")))
+      (and (= (length errors) 4)
+           (string-prefix? "line 1:" (list-ref errors 0))
+           (string-prefix? "line 2:" (list-ref errors 1))
+           (string-prefix? "lines 3-5:" (list-ref errors 2))
+           (string-prefix? "line 6:" (list-ref errors 3))
+           (every (lambda (error)
+                    (every (lambda (secret)
+                             (not (string-contains error secret)))
+                           secrets))
+                  errors))))
+
+  (test-assert "an unquoted JSON paste reports no secret material"
+    (let* ((content (string-append
+                     "CODEX_AUTH_JSON={\n"
+                     "  \"refresh_token\": \"rt-SECRET=\"\n"
+                     "}\n"))
+           (result (parsed content))
+           (errors (cadr result)))
+      (and (= (length errors) 2)
+           (every (lambda (error)
+                    (not (or (string-contains error "rt-SECRET")
+                             (string-contains error "refresh_token"))))
+                  errors))))
+
+  (test-assert "a double-quoted JSON paste reports no secret material"
+    (let* ((content (string-append
+                     "CODEX_AUTH_JSON=\"{\n"
+                     "  \"access\": \"at-SECRET\"\n"))
+           (result (parsed content))
+           (errors (cadr result)))
+      (and (= (length errors) 2)
+           (every (lambda (error)
+                    (not (or (string-contains error "at-SECRET")
+                             (string-contains error "access"))))
+                  errors))))
+
+  (test-assert "an invalid key is not named in its error"
+    (let* ((result (parsed "sk-live-SECRET=value\n"))
+           (errors (cadr result)))
+      (and (null? (car result))
+           (= (length errors) 1)
+           (string=? "line 1: invalid key" (car errors))
+           (not (string-contains (car errors) "sk-live-SECRET")))))
+
+  (test-assert "every parsed key is a valid environment variable name"
+    (let ((entries (car (parsed (string-append
+                                 "GOOD=1\n"
+                                 "\"quoted\": \"x=\"\n"
+                                 "1LEADING_DIGIT=x\n"
+                                 "HAS-DASH=x\n"
+                                 "_ok_2=y\n")))))
+      (every (lambda (entry)
+               (gascity-environment-variable-name? (car entry)))
+             entries))))
+
 
 ;;;
 ;;; Optional Gas City validation.
@@ -765,6 +1033,19 @@ without extra-config"
   (define supervisor-toml-string
     (@@ (r0man guix services gascity) gascity-supervisor-toml-string))
 
+  (define file-name-key
+    (@@ (r0man guix services gascity) gascity-file-name-key))
+
+  (define (gc-home-duplicate-message first second)
+    "Return the message when FIRST and SECOND are rejected as one gc-home."
+    (error-message
+     (lambda ()
+       (gascity-supervisor-configurations
+        (list (gascity-supervisor-configuration
+               (id "a") (gc-home first) (port 8372))
+              (gascity-supervisor-configuration
+               (id "b") (gc-home second) (port 8373)))))))
+
   (test-equal "a lone instance defaults to port 8372"
     '(8372)
     (map gascity-supervisor-configuration-port
@@ -808,6 +1089,27 @@ without extra-config"
     (raises? (gascity-supervisor-configurations
               (list (gascity-supervisor-configuration (id "a") (gc-home "/gc") (port 8372))
                     (gascity-supervisor-configuration (id "b") (gc-home "/gc") (port 8373))))))
+
+  (test-equal "file name keys normalize lexical aliases"
+    '("/srv/city" "/srv/city" "/srv/city" "/srv/city" "/srv/city" "/srv/city")
+    (map file-name-key '("/srv/city" "/srv/city/" "/srv/./city"
+                         "/srv//city" "/srv/a/../city" "/../srv/city")))
+
+  (test-assert "gc-home aliases are rejected as duplicates"
+    (every (lambda (alias)
+             (let ((message (gc-home-duplicate-message "/srv/city" alias)))
+               (and message
+                    (string-contains message "'gc-home'")
+                    (string-contains message "/srv/city"))))
+           '("/srv/city/" "/srv/./city" "/srv//city"
+             "/srv/a/../city" "/../srv/city")))
+
+  (test-assert "distinct gc-home paths are accepted"
+    (pair? (gascity-supervisor-configurations
+            (list (gascity-supervisor-configuration
+                   (id "a") (gc-home "/srv/city") (port 8372))
+                  (gascity-supervisor-configuration
+                   (id "b") (gc-home "/srv/city-other") (port 8373))))))
 
   (test-assert "a duplicate (bind, port) is rejected"
     (raises? (gascity-supervisor-configurations
@@ -941,6 +1243,24 @@ without extra-config"
     "Return #t when THUNK raises a `formatted-message'."
     (and (error-message thunk) #t))
 
+  (define (city-directory-duplicate-message first second)
+    "Return the message when FIRST and SECOND are rejected as one city
+directory."
+    (error-message
+     (lambda ()
+       (gascity-supervisor-configurations
+        (list
+         (gascity-supervisor-configuration
+          (id "a") (gc-home "/gc-a") (port 8372)
+          (state-directory "/srv/state-a")
+          (cities (list (gascity-city-configuration
+                         (name "one") (directory first)))))
+         (gascity-supervisor-configuration
+          (id "b") (gc-home "/gc-b") (port 8373)
+          (state-directory "/srv/state-b")
+          (cities (list (gascity-city-configuration
+                         (name "two") (directory second))))))))))
+
   ;; `define-record-type*' expands its field specifiers at compile time, so
   ;; the helpers are macros rather than procedures.
   (define-syntax supervisor
@@ -1011,6 +1331,16 @@ without extra-config"
 
   (test-assert "a file-like secrets-file is accepted"
     (supervisor (secrets-file (plain-file "secrets.env" "A=b\n"))))
+
+  (test-assert "a relative git-config is rejected"
+    (rejected? (lambda () (supervisor (git-config "gitconfig")))))
+
+  (test-assert "a git-config file name with a newline is rejected"
+    (rejected? (lambda ()
+                 (supervisor (git-config "/etc/gitconfig\n[user]\n")))))
+
+  (test-assert "an absolute git-config file name is accepted"
+    (supervisor (git-config "/etc/gitconfig")))
 
   (test-assert "a packages entry that is not a file-like is rejected"
     (rejected? (lambda () (supervisor (packages (list "git"))))))
@@ -1102,6 +1432,31 @@ without extra-config"
       (and message
            (string-contains message "/srv/shared")
            (string-contains message "directory"))))
+
+  (test-assert "city directory aliases are rejected as duplicates"
+    (every (lambda (alias)
+             (let ((message
+                    (city-directory-duplicate-message "/srv/shared" alias)))
+               (and message
+                    (string-contains message "/srv/shared")
+                    (string-contains message "directory"))))
+           '("/srv/shared/" "/srv/./shared" "/srv//shared"
+             "/srv/a/../shared" "/../srv/shared")))
+
+  (test-assert "genuinely distinct city directories are accepted"
+    (pair? (gascity-supervisor-configurations
+            (list
+             (gascity-supervisor-configuration
+              (id "a") (gc-home "/gc-a") (port 8372)
+              (state-directory "/srv/state-a")
+              (cities (list (gascity-city-configuration
+                             (name "one") (directory "/srv/shared")))))
+             (gascity-supervisor-configuration
+              (id "b") (gc-home "/gc-b") (port 8373)
+              (state-directory "/srv/state-b")
+              (cities (list (gascity-city-configuration
+                             (name "two")
+                             (directory "/srv/shared-other")))))))))
 
   (test-assert "two supervisors with the same user and city name are rejected"
     (let ((message (error-message
@@ -1868,12 +2223,30 @@ without extra-config"
 
   (test-equal "the global git config declares beads.role, then includes git-config"
     '("[beads]\n\trole = maintainer\n" "[include]\n\tpath = "
-      "/etc/gascity/gitconfig" "\n")
+      "\"/etc/gascity/gitconfig\"" "\n")
     (gascity-git-config-text "/etc/gascity/gitconfig"))
 
-  ;; These two run git; `guix shell -D -f guix.scm --pure' has none.
+  (test-equal "git-config paths are quoted and escaped for git config syntax"
+    (string-append
+     "[beads]\n\trole = maintainer\n"
+     "[include]\n\tpath = \"/etc/gascity/team's \\\"git\\\" \\\\config\"\n")
+    (string-concatenate
+     (gascity-git-config-text "/etc/gascity/team's \"git\" \\config")))
+
+  (test-assert "gascity-git-config-text rejects a relative file name"
+    (string-contains
+     (error-message (lambda () (gascity-git-config-text "gitconfig")))
+     "absolute file name"))
+
+  (test-assert "gascity-git-config-text rejects a file name with a newline"
+    (string-contains
+     (error-message
+      (lambda () (gascity-git-config-text "/etc/gitconfig\n[user]\n")))
+     "absolute file name"))
+
+  ;; These three run git; `guix shell -D -f guix.scm --pure' has none.
   (unless (search-path (parse-path (getenv "PATH")) "git")
-    (test-skip 2))
+    (test-skip 3))
 
   (test-assert "gc's beads.role write is unnecessary with a read-only git-config"
     ;; gc's bd lifecycle script writes beads.role only when reading it
@@ -1934,6 +2307,30 @@ without extra-config"
           (with-environment `(("GIT_CONFIG_GLOBAL" . ,global))
             (lambda ()
               (git-output "config" "--includes" "--global" "beads.role"))))
+        (lambda ()
+          (for-each delete-file (list user-config global))
+          (rmdir directory)))))
+
+  (test-equal "a git-config path with spaces, quotes and a backslash is included"
+    "Agent\n"
+    (let* ((directory (string-append (or (getenv "TMPDIR") "/tmp")
+                                     "/gascity-git-quote-"
+                                     (number->string (getpid))))
+           (user-config (string-append directory "/user's \"git\" \\config"))
+           (global (string-append directory "/global")))
+      (mkdir directory)
+      (call-with-output-file user-config
+        (lambda (port) (display "[user]\n\tname = Agent\n" port)))
+      (call-with-output-file global
+        (lambda (port)
+          (for-each (lambda (piece) (display piece port))
+                    (gascity-git-config-text user-config))))
+      (dynamic-wind
+        (const #t)
+        (lambda ()
+          (with-environment `(("GIT_CONFIG_GLOBAL" . ,global))
+            (lambda ()
+              (git-output "config" "--includes" "--global" "user.name"))))
         (lambda ()
           (for-each delete-file (list user-config global))
           (rmdir directory)))))

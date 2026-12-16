@@ -120,25 +120,2027 @@
             gascity-state-home-file-name
             gascity-file-name-append
             gascity-file-name->gexp)
-  #:re-export (gascity-cities-toml-merge
+  #:re-export (%gascity-branch-characters
+               <gascity-acp-session-configuration>
+               <gascity-agent-configuration>
+               <gascity-agent-defaults-configuration>
+               <gascity-agent-override-configuration>
+               <gascity-agent-patch-configuration>
+               <gascity-api-configuration>
+               <gascity-bead-policy-configuration>
+               <gascity-beads-configuration>
+               <gascity-chat-sessions-configuration>
+               <gascity-city-configuration>
+               <gascity-context-advisory-configuration>
+               <gascity-context-advisory-tier-configuration>
+               <gascity-convergence-configuration>
+               <gascity-daemon-configuration>
+               <gascity-doctor-configuration>
+               <gascity-dolt-configuration>
+               <gascity-dolt-maintenance-configuration>
+               <gascity-events-configuration>
+               <gascity-events-rotation-configuration>
+               <gascity-extmsg-configuration>
+               <gascity-extmsg-default-route-configuration>
+               <gascity-formulas-configuration>
+               <gascity-github-configuration>
+               <gascity-github-pr-monitor-configuration>
+               <gascity-github-pr-monitor-patch-configuration>
+               <gascity-import-configuration>
+               <gascity-k8s-configuration>
+               <gascity-local-doctor-check-configuration>
+               <gascity-mail-configuration>
+               <gascity-maintenance-configuration>
+               <gascity-model-pricing-configuration>
+               <gascity-named-session-configuration>
+               <gascity-named-session-patch-configuration>
+               <gascity-option-choice-configuration>
+               <gascity-order-override-configuration>
+               <gascity-orders-configuration>
+               <gascity-pack-command-entry-configuration>
+               <gascity-pack-configuration>
+               <gascity-pack-defaults-configuration>
+               <gascity-pack-doctor-entry-configuration>
+               <gascity-pack-global-configuration>
+               <gascity-pack-patches-configuration>
+               <gascity-pack-requirement-configuration>
+               <gascity-pack-rig-defaults-configuration>
+               <gascity-pack-runtime-entry-configuration>
+               <gascity-patches-configuration>
+               <gascity-pool-override-configuration>
+               <gascity-pricing-tier-configuration>
+               <gascity-provider-configuration>
+               <gascity-provider-option-configuration>
+               <gascity-provider-patch-configuration>
+               <gascity-rig-configuration>
+               <gascity-rig-patch-configuration>
+               <gascity-runtime-file-name>
+               <gascity-service-configuration>
+               <gascity-service-process-configuration>
+               <gascity-service-publication-configuration>
+               <gascity-service-workflow-configuration>
+               <gascity-session-configuration>
+               <gascity-session-sleep-configuration>
+               <gascity-storage-binding-configuration>
+               <gascity-storage-classes-configuration>
+               <gascity-storage-configuration>
+               <gascity-supervisor-dolt-configuration>
+               <gascity-upstream-configuration>
+               <gascity-upstream-env-binding-configuration>
+               <gascity-usage-configuration>
+               <gascity-webhook-allow-public-configuration>
+               <gascity-webhook-configuration>
+               <gascity-webhook-jwt-policy-configuration>
+               <gascity-webhook-policy-configuration>
+               <gascity-webhook-rate-limit-configuration>
+               <gascity-webhook-rate-limit-override-configuration>
+               <gascity-webhook-rule-configuration>
+               <gascity-webhook-verify-configuration>
+               <gascity-workspace-configuration>
+               alist-of-gascity-acp-session-configuration?
+               alist-of-gascity-agent-configuration?
+               alist-of-gascity-agent-defaults-configuration?
+               alist-of-gascity-agent-override-configuration?
+               alist-of-gascity-agent-patch-configuration?
+               alist-of-gascity-api-configuration?
+               alist-of-gascity-bead-policy-configuration?
+               alist-of-gascity-beads-configuration?
+               alist-of-gascity-chat-sessions-configuration?
+               alist-of-gascity-city-configuration?
+               alist-of-gascity-context-advisory-configuration?
+               alist-of-gascity-context-advisory-tier-configuration?
+               alist-of-gascity-convergence-configuration?
+               alist-of-gascity-daemon-configuration?
+               alist-of-gascity-doctor-configuration?
+               alist-of-gascity-dolt-configuration?
+               alist-of-gascity-dolt-maintenance-configuration?
+               alist-of-gascity-events-configuration?
+               alist-of-gascity-events-rotation-configuration?
+               alist-of-gascity-extmsg-configuration?
+               alist-of-gascity-extmsg-default-route-configuration?
+               alist-of-gascity-formulas-configuration?
+               alist-of-gascity-github-configuration?
+               alist-of-gascity-github-pr-monitor-configuration?
+               alist-of-gascity-github-pr-monitor-patch-configuration?
+               alist-of-gascity-import-configuration?
+               alist-of-gascity-k8s-configuration?
+               alist-of-gascity-local-doctor-check-configuration?
+               alist-of-gascity-mail-configuration?
+               alist-of-gascity-maintenance-configuration?
+               alist-of-gascity-model-pricing-configuration?
+               alist-of-gascity-named-session-configuration?
+               alist-of-gascity-named-session-patch-configuration?
+               alist-of-gascity-option-choice-configuration?
+               alist-of-gascity-order-override-configuration?
+               alist-of-gascity-orders-configuration?
+               alist-of-gascity-pack-command-entry-configuration?
+               alist-of-gascity-pack-configuration?
+               alist-of-gascity-pack-defaults-configuration?
+               alist-of-gascity-pack-doctor-entry-configuration?
+               alist-of-gascity-pack-global-configuration?
+               alist-of-gascity-pack-patches-configuration?
+               alist-of-gascity-pack-requirement-configuration?
+               alist-of-gascity-pack-rig-defaults-configuration?
+               alist-of-gascity-pack-runtime-entry-configuration?
+               alist-of-gascity-patches-configuration?
+               alist-of-gascity-pool-override-configuration?
+               alist-of-gascity-pricing-tier-configuration?
+               alist-of-gascity-provider-configuration?
+               alist-of-gascity-provider-option-configuration?
+               alist-of-gascity-provider-patch-configuration?
+               alist-of-gascity-rig-configuration?
+               alist-of-gascity-rig-patch-configuration?
+               alist-of-gascity-service-configuration?
+               alist-of-gascity-service-process-configuration?
+               alist-of-gascity-service-publication-configuration?
+               alist-of-gascity-service-workflow-configuration?
+               alist-of-gascity-session-configuration?
+               alist-of-gascity-session-sleep-configuration?
+               alist-of-gascity-storage-binding-configuration?
+               alist-of-gascity-storage-classes-configuration?
+               alist-of-gascity-storage-configuration?
+               alist-of-gascity-supervisor-settings-configuration?
+               alist-of-gascity-upstream-configuration?
+               alist-of-gascity-upstream-env-binding-configuration?
+               alist-of-gascity-usage-configuration?
+               alist-of-gascity-webhook-allow-public-configuration?
+               alist-of-gascity-webhook-configuration?
+               alist-of-gascity-webhook-jwt-policy-configuration?
+               alist-of-gascity-webhook-policy-configuration?
+               alist-of-gascity-webhook-rate-limit-configuration?
+               alist-of-gascity-webhook-rate-limit-override-configuration?
+               alist-of-gascity-webhook-rule-configuration?
+               alist-of-gascity-webhook-verify-configuration?
+               alist-of-gascity-workspace-configuration?
+               define-gascity-enumeration
+               define-gascity-record
+               gascity-absolute-file-name?
+               gascity-acp-session-configuration
+               gascity-acp-session-configuration->toml
+               gascity-acp-session-configuration-fields
+               gascity-acp-session-configuration-handshake-timeout
+               gascity-acp-session-configuration-nudge-busy-timeout
+               gascity-acp-session-configuration-output-buffer-lines
+               gascity-acp-session-configuration?
+               gascity-agent-configuration
+               gascity-agent-configuration->toml
+               gascity-agent-configuration-append-fragments
+               gascity-agent-configuration-args
+               gascity-agent-configuration-assigned-work-defer-limit
+               gascity-agent-configuration-attach?
+               gascity-agent-configuration-auto-reclaim-stale-claims?
+               gascity-agent-configuration-context-advisory
+               gascity-agent-configuration-default-sling-formula
+               gascity-agent-configuration-depends-on
+               gascity-agent-configuration-description
+               gascity-agent-configuration-dir
+               gascity-agent-configuration-drain-timeout
+               gascity-agent-configuration-emits-permission-warning
+               gascity-agent-configuration-env
+               gascity-agent-configuration-fields
+               gascity-agent-configuration-hooks-installed?
+               gascity-agent-configuration-idle-timeout
+               gascity-agent-configuration-inject-assigned-skills
+               gascity-agent-configuration-inject-fragments
+               gascity-agent-configuration-install-agent-hooks
+               gascity-agent-configuration-lifecycle
+               gascity-agent-configuration-max-active-sessions
+               gascity-agent-configuration-max-session-age
+               gascity-agent-configuration-max-session-age-jitter
+               gascity-agent-configuration-mcp
+               gascity-agent-configuration-min-active-sessions
+               gascity-agent-configuration-mouse-mode
+               gascity-agent-configuration-name
+               gascity-agent-configuration-namepool
+               gascity-agent-configuration-nudge
+               gascity-agent-configuration-on-boot
+               gascity-agent-configuration-on-death
+               gascity-agent-configuration-option-defaults
+               gascity-agent-configuration-overlay-dir
+               gascity-agent-configuration-pre-start
+               gascity-agent-configuration-process-names
+               gascity-agent-configuration-prompt-flag
+               gascity-agent-configuration-prompt-mode
+               gascity-agent-configuration-prompt-template
+               gascity-agent-configuration-provider
+               gascity-agent-configuration-ready-delay-ms
+               gascity-agent-configuration-ready-prompt-prefix
+               gascity-agent-configuration-resume-command
+               gascity-agent-configuration-scale-check
+               gascity-agent-configuration-scope
+               gascity-agent-configuration-session
+               gascity-agent-configuration-session-live
+               gascity-agent-configuration-session-setup
+               gascity-agent-configuration-session-setup-script
+               gascity-agent-configuration-skills
+               gascity-agent-configuration-sleep-after-idle
+               gascity-agent-configuration-sling-query
+               gascity-agent-configuration-start-command
+               gascity-agent-configuration-suspended?
+               gascity-agent-configuration-tmux-alias
+               gascity-agent-configuration-upstream
+               gascity-agent-configuration-wake-mode
+               gascity-agent-configuration-work-dir
+               gascity-agent-configuration-work-query
+               gascity-agent-configuration?
+               gascity-agent-defaults-configuration
+               gascity-agent-defaults-configuration->toml
+               gascity-agent-defaults-configuration-allow-env-override
+               gascity-agent-defaults-configuration-allow-overlay
+               gascity-agent-defaults-configuration-append-fragments
+               gascity-agent-defaults-configuration-context-advisory
+               gascity-agent-defaults-configuration-default-sling-formula
+               gascity-agent-defaults-configuration-fields
+               gascity-agent-defaults-configuration-mcp
+               gascity-agent-defaults-configuration-model
+               gascity-agent-defaults-configuration-provider
+               gascity-agent-defaults-configuration-skills
+               gascity-agent-defaults-configuration-upstream
+               gascity-agent-defaults-configuration-wake-mode
+               gascity-agent-defaults-configuration?
+               gascity-agent-override-configuration
+               gascity-agent-override-configuration->toml
+               gascity-agent-override-configuration-agent
+               gascity-agent-override-configuration-append-fragments
+               gascity-agent-override-configuration-args
+               gascity-agent-override-configuration-assigned-work-defer-limit
+               gascity-agent-override-configuration-attach?
+               gascity-agent-override-configuration-auto-reclaim-stale-claims?
+               gascity-agent-override-configuration-context-advisory
+               gascity-agent-override-configuration-default-sling-formula
+               gascity-agent-override-configuration-depends-on
+               gascity-agent-override-configuration-dir
+               gascity-agent-override-configuration-env
+               gascity-agent-override-configuration-env-remove
+               gascity-agent-override-configuration-fields
+               gascity-agent-override-configuration-hooks-installed?
+               gascity-agent-override-configuration-idle-timeout
+               gascity-agent-override-configuration-inject-assigned-skills
+               gascity-agent-override-configuration-inject-fragments
+               gascity-agent-override-configuration-inject-fragments-append
+               gascity-agent-override-configuration-install-agent-hooks
+               gascity-agent-override-configuration-install-agent-hooks-append
+               gascity-agent-override-configuration-lifecycle
+               gascity-agent-override-configuration-max-active-sessions
+               gascity-agent-override-configuration-max-session-age
+               gascity-agent-override-configuration-max-session-age-jitter
+               gascity-agent-override-configuration-mcp
+               gascity-agent-override-configuration-mcp-append
+               gascity-agent-override-configuration-min-active-sessions
+               gascity-agent-override-configuration-mouse-mode
+               gascity-agent-override-configuration-nudge
+               gascity-agent-override-configuration-option-defaults
+               gascity-agent-override-configuration-overlay-dir
+               gascity-agent-override-configuration-pool
+               gascity-agent-override-configuration-pre-start
+               gascity-agent-override-configuration-pre-start-append
+               gascity-agent-override-configuration-prompt-template
+               gascity-agent-override-configuration-provider
+               gascity-agent-override-configuration-resume-command
+               gascity-agent-override-configuration-scale-check
+               gascity-agent-override-configuration-scope
+               gascity-agent-override-configuration-session
+               gascity-agent-override-configuration-session-live
+               gascity-agent-override-configuration-session-live-append
+               gascity-agent-override-configuration-session-setup
+               gascity-agent-override-configuration-session-setup-append
+               gascity-agent-override-configuration-session-setup-script
+               gascity-agent-override-configuration-skills
+               gascity-agent-override-configuration-skills-append
+               gascity-agent-override-configuration-sleep-after-idle
+               gascity-agent-override-configuration-start-command
+               gascity-agent-override-configuration-suspended?
+               gascity-agent-override-configuration-tmux-alias
+               gascity-agent-override-configuration-upstream
+               gascity-agent-override-configuration-wake-mode
+               gascity-agent-override-configuration-work-dir
+               gascity-agent-override-configuration?
+               gascity-agent-patch-configuration
+               gascity-agent-patch-configuration->toml
+               gascity-agent-patch-configuration-append-fragments
+               gascity-agent-patch-configuration-args
+               gascity-agent-patch-configuration-assigned-work-defer-limit
+               gascity-agent-patch-configuration-attach?
+               gascity-agent-patch-configuration-auto-reclaim-stale-claims?
+               gascity-agent-patch-configuration-context-advisory
+               gascity-agent-patch-configuration-default-sling-formula
+               gascity-agent-patch-configuration-depends-on
+               gascity-agent-patch-configuration-dir
+               gascity-agent-patch-configuration-env
+               gascity-agent-patch-configuration-env-remove
+               gascity-agent-patch-configuration-fields
+               gascity-agent-patch-configuration-hooks-installed?
+               gascity-agent-patch-configuration-idle-timeout
+               gascity-agent-patch-configuration-inject-assigned-skills
+               gascity-agent-patch-configuration-inject-fragments
+               gascity-agent-patch-configuration-inject-fragments-append
+               gascity-agent-patch-configuration-install-agent-hooks
+               gascity-agent-patch-configuration-install-agent-hooks-append
+               gascity-agent-patch-configuration-lifecycle
+               gascity-agent-patch-configuration-max-active-sessions
+               gascity-agent-patch-configuration-max-session-age
+               gascity-agent-patch-configuration-max-session-age-jitter
+               gascity-agent-patch-configuration-mcp
+               gascity-agent-patch-configuration-mcp-append
+               gascity-agent-patch-configuration-min-active-sessions
+               gascity-agent-patch-configuration-mouse-mode
+               gascity-agent-patch-configuration-name
+               gascity-agent-patch-configuration-nudge
+               gascity-agent-patch-configuration-option-defaults
+               gascity-agent-patch-configuration-overlay-dir
+               gascity-agent-patch-configuration-pool
+               gascity-agent-patch-configuration-pre-start
+               gascity-agent-patch-configuration-pre-start-append
+               gascity-agent-patch-configuration-prompt-template
+               gascity-agent-patch-configuration-provider
+               gascity-agent-patch-configuration-resume-command
+               gascity-agent-patch-configuration-rig
+               gascity-agent-patch-configuration-scale-check
+               gascity-agent-patch-configuration-scope
+               gascity-agent-patch-configuration-session
+               gascity-agent-patch-configuration-session-live
+               gascity-agent-patch-configuration-session-live-append
+               gascity-agent-patch-configuration-session-setup
+               gascity-agent-patch-configuration-session-setup-append
+               gascity-agent-patch-configuration-session-setup-script
+               gascity-agent-patch-configuration-skills
+               gascity-agent-patch-configuration-skills-append
+               gascity-agent-patch-configuration-sleep-after-idle
+               gascity-agent-patch-configuration-start-command
+               gascity-agent-patch-configuration-suspended?
+               gascity-agent-patch-configuration-tmux-alias
+               gascity-agent-patch-configuration-upstream
+               gascity-agent-patch-configuration-wake-mode
+               gascity-agent-patch-configuration-work-dir
+               gascity-agent-patch-configuration?
+               gascity-api-configuration
+               gascity-api-configuration->toml
+               gascity-api-configuration-allow-mutations?
+               gascity-api-configuration-bind
+               gascity-api-configuration-fields
+               gascity-api-configuration-port
+               gascity-api-configuration-read-auth-required?
+               gascity-api-configuration-read-auth-verify-key
+               gascity-api-configuration-write-auth-allow-unverified?
+               gascity-api-configuration-write-auth-required?
+               gascity-api-configuration-write-auth-verify-key
+               gascity-api-configuration?
+               gascity-bead-policy-configuration
+               gascity-bead-policy-configuration->toml
+               gascity-bead-policy-configuration-delete-after-close
+               gascity-bead-policy-configuration-fields
+               gascity-bead-policy-configuration-storage
+               gascity-bead-policy-configuration?
+               gascity-beads-configuration
+               gascity-beads-configuration->toml
+               gascity-beads-configuration-backend
+               gascity-beads-configuration-bd-compatibility
+               gascity-beads-configuration-conditional-writes
+               gascity-beads-configuration-event-hooks?
+               gascity-beads-configuration-fields
+               gascity-beads-configuration-guarded-release
+               gascity-beads-configuration-policies
+               gascity-beads-configuration-provider
+               gascity-beads-configuration?
+               gascity-blank?
+               gascity-call-with-context
+               gascity-chat-sessions-configuration
+               gascity-chat-sessions-configuration->toml
+               gascity-chat-sessions-configuration-fields
+               gascity-chat-sessions-configuration-grace-period
+               gascity-chat-sessions-configuration-idle-timeout
+               gascity-chat-sessions-configuration?
+               gascity-cities-toml-merge
+               gascity-city->toml-document
+               gascity-city->toml-string
+               gascity-city-configuration
+               gascity-city-configuration->toml
+               gascity-city-configuration-agent-defaults
+               gascity-city-configuration-agents
+               gascity-city-configuration-api
+               gascity-city-configuration-beads
+               gascity-city-configuration-chat-sessions
+               gascity-city-configuration-convergence
+               gascity-city-configuration-daemon
+               gascity-city-configuration-defaults
+               gascity-city-configuration-directory
+               gascity-city-configuration-doctor
+               gascity-city-configuration-dolt
+               gascity-city-configuration-enabled?
+               gascity-city-configuration-events
+               gascity-city-configuration-extmsg
+               gascity-city-configuration-extra-config
+               gascity-city-configuration-extra-toml
+               gascity-city-configuration-fields
+               gascity-city-configuration-files
+               gascity-city-configuration-formulas
+               gascity-city-configuration-genesis?
+               gascity-city-configuration-github
+               gascity-city-configuration-imports
+               gascity-city-configuration-include
+               gascity-city-configuration-install-packs?
+               gascity-city-configuration-mail
+               gascity-city-configuration-maintenance
+               gascity-city-configuration-name
+               gascity-city-configuration-named-sessions
+               gascity-city-configuration-orders
+               gascity-city-configuration-pack
+               gascity-city-configuration-patches
+               gascity-city-configuration-pricing
+               gascity-city-configuration-providers
+               gascity-city-configuration-register?
+               gascity-city-configuration-rig-files
+               gascity-city-configuration-rigs
+               gascity-city-configuration-services
+               gascity-city-configuration-session
+               gascity-city-configuration-session-sleep
+               gascity-city-configuration-soft-reload?
+               gascity-city-configuration-storage
+               gascity-city-configuration-upstreams
+               gascity-city-configuration-usage
+               gascity-city-configuration-webhook-policy
+               gascity-city-configuration-webhooks
+               gascity-city-configuration-workspace
+               gascity-city-configuration?
+               gascity-city-files
+               gascity-context-advisory-configuration
+               gascity-context-advisory-configuration->toml
+               gascity-context-advisory-configuration-enabled?
+               gascity-context-advisory-configuration-fields
+               gascity-context-advisory-configuration-tiers
+               gascity-context-advisory-configuration-window-tokens
+               gascity-context-advisory-configuration?
+               gascity-context-advisory-tier-configuration
+               gascity-context-advisory-tier-configuration->toml
+               gascity-context-advisory-tier-configuration-enabled?
+               gascity-context-advisory-tier-configuration-fields
+               gascity-context-advisory-tier-configuration-message
+               gascity-context-advisory-tier-configuration-threshold
+               gascity-context-advisory-tier-configuration?
+               gascity-conventions
+               gascity-convergence-configuration
+               gascity-convergence-configuration->toml
+               gascity-convergence-configuration-fields
+               gascity-convergence-configuration-max-per-agent
+               gascity-convergence-configuration-max-total
+               gascity-convergence-configuration?
+               gascity-daemon-configuration
+               gascity-daemon-configuration->toml
+               gascity-daemon-configuration-auto-prune-worker-dir?
+               gascity-daemon-configuration-auto-reap-closed-bead-worktrees-dry-run?
+               gascity-daemon-configuration-auto-reap-closed-bead-worktrees-min-age-minutes
+               gascity-daemon-configuration-auto-reap-closed-bead-worktrees?
+               gascity-daemon-configuration-auto-restart-on-drift?
+               gascity-daemon-configuration-dolt-start-address-in-use-retry-window
+               gascity-daemon-configuration-dolt-stop-timeout
+               gascity-daemon-configuration-drift-drain-timeout
+               gascity-daemon-configuration-fields
+               gascity-daemon-configuration-formula-v2
+               gascity-daemon-configuration-graph-workflows?
+               gascity-daemon-configuration-max-restarts
+               gascity-daemon-configuration-max-wakes-per-tick
+               gascity-daemon-configuration-nudge-dispatcher
+               gascity-daemon-configuration-observe-paths
+               gascity-daemon-configuration-patrol-interval
+               gascity-daemon-configuration-probe-concurrency
+               gascity-daemon-configuration-restart-window
+               gascity-daemon-configuration-session-circuit-breaker-max-restarts
+               gascity-daemon-configuration-session-circuit-breaker-reset-after
+               gascity-daemon-configuration-session-circuit-breaker-window
+               gascity-daemon-configuration-session-circuit-breaker?
+               gascity-daemon-configuration-shutdown-timeout
+               gascity-daemon-configuration-start-ready-timeout
+               gascity-daemon-configuration-tick-debounce
+               gascity-daemon-configuration-wisp-gc-interval
+               gascity-daemon-configuration-wisp-ttl
+               gascity-daemon-configuration?
+               gascity-dns-label?
+               gascity-doctor-configuration
+               gascity-doctor-configuration->toml
+               gascity-doctor-configuration-checks
+               gascity-doctor-configuration-fields
+               gascity-doctor-configuration-nested-worktree-prune?
+               gascity-doctor-configuration-worktree-rig-error-size
+               gascity-doctor-configuration-worktree-rig-warn-size
+               gascity-doctor-configuration?
+               gascity-document->string
+               gascity-dolt-configuration
+               gascity-dolt-configuration->toml
+               gascity-dolt-configuration-archive-level
+               gascity-dolt-configuration-auto-gc-enabled?
+               gascity-dolt-configuration-dolt-lock-release-timeout
+               gascity-dolt-configuration-fields
+               gascity-dolt-configuration-host
+               gascity-dolt-configuration-max-connections
+               gascity-dolt-configuration-port
+               gascity-dolt-configuration-read-timeout-millis
+               gascity-dolt-configuration-wait-timeout-seconds
+               gascity-dolt-configuration-write-timeout-millis
+               gascity-dolt-configuration?
+               gascity-dolt-maintenance-configuration
+               gascity-dolt-maintenance-configuration->toml
+               gascity-dolt-maintenance-configuration-alert-to
+               gascity-dolt-maintenance-configuration-enabled?
+               gascity-dolt-maintenance-configuration-fields
+               gascity-dolt-maintenance-configuration-gc-timeout
+               gascity-dolt-maintenance-configuration-interval
+               gascity-dolt-maintenance-configuration?
+               gascity-duration-serializer
+               gascity-empty-serializer
+               gascity-enum-list-serializer
+               gascity-enum-serializer
+               gascity-environment-variable-name-serializer
+               gascity-events-configuration
+               gascity-events-configuration->toml
+               gascity-events-configuration-fields
+               gascity-events-configuration-provider
+               gascity-events-configuration-rotation
+               gascity-events-configuration?
+               gascity-events-rotation-configuration
+               gascity-events-rotation-configuration->toml
+               gascity-events-rotation-configuration-archive-retain-age
+               gascity-events-rotation-configuration-check-interval-records
+               gascity-events-rotation-configuration-check-interval-seconds
+               gascity-events-rotation-configuration-enabled?
+               gascity-events-rotation-configuration-fields
+               gascity-events-rotation-configuration-max-size-bytes
+               gascity-events-rotation-configuration?
+               gascity-extmsg-configuration
+               gascity-extmsg-configuration->toml
+               gascity-extmsg-configuration-default-routes
+               gascity-extmsg-configuration-fields
+               gascity-extmsg-configuration?
+               gascity-extmsg-default-route-configuration
+               gascity-extmsg-default-route-configuration->toml
+               gascity-extmsg-default-route-configuration-account-id
+               gascity-extmsg-default-route-configuration-agent
+               gascity-extmsg-default-route-configuration-fields
+               gascity-extmsg-default-route-configuration-provider
+               gascity-extmsg-default-route-configuration?
+               gascity-field-serializer
+               gascity-find-duplicates
+               gascity-formulas-configuration
+               gascity-formulas-configuration->toml
+               gascity-formulas-configuration-fields
+               gascity-formulas-configuration?
                gascity-gc-init-supports?
+               gascity-github-configuration
+               gascity-github-configuration->toml
+               gascity-github-configuration-fields
+               gascity-github-configuration-pr-monitors
+               gascity-github-configuration?
+               gascity-github-pr-monitor-configuration
+               gascity-github-pr-monitor-configuration->toml
+               gascity-github-pr-monitor-configuration-base-branches
+               gascity-github-pr-monitor-configuration-fields
+               gascity-github-pr-monitor-configuration-merge-queue
+               gascity-github-pr-monitor-configuration-name
+               gascity-github-pr-monitor-configuration-notify
+               gascity-github-pr-monitor-configuration-owner
+               gascity-github-pr-monitor-configuration-poll-interval
+               gascity-github-pr-monitor-configuration-repair-route
+               gascity-github-pr-monitor-configuration-repair-workflow
+               gascity-github-pr-monitor-configuration-repo
+               gascity-github-pr-monitor-configuration-rig
+               gascity-github-pr-monitor-configuration-webhook-secret-env
+               gascity-github-pr-monitor-configuration-webhook-secret-key
+               gascity-github-pr-monitor-configuration?
+               gascity-github-pr-monitor-patch-configuration
+               gascity-github-pr-monitor-patch-configuration->toml
+               gascity-github-pr-monitor-patch-configuration-base-branches
+               gascity-github-pr-monitor-patch-configuration-fields
+               gascity-github-pr-monitor-patch-configuration-merge-queue
+               gascity-github-pr-monitor-patch-configuration-name
+               gascity-github-pr-monitor-patch-configuration-notify
+               gascity-github-pr-monitor-patch-configuration-notify-append
+               gascity-github-pr-monitor-patch-configuration-owner
+               gascity-github-pr-monitor-patch-configuration-poll-interval
+               gascity-github-pr-monitor-patch-configuration-repair-route
+               gascity-github-pr-monitor-patch-configuration-repair-workflow
+               gascity-github-pr-monitor-patch-configuration-repo
+               gascity-github-pr-monitor-patch-configuration-rig
+               gascity-github-pr-monitor-patch-configuration-webhook-secret-env
+               gascity-github-pr-monitor-patch-configuration-webhook-secret-key
+               gascity-github-pr-monitor-patch-configuration?
+               gascity-identifier?
+               gascity-import-configuration
+               gascity-import-configuration->toml
+               gascity-import-configuration-fields
+               gascity-import-configuration-source
+               gascity-import-configuration-version
+               gascity-import-configuration?
+               gascity-integer-serializer
+               gascity-k8s-configuration
+               gascity-k8s-configuration->toml
+               gascity-k8s-configuration-context
+               gascity-k8s-configuration-cpu-limit
+               gascity-k8s-configuration-cpu-request
+               gascity-k8s-configuration-fields
+               gascity-k8s-configuration-image
+               gascity-k8s-configuration-mem-limit
+               gascity-k8s-configuration-mem-request
+               gascity-k8s-configuration-namespace
+               gascity-k8s-configuration-prebaked?
+               gascity-k8s-configuration?
+               gascity-key-description
+               gascity-local-doctor-check-configuration
+               gascity-local-doctor-check-configuration->toml
+               gascity-local-doctor-check-configuration-description
+               gascity-local-doctor-check-configuration-fields
+               gascity-local-doctor-check-configuration-fix
+               gascity-local-doctor-check-configuration-name
+               gascity-local-doctor-check-configuration-script
+               gascity-local-doctor-check-configuration?
+               gascity-mail-configuration
+               gascity-mail-configuration->toml
+               gascity-mail-configuration-fields
+               gascity-mail-configuration-provider
+               gascity-mail-configuration-retention-ttl
+               gascity-mail-configuration?
+               gascity-maintenance-configuration
+               gascity-maintenance-configuration->toml
+               gascity-maintenance-configuration-dolt
+               gascity-maintenance-configuration-fields
+               gascity-maintenance-configuration?
+               gascity-merge-extra-config
+               gascity-model-pricing-configuration
+               gascity-model-pricing-configuration->toml
+               gascity-model-pricing-configuration-fields
+               gascity-model-pricing-configuration-last-verified
+               gascity-model-pricing-configuration-model
+               gascity-model-pricing-configuration-provider
+               gascity-model-pricing-configuration-tier
+               gascity-model-pricing-configuration?
+               gascity-name?
+               gascity-named-session-configuration
+               gascity-named-session-configuration->toml
+               gascity-named-session-configuration-dir
+               gascity-named-session-configuration-fields
+               gascity-named-session-configuration-mode
+               gascity-named-session-configuration-name
+               gascity-named-session-configuration-scope
+               gascity-named-session-configuration-template
+               gascity-named-session-configuration?
+               gascity-named-session-patch-configuration
+               gascity-named-session-patch-configuration->toml
+               gascity-named-session-patch-configuration-dir
+               gascity-named-session-patch-configuration-fields
+               gascity-named-session-patch-configuration-mode
+               gascity-named-session-patch-configuration-name
+               gascity-named-session-patch-configuration-template
+               gascity-named-session-patch-configuration?
+               gascity-option-choice-configuration
+               gascity-option-choice-configuration->toml
+               gascity-option-choice-configuration-fields
+               gascity-option-choice-configuration-flag-aliases
+               gascity-option-choice-configuration-flag-args
+               gascity-option-choice-configuration-label
+               gascity-option-choice-configuration-value
+               gascity-option-choice-configuration?
+               gascity-order-override-configuration
+               gascity-order-override-configuration->toml
+               gascity-order-override-configuration-check
+               gascity-order-override-configuration-check-timeout
+               gascity-order-override-configuration-enabled?
+               gascity-order-override-configuration-env
+               gascity-order-override-configuration-fields
+               gascity-order-override-configuration-gate
+               gascity-order-override-configuration-idempotent?
+               gascity-order-override-configuration-interval
+               gascity-order-override-configuration-name
+               gascity-order-override-configuration-on
+               gascity-order-override-configuration-pool
+               gascity-order-override-configuration-rig
+               gascity-order-override-configuration-schedule
+               gascity-order-override-configuration-timeout
+               gascity-order-override-configuration-trigger
+               gascity-order-override-configuration?
+               gascity-orders-configuration
+               gascity-orders-configuration->toml
+               gascity-orders-configuration-fields
+               gascity-orders-configuration-max-dispatches-per-tick
+               gascity-orders-configuration-max-timeout
+               gascity-orders-configuration-overrides
+               gascity-orders-configuration-skip
+               gascity-orders-configuration?
+               gascity-pack->toml-document
+               gascity-pack->toml-string
+               gascity-pack-agent-documents
+               gascity-pack-agent-files?
+               gascity-pack-command-entry-configuration
+               gascity-pack-command-entry-configuration->toml
+               gascity-pack-command-entry-configuration-description
+               gascity-pack-command-entry-configuration-fields
+               gascity-pack-command-entry-configuration-long-description
+               gascity-pack-command-entry-configuration-name
+               gascity-pack-command-entry-configuration-script
+               gascity-pack-command-entry-configuration?
+               gascity-pack-configuration
+               gascity-pack-configuration->toml
+               gascity-pack-configuration-agent-defaults
+               gascity-pack-configuration-agents
+               gascity-pack-configuration-commands
+               gascity-pack-configuration-description
+               gascity-pack-configuration-doctor
+               gascity-pack-configuration-fields
+               gascity-pack-configuration-global
+               gascity-pack-configuration-imports
+               gascity-pack-configuration-includes
+               gascity-pack-configuration-name
+               gascity-pack-configuration-named-sessions
+               gascity-pack-configuration-patches
+               gascity-pack-configuration-pricing
+               gascity-pack-configuration-providers
+               gascity-pack-configuration-requires
+               gascity-pack-configuration-requires-gc
+               gascity-pack-configuration-runtimes
+               gascity-pack-configuration-schema
+               gascity-pack-configuration-services
+               gascity-pack-configuration-upstreams
+               gascity-pack-configuration-version
+               gascity-pack-configuration-webhooks
+               gascity-pack-configuration?
+               gascity-pack-defaults-configuration
+               gascity-pack-defaults-configuration->toml
+               gascity-pack-defaults-configuration-fields
+               gascity-pack-defaults-configuration-rig
+               gascity-pack-defaults-configuration?
+               gascity-pack-doctor-entry-configuration
+               gascity-pack-doctor-entry-configuration->toml
+               gascity-pack-doctor-entry-configuration-description
+               gascity-pack-doctor-entry-configuration-fields
+               gascity-pack-doctor-entry-configuration-fix
+               gascity-pack-doctor-entry-configuration-name
+               gascity-pack-doctor-entry-configuration-script
+               gascity-pack-doctor-entry-configuration-warmup?
+               gascity-pack-doctor-entry-configuration?
+               gascity-pack-global-configuration
+               gascity-pack-global-configuration->toml
+               gascity-pack-global-configuration-fields
+               gascity-pack-global-configuration-session-live
+               gascity-pack-global-configuration?
+               gascity-pack-patches-configuration
+               gascity-pack-patches-configuration->toml
+               gascity-pack-patches-configuration-agents
+               gascity-pack-patches-configuration-fields
+               gascity-pack-patches-configuration?
+               gascity-pack-requirement-configuration
+               gascity-pack-requirement-configuration->toml
+               gascity-pack-requirement-configuration-agent
+               gascity-pack-requirement-configuration-fields
+               gascity-pack-requirement-configuration-scope
+               gascity-pack-requirement-configuration?
+               gascity-pack-rig-defaults-configuration
+               gascity-pack-rig-defaults-configuration->toml
+               gascity-pack-rig-defaults-configuration-fields
+               gascity-pack-rig-defaults-configuration-imports
+               gascity-pack-rig-defaults-configuration?
+               gascity-pack-runtime-entry-configuration
+               gascity-pack-runtime-entry-configuration->toml
+               gascity-pack-runtime-entry-configuration-command
+               gascity-pack-runtime-entry-configuration-fields
+               gascity-pack-runtime-entry-configuration-prompt-delivery
+               gascity-pack-runtime-entry-configuration-protocol
+               gascity-pack-runtime-entry-configuration?
+               gascity-parse-duration
+               gascity-parse-duration-with-days
+               gascity-patches-configuration
+               gascity-patches-configuration->toml
+               gascity-patches-configuration-agents
+               gascity-patches-configuration-fields
+               gascity-patches-configuration-github-pr-monitors
+               gascity-patches-configuration-named-sessions
+               gascity-patches-configuration-providers
+               gascity-patches-configuration-rigs
+               gascity-patches-configuration?
+               gascity-pool-override-configuration
+               gascity-pool-override-configuration->toml
+               gascity-pool-override-configuration-check
+               gascity-pool-override-configuration-drain-timeout
+               gascity-pool-override-configuration-fields
+               gascity-pool-override-configuration-max
+               gascity-pool-override-configuration-min
+               gascity-pool-override-configuration-on-boot
+               gascity-pool-override-configuration-on-death
+               gascity-pool-override-configuration?
+               gascity-pricing-tier-configuration
+               gascity-pricing-tier-configuration->toml
+               gascity-pricing-tier-configuration-cache-creation-usd-per-1m
+               gascity-pricing-tier-configuration-cache-read-usd-per-1m
+               gascity-pricing-tier-configuration-completion-usd-per-1m
+               gascity-pricing-tier-configuration-fields
+               gascity-pricing-tier-configuration-prompt-usd-per-1m
+               gascity-pricing-tier-configuration?
+               gascity-provider-configuration
+               gascity-provider-configuration->toml
+               gascity-provider-configuration-accept-startup-dialogs?
+               gascity-provider-configuration-acp-args
+               gascity-provider-configuration-acp-command
+               gascity-provider-configuration-args
+               gascity-provider-configuration-args-append
+               gascity-provider-configuration-base
+               gascity-provider-configuration-command
+               gascity-provider-configuration-display-name
+               gascity-provider-configuration-emits-permission-warning
+               gascity-provider-configuration-env
+               gascity-provider-configuration-fields
+               gascity-provider-configuration-fork-flag
+               gascity-provider-configuration-instructions-file
+               gascity-provider-configuration-option-defaults
+               gascity-provider-configuration-options-schema
+               gascity-provider-configuration-options-schema-merge
+               gascity-provider-configuration-path-check
+               gascity-provider-configuration-permission-modes
+               gascity-provider-configuration-print-args
+               gascity-provider-configuration-process-names
+               gascity-provider-configuration-prompt-flag
+               gascity-provider-configuration-prompt-mode
+               gascity-provider-configuration-ready-delay-ms
+               gascity-provider-configuration-ready-prompt-prefix
+               gascity-provider-configuration-resume-command
+               gascity-provider-configuration-resume-flag
+               gascity-provider-configuration-resume-style
+               gascity-provider-configuration-session-id-flag
+               gascity-provider-configuration-supports-acp?
+               gascity-provider-configuration-supports-hooks?
+               gascity-provider-configuration-title-model
+               gascity-provider-configuration-upstream-env
+               gascity-provider-configuration?
+               gascity-provider-option-configuration
+               gascity-provider-option-configuration->toml
+               gascity-provider-option-configuration-choices
+               gascity-provider-option-configuration-default
+               gascity-provider-option-configuration-fields
+               gascity-provider-option-configuration-flag-template
+               gascity-provider-option-configuration-key
+               gascity-provider-option-configuration-label
+               gascity-provider-option-configuration-omit?
+               gascity-provider-option-configuration-type
+               gascity-provider-option-configuration?
+               gascity-provider-patch-configuration
+               gascity-provider-patch-configuration->toml
+               gascity-provider-patch-configuration-accept-startup-dialogs?
+               gascity-provider-patch-configuration-acp-args
+               gascity-provider-patch-configuration-acp-command
+               gascity-provider-patch-configuration-args
+               gascity-provider-patch-configuration-args-append
+               gascity-provider-patch-configuration-base
+               gascity-provider-patch-configuration-command
+               gascity-provider-patch-configuration-env
+               gascity-provider-patch-configuration-env-remove
+               gascity-provider-patch-configuration-fields
+               gascity-provider-patch-configuration-name
+               gascity-provider-patch-configuration-options-schema-merge
+               gascity-provider-patch-configuration-prompt-flag
+               gascity-provider-patch-configuration-prompt-mode
+               gascity-provider-patch-configuration-ready-delay-ms
+               gascity-provider-patch-configuration-replace?
+               gascity-provider-patch-configuration?
+               gascity-rig-configuration
+               gascity-rig-configuration->city-toml
+               gascity-rig-configuration->toml
+               gascity-rig-configuration-default-branch
+               gascity-rig-configuration-default-sling-target
+               gascity-rig-configuration-default-sling-targets
+               gascity-rig-configuration-dolt-host
+               gascity-rig-configuration-dolt-port
+               gascity-rig-configuration-fields
+               gascity-rig-configuration-formula-vars
+               gascity-rig-configuration-formulas-dir
+               gascity-rig-configuration-imports
+               gascity-rig-configuration-includes
+               gascity-rig-configuration-max-active-sessions
+               gascity-rig-configuration-name
+               gascity-rig-configuration-overrides
+               gascity-rig-configuration-patches
+               gascity-rig-configuration-path
+               gascity-rig-configuration-prefix
+               gascity-rig-configuration-session-sleep
+               gascity-rig-configuration-suspended-on-start?
+               gascity-rig-configuration-suspended?
+               gascity-rig-configuration?
+               gascity-rig-patch-configuration
+               gascity-rig-patch-configuration->toml
+               gascity-rig-patch-configuration-default-branch
+               gascity-rig-patch-configuration-fields
+               gascity-rig-patch-configuration-formula-vars
+               gascity-rig-patch-configuration-name
+               gascity-rig-patch-configuration-path
+               gascity-rig-patch-configuration-prefix
+               gascity-rig-patch-configuration-suspended-on-start?
+               gascity-rig-patch-configuration-suspended?
+               gascity-rig-patch-configuration?
+               gascity-runtime-file-name-base
+               gascity-runtime-file-name-suffix
+               gascity-runtime-file-name?
+               gascity-sanitize-and-validate
+               gascity-secret-value?
+               gascity-serialize-alist-of-gascity-acp-session-configuration
+               gascity-serialize-alist-of-gascity-agent-configuration
+               gascity-serialize-alist-of-gascity-agent-defaults-configuration
+               gascity-serialize-alist-of-gascity-agent-override-configuration
+               gascity-serialize-alist-of-gascity-agent-patch-configuration
+               gascity-serialize-alist-of-gascity-api-configuration
+               gascity-serialize-alist-of-gascity-bead-policy-configuration
+               gascity-serialize-alist-of-gascity-beads-configuration
+               gascity-serialize-alist-of-gascity-chat-sessions-configuration
+               gascity-serialize-alist-of-gascity-city-configuration
+               gascity-serialize-alist-of-gascity-context-advisory-configuration
+               gascity-serialize-alist-of-gascity-context-advisory-tier-configuration
+               gascity-serialize-alist-of-gascity-convergence-configuration
+               gascity-serialize-alist-of-gascity-daemon-configuration
+               gascity-serialize-alist-of-gascity-doctor-configuration
+               gascity-serialize-alist-of-gascity-dolt-configuration
+               gascity-serialize-alist-of-gascity-dolt-maintenance-configuration
+               gascity-serialize-alist-of-gascity-events-configuration
+               gascity-serialize-alist-of-gascity-events-rotation-configuration
+               gascity-serialize-alist-of-gascity-extmsg-configuration
+               gascity-serialize-alist-of-gascity-extmsg-default-route-configuration
+               gascity-serialize-alist-of-gascity-formulas-configuration
+               gascity-serialize-alist-of-gascity-github-configuration
+               gascity-serialize-alist-of-gascity-github-pr-monitor-configuration
+               gascity-serialize-alist-of-gascity-github-pr-monitor-patch-configuration
+               gascity-serialize-alist-of-gascity-import-configuration
+               gascity-serialize-alist-of-gascity-k8s-configuration
+               gascity-serialize-alist-of-gascity-local-doctor-check-configuration
+               gascity-serialize-alist-of-gascity-mail-configuration
+               gascity-serialize-alist-of-gascity-maintenance-configuration
+               gascity-serialize-alist-of-gascity-model-pricing-configuration
+               gascity-serialize-alist-of-gascity-named-session-configuration
+               gascity-serialize-alist-of-gascity-named-session-patch-configuration
+               gascity-serialize-alist-of-gascity-option-choice-configuration
+               gascity-serialize-alist-of-gascity-order-override-configuration
+               gascity-serialize-alist-of-gascity-orders-configuration
+               gascity-serialize-alist-of-gascity-pack-command-entry-configuration
+               gascity-serialize-alist-of-gascity-pack-configuration
+               gascity-serialize-alist-of-gascity-pack-defaults-configuration
+               gascity-serialize-alist-of-gascity-pack-doctor-entry-configuration
+               gascity-serialize-alist-of-gascity-pack-global-configuration
+               gascity-serialize-alist-of-gascity-pack-patches-configuration
+               gascity-serialize-alist-of-gascity-pack-requirement-configuration
+               gascity-serialize-alist-of-gascity-pack-rig-defaults-configuration
+               gascity-serialize-alist-of-gascity-pack-runtime-entry-configuration
+               gascity-serialize-alist-of-gascity-patches-configuration
+               gascity-serialize-alist-of-gascity-pool-override-configuration
+               gascity-serialize-alist-of-gascity-pricing-tier-configuration
+               gascity-serialize-alist-of-gascity-provider-configuration
+               gascity-serialize-alist-of-gascity-provider-option-configuration
+               gascity-serialize-alist-of-gascity-provider-patch-configuration
+               gascity-serialize-alist-of-gascity-rig-configuration
+               gascity-serialize-alist-of-gascity-rig-patch-configuration
+               gascity-serialize-alist-of-gascity-service-configuration
+               gascity-serialize-alist-of-gascity-service-process-configuration
+               gascity-serialize-alist-of-gascity-service-publication-configuration
+               gascity-serialize-alist-of-gascity-service-workflow-configuration
+               gascity-serialize-alist-of-gascity-session-configuration
+               gascity-serialize-alist-of-gascity-session-sleep-configuration
+               gascity-serialize-alist-of-gascity-storage-binding-configuration
+               gascity-serialize-alist-of-gascity-storage-classes-configuration
+               gascity-serialize-alist-of-gascity-storage-configuration
+               gascity-serialize-alist-of-gascity-supervisor-settings-configuration
+               gascity-serialize-alist-of-gascity-upstream-configuration
+               gascity-serialize-alist-of-gascity-upstream-env-binding-configuration
+               gascity-serialize-alist-of-gascity-usage-configuration
+               gascity-serialize-alist-of-gascity-webhook-allow-public-configuration
+               gascity-serialize-alist-of-gascity-webhook-configuration
+               gascity-serialize-alist-of-gascity-webhook-jwt-policy-configuration
+               gascity-serialize-alist-of-gascity-webhook-policy-configuration
+               gascity-serialize-alist-of-gascity-webhook-rate-limit-configuration
+               gascity-serialize-alist-of-gascity-webhook-rate-limit-override-configuration
+               gascity-serialize-alist-of-gascity-webhook-rule-configuration
+               gascity-serialize-alist-of-gascity-webhook-verify-configuration
+               gascity-serialize-alist-of-gascity-workspace-configuration
+               gascity-serialize-alist-subtables
+               gascity-serialize-boolean
+               gascity-serialize-gascity-acp-session-configuration
+               gascity-serialize-gascity-agent-configuration
+               gascity-serialize-gascity-agent-defaults-configuration
+               gascity-serialize-gascity-agent-override-configuration
+               gascity-serialize-gascity-agent-patch-configuration
+               gascity-serialize-gascity-api-configuration
+               gascity-serialize-gascity-bead-policy-configuration
+               gascity-serialize-gascity-beads-configuration
+               gascity-serialize-gascity-chat-sessions-configuration
+               gascity-serialize-gascity-city-configuration
+               gascity-serialize-gascity-context-advisory-configuration
+               gascity-serialize-gascity-context-advisory-tier-configuration
+               gascity-serialize-gascity-convergence-configuration
+               gascity-serialize-gascity-daemon-configuration
+               gascity-serialize-gascity-doctor-configuration
+               gascity-serialize-gascity-dolt-configuration
+               gascity-serialize-gascity-dolt-maintenance-configuration
+               gascity-serialize-gascity-events-configuration
+               gascity-serialize-gascity-events-rotation-configuration
+               gascity-serialize-gascity-extmsg-configuration
+               gascity-serialize-gascity-extmsg-default-route-configuration
+               gascity-serialize-gascity-formulas-configuration
+               gascity-serialize-gascity-github-configuration
+               gascity-serialize-gascity-github-pr-monitor-configuration
+               gascity-serialize-gascity-github-pr-monitor-patch-configuration
+               gascity-serialize-gascity-import-configuration
+               gascity-serialize-gascity-k8s-configuration
+               gascity-serialize-gascity-local-doctor-check-configuration
+               gascity-serialize-gascity-mail-configuration
+               gascity-serialize-gascity-maintenance-configuration
+               gascity-serialize-gascity-model-pricing-configuration
+               gascity-serialize-gascity-named-session-configuration
+               gascity-serialize-gascity-named-session-patch-configuration
+               gascity-serialize-gascity-option-choice-configuration
+               gascity-serialize-gascity-order-override-configuration
+               gascity-serialize-gascity-orders-configuration
+               gascity-serialize-gascity-pack-command-entry-configuration
+               gascity-serialize-gascity-pack-configuration
+               gascity-serialize-gascity-pack-defaults-configuration
+               gascity-serialize-gascity-pack-doctor-entry-configuration
+               gascity-serialize-gascity-pack-global-configuration
+               gascity-serialize-gascity-pack-patches-configuration
+               gascity-serialize-gascity-pack-requirement-configuration
+               gascity-serialize-gascity-pack-rig-defaults-configuration
+               gascity-serialize-gascity-pack-runtime-entry-configuration
+               gascity-serialize-gascity-patches-configuration
+               gascity-serialize-gascity-pool-override-configuration
+               gascity-serialize-gascity-pricing-tier-configuration
+               gascity-serialize-gascity-provider-configuration
+               gascity-serialize-gascity-provider-option-configuration
+               gascity-serialize-gascity-provider-patch-configuration
+               gascity-serialize-gascity-rig-configuration
+               gascity-serialize-gascity-rig-patch-configuration
+               gascity-serialize-gascity-service-configuration
+               gascity-serialize-gascity-service-process-configuration
+               gascity-serialize-gascity-service-publication-configuration
+               gascity-serialize-gascity-service-workflow-configuration
+               gascity-serialize-gascity-session-configuration
+               gascity-serialize-gascity-session-sleep-configuration
+               gascity-serialize-gascity-storage-binding-configuration
+               gascity-serialize-gascity-storage-classes-configuration
+               gascity-serialize-gascity-storage-configuration
+               gascity-serialize-gascity-supervisor-settings-configuration
+               gascity-serialize-gascity-upstream-configuration
+               gascity-serialize-gascity-upstream-env-binding-configuration
+               gascity-serialize-gascity-usage-configuration
+               gascity-serialize-gascity-webhook-allow-public-configuration
+               gascity-serialize-gascity-webhook-configuration
+               gascity-serialize-gascity-webhook-jwt-policy-configuration
+               gascity-serialize-gascity-webhook-policy-configuration
+               gascity-serialize-gascity-webhook-rate-limit-configuration
+               gascity-serialize-gascity-webhook-rate-limit-override-configuration
+               gascity-serialize-gascity-webhook-rule-configuration
+               gascity-serialize-gascity-webhook-verify-configuration
+               gascity-serialize-gascity-workspace-configuration
+               gascity-serialize-integer
+               gascity-serialize-list-of-gascity-acp-session-configuration
+               gascity-serialize-list-of-gascity-agent-configuration
+               gascity-serialize-list-of-gascity-agent-defaults-configuration
+               gascity-serialize-list-of-gascity-agent-override-configuration
+               gascity-serialize-list-of-gascity-agent-patch-configuration
+               gascity-serialize-list-of-gascity-api-configuration
+               gascity-serialize-list-of-gascity-bead-policy-configuration
+               gascity-serialize-list-of-gascity-beads-configuration
+               gascity-serialize-list-of-gascity-chat-sessions-configuration
+               gascity-serialize-list-of-gascity-city-configuration
+               gascity-serialize-list-of-gascity-context-advisory-configuration
+               gascity-serialize-list-of-gascity-context-advisory-tier-configuration
+               gascity-serialize-list-of-gascity-convergence-configuration
+               gascity-serialize-list-of-gascity-daemon-configuration
+               gascity-serialize-list-of-gascity-doctor-configuration
+               gascity-serialize-list-of-gascity-dolt-configuration
+               gascity-serialize-list-of-gascity-dolt-maintenance-configuration
+               gascity-serialize-list-of-gascity-events-configuration
+               gascity-serialize-list-of-gascity-events-rotation-configuration
+               gascity-serialize-list-of-gascity-extmsg-configuration
+               gascity-serialize-list-of-gascity-extmsg-default-route-configuration
+               gascity-serialize-list-of-gascity-formulas-configuration
+               gascity-serialize-list-of-gascity-github-configuration
+               gascity-serialize-list-of-gascity-github-pr-monitor-configuration
+               gascity-serialize-list-of-gascity-github-pr-monitor-patch-configuration
+               gascity-serialize-list-of-gascity-import-configuration
+               gascity-serialize-list-of-gascity-k8s-configuration
+               gascity-serialize-list-of-gascity-local-doctor-check-configuration
+               gascity-serialize-list-of-gascity-mail-configuration
+               gascity-serialize-list-of-gascity-maintenance-configuration
+               gascity-serialize-list-of-gascity-model-pricing-configuration
+               gascity-serialize-list-of-gascity-named-session-configuration
+               gascity-serialize-list-of-gascity-named-session-patch-configuration
+               gascity-serialize-list-of-gascity-option-choice-configuration
+               gascity-serialize-list-of-gascity-order-override-configuration
+               gascity-serialize-list-of-gascity-orders-configuration
+               gascity-serialize-list-of-gascity-pack-command-entry-configuration
+               gascity-serialize-list-of-gascity-pack-configuration
+               gascity-serialize-list-of-gascity-pack-defaults-configuration
+               gascity-serialize-list-of-gascity-pack-doctor-entry-configuration
+               gascity-serialize-list-of-gascity-pack-global-configuration
+               gascity-serialize-list-of-gascity-pack-patches-configuration
+               gascity-serialize-list-of-gascity-pack-requirement-configuration
+               gascity-serialize-list-of-gascity-pack-rig-defaults-configuration
+               gascity-serialize-list-of-gascity-pack-runtime-entry-configuration
+               gascity-serialize-list-of-gascity-patches-configuration
+               gascity-serialize-list-of-gascity-pool-override-configuration
+               gascity-serialize-list-of-gascity-pricing-tier-configuration
+               gascity-serialize-list-of-gascity-provider-configuration
+               gascity-serialize-list-of-gascity-provider-option-configuration
+               gascity-serialize-list-of-gascity-provider-patch-configuration
+               gascity-serialize-list-of-gascity-rig-configuration
+               gascity-serialize-list-of-gascity-rig-patch-configuration
+               gascity-serialize-list-of-gascity-service-configuration
+               gascity-serialize-list-of-gascity-service-process-configuration
+               gascity-serialize-list-of-gascity-service-publication-configuration
+               gascity-serialize-list-of-gascity-service-workflow-configuration
+               gascity-serialize-list-of-gascity-session-configuration
+               gascity-serialize-list-of-gascity-session-sleep-configuration
+               gascity-serialize-list-of-gascity-storage-binding-configuration
+               gascity-serialize-list-of-gascity-storage-classes-configuration
+               gascity-serialize-list-of-gascity-storage-configuration
+               gascity-serialize-list-of-gascity-supervisor-settings-configuration
+               gascity-serialize-list-of-gascity-upstream-configuration
+               gascity-serialize-list-of-gascity-upstream-env-binding-configuration
+               gascity-serialize-list-of-gascity-usage-configuration
+               gascity-serialize-list-of-gascity-webhook-allow-public-configuration
+               gascity-serialize-list-of-gascity-webhook-configuration
+               gascity-serialize-list-of-gascity-webhook-jwt-policy-configuration
+               gascity-serialize-list-of-gascity-webhook-policy-configuration
+               gascity-serialize-list-of-gascity-webhook-rate-limit-configuration
+               gascity-serialize-list-of-gascity-webhook-rate-limit-override-configuration
+               gascity-serialize-list-of-gascity-webhook-rule-configuration
+               gascity-serialize-list-of-gascity-webhook-verify-configuration
+               gascity-serialize-list-of-gascity-workspace-configuration
+               gascity-serialize-list-of-string-lists
+               gascity-serialize-list-of-strings
+               gascity-serialize-list-of-strings-or-gexps
+               gascity-serialize-maybe-alist-of-gascity-acp-session-configuration
+               gascity-serialize-maybe-alist-of-gascity-agent-configuration
+               gascity-serialize-maybe-alist-of-gascity-agent-defaults-configuration
+               gascity-serialize-maybe-alist-of-gascity-agent-override-configuration
+               gascity-serialize-maybe-alist-of-gascity-agent-patch-configuration
+               gascity-serialize-maybe-alist-of-gascity-api-configuration
+               gascity-serialize-maybe-alist-of-gascity-bead-policy-configuration
+               gascity-serialize-maybe-alist-of-gascity-beads-configuration
+               gascity-serialize-maybe-alist-of-gascity-chat-sessions-configuration
+               gascity-serialize-maybe-alist-of-gascity-city-configuration
+               gascity-serialize-maybe-alist-of-gascity-context-advisory-configuration
+               gascity-serialize-maybe-alist-of-gascity-context-advisory-tier-configuration
+               gascity-serialize-maybe-alist-of-gascity-convergence-configuration
+               gascity-serialize-maybe-alist-of-gascity-daemon-configuration
+               gascity-serialize-maybe-alist-of-gascity-doctor-configuration
+               gascity-serialize-maybe-alist-of-gascity-dolt-configuration
+               gascity-serialize-maybe-alist-of-gascity-dolt-maintenance-configuration
+               gascity-serialize-maybe-alist-of-gascity-events-configuration
+               gascity-serialize-maybe-alist-of-gascity-events-rotation-configuration
+               gascity-serialize-maybe-alist-of-gascity-extmsg-configuration
+               gascity-serialize-maybe-alist-of-gascity-extmsg-default-route-configuration
+               gascity-serialize-maybe-alist-of-gascity-formulas-configuration
+               gascity-serialize-maybe-alist-of-gascity-github-configuration
+               gascity-serialize-maybe-alist-of-gascity-github-pr-monitor-configuration
+               gascity-serialize-maybe-alist-of-gascity-github-pr-monitor-patch-configuration
+               gascity-serialize-maybe-alist-of-gascity-import-configuration
+               gascity-serialize-maybe-alist-of-gascity-k8s-configuration
+               gascity-serialize-maybe-alist-of-gascity-local-doctor-check-configuration
+               gascity-serialize-maybe-alist-of-gascity-mail-configuration
+               gascity-serialize-maybe-alist-of-gascity-maintenance-configuration
+               gascity-serialize-maybe-alist-of-gascity-model-pricing-configuration
+               gascity-serialize-maybe-alist-of-gascity-named-session-configuration
+               gascity-serialize-maybe-alist-of-gascity-named-session-patch-configuration
+               gascity-serialize-maybe-alist-of-gascity-option-choice-configuration
+               gascity-serialize-maybe-alist-of-gascity-order-override-configuration
+               gascity-serialize-maybe-alist-of-gascity-orders-configuration
+               gascity-serialize-maybe-alist-of-gascity-pack-command-entry-configuration
+               gascity-serialize-maybe-alist-of-gascity-pack-configuration
+               gascity-serialize-maybe-alist-of-gascity-pack-defaults-configuration
+               gascity-serialize-maybe-alist-of-gascity-pack-doctor-entry-configuration
+               gascity-serialize-maybe-alist-of-gascity-pack-global-configuration
+               gascity-serialize-maybe-alist-of-gascity-pack-patches-configuration
+               gascity-serialize-maybe-alist-of-gascity-pack-requirement-configuration
+               gascity-serialize-maybe-alist-of-gascity-pack-rig-defaults-configuration
+               gascity-serialize-maybe-alist-of-gascity-pack-runtime-entry-configuration
+               gascity-serialize-maybe-alist-of-gascity-patches-configuration
+               gascity-serialize-maybe-alist-of-gascity-pool-override-configuration
+               gascity-serialize-maybe-alist-of-gascity-pricing-tier-configuration
+               gascity-serialize-maybe-alist-of-gascity-provider-configuration
+               gascity-serialize-maybe-alist-of-gascity-provider-option-configuration
+               gascity-serialize-maybe-alist-of-gascity-provider-patch-configuration
+               gascity-serialize-maybe-alist-of-gascity-rig-configuration
+               gascity-serialize-maybe-alist-of-gascity-rig-patch-configuration
+               gascity-serialize-maybe-alist-of-gascity-service-configuration
+               gascity-serialize-maybe-alist-of-gascity-service-process-configuration
+               gascity-serialize-maybe-alist-of-gascity-service-publication-configuration
+               gascity-serialize-maybe-alist-of-gascity-service-workflow-configuration
+               gascity-serialize-maybe-alist-of-gascity-session-configuration
+               gascity-serialize-maybe-alist-of-gascity-session-sleep-configuration
+               gascity-serialize-maybe-alist-of-gascity-storage-binding-configuration
+               gascity-serialize-maybe-alist-of-gascity-storage-classes-configuration
+               gascity-serialize-maybe-alist-of-gascity-storage-configuration
+               gascity-serialize-maybe-alist-of-gascity-supervisor-settings-configuration
+               gascity-serialize-maybe-alist-of-gascity-upstream-configuration
+               gascity-serialize-maybe-alist-of-gascity-upstream-env-binding-configuration
+               gascity-serialize-maybe-alist-of-gascity-usage-configuration
+               gascity-serialize-maybe-alist-of-gascity-webhook-allow-public-configuration
+               gascity-serialize-maybe-alist-of-gascity-webhook-configuration
+               gascity-serialize-maybe-alist-of-gascity-webhook-jwt-policy-configuration
+               gascity-serialize-maybe-alist-of-gascity-webhook-policy-configuration
+               gascity-serialize-maybe-alist-of-gascity-webhook-rate-limit-configuration
+               gascity-serialize-maybe-alist-of-gascity-webhook-rate-limit-override-configuration
+               gascity-serialize-maybe-alist-of-gascity-webhook-rule-configuration
+               gascity-serialize-maybe-alist-of-gascity-webhook-verify-configuration
+               gascity-serialize-maybe-alist-of-gascity-workspace-configuration
+               gascity-serialize-maybe-boolean
+               gascity-serialize-maybe-duration
+               gascity-serialize-maybe-gascity-acp-session-configuration
+               gascity-serialize-maybe-gascity-agent-configuration
+               gascity-serialize-maybe-gascity-agent-defaults-configuration
+               gascity-serialize-maybe-gascity-agent-override-configuration
+               gascity-serialize-maybe-gascity-agent-patch-configuration
+               gascity-serialize-maybe-gascity-api-configuration
+               gascity-serialize-maybe-gascity-bead-policy-configuration
+               gascity-serialize-maybe-gascity-beads-configuration
+               gascity-serialize-maybe-gascity-chat-sessions-configuration
+               gascity-serialize-maybe-gascity-city-configuration
+               gascity-serialize-maybe-gascity-context-advisory-configuration
+               gascity-serialize-maybe-gascity-context-advisory-tier-configuration
+               gascity-serialize-maybe-gascity-convergence-configuration
+               gascity-serialize-maybe-gascity-daemon-configuration
+               gascity-serialize-maybe-gascity-doctor-configuration
+               gascity-serialize-maybe-gascity-dolt-configuration
+               gascity-serialize-maybe-gascity-dolt-maintenance-configuration
+               gascity-serialize-maybe-gascity-events-configuration
+               gascity-serialize-maybe-gascity-events-rotation-configuration
+               gascity-serialize-maybe-gascity-extmsg-configuration
+               gascity-serialize-maybe-gascity-extmsg-default-route-configuration
+               gascity-serialize-maybe-gascity-formulas-configuration
+               gascity-serialize-maybe-gascity-github-configuration
+               gascity-serialize-maybe-gascity-github-pr-monitor-configuration
+               gascity-serialize-maybe-gascity-github-pr-monitor-patch-configuration
+               gascity-serialize-maybe-gascity-import-configuration
+               gascity-serialize-maybe-gascity-k8s-configuration
+               gascity-serialize-maybe-gascity-local-doctor-check-configuration
+               gascity-serialize-maybe-gascity-mail-configuration
+               gascity-serialize-maybe-gascity-maintenance-configuration
+               gascity-serialize-maybe-gascity-model-pricing-configuration
+               gascity-serialize-maybe-gascity-named-session-configuration
+               gascity-serialize-maybe-gascity-named-session-patch-configuration
+               gascity-serialize-maybe-gascity-option-choice-configuration
+               gascity-serialize-maybe-gascity-order-override-configuration
+               gascity-serialize-maybe-gascity-orders-configuration
+               gascity-serialize-maybe-gascity-pack-command-entry-configuration
+               gascity-serialize-maybe-gascity-pack-configuration
+               gascity-serialize-maybe-gascity-pack-defaults-configuration
+               gascity-serialize-maybe-gascity-pack-doctor-entry-configuration
+               gascity-serialize-maybe-gascity-pack-global-configuration
+               gascity-serialize-maybe-gascity-pack-patches-configuration
+               gascity-serialize-maybe-gascity-pack-requirement-configuration
+               gascity-serialize-maybe-gascity-pack-rig-defaults-configuration
+               gascity-serialize-maybe-gascity-pack-runtime-entry-configuration
+               gascity-serialize-maybe-gascity-patches-configuration
+               gascity-serialize-maybe-gascity-pool-override-configuration
+               gascity-serialize-maybe-gascity-pricing-tier-configuration
+               gascity-serialize-maybe-gascity-provider-configuration
+               gascity-serialize-maybe-gascity-provider-option-configuration
+               gascity-serialize-maybe-gascity-provider-patch-configuration
+               gascity-serialize-maybe-gascity-rig-configuration
+               gascity-serialize-maybe-gascity-rig-patch-configuration
+               gascity-serialize-maybe-gascity-service-configuration
+               gascity-serialize-maybe-gascity-service-process-configuration
+               gascity-serialize-maybe-gascity-service-publication-configuration
+               gascity-serialize-maybe-gascity-service-workflow-configuration
+               gascity-serialize-maybe-gascity-session-configuration
+               gascity-serialize-maybe-gascity-session-sleep-configuration
+               gascity-serialize-maybe-gascity-storage-binding-configuration
+               gascity-serialize-maybe-gascity-storage-classes-configuration
+               gascity-serialize-maybe-gascity-storage-configuration
+               gascity-serialize-maybe-gascity-supervisor-settings-configuration
+               gascity-serialize-maybe-gascity-upstream-configuration
+               gascity-serialize-maybe-gascity-upstream-env-binding-configuration
+               gascity-serialize-maybe-gascity-usage-configuration
+               gascity-serialize-maybe-gascity-webhook-allow-public-configuration
+               gascity-serialize-maybe-gascity-webhook-configuration
+               gascity-serialize-maybe-gascity-webhook-jwt-policy-configuration
+               gascity-serialize-maybe-gascity-webhook-policy-configuration
+               gascity-serialize-maybe-gascity-webhook-rate-limit-configuration
+               gascity-serialize-maybe-gascity-webhook-rate-limit-override-configuration
+               gascity-serialize-maybe-gascity-webhook-rule-configuration
+               gascity-serialize-maybe-gascity-webhook-verify-configuration
+               gascity-serialize-maybe-gascity-workspace-configuration
+               gascity-serialize-maybe-integer
+               gascity-serialize-maybe-list-of-gascity-acp-session-configuration
+               gascity-serialize-maybe-list-of-gascity-agent-configuration
+               gascity-serialize-maybe-list-of-gascity-agent-defaults-configuration
+               gascity-serialize-maybe-list-of-gascity-agent-override-configuration
+               gascity-serialize-maybe-list-of-gascity-agent-patch-configuration
+               gascity-serialize-maybe-list-of-gascity-api-configuration
+               gascity-serialize-maybe-list-of-gascity-bead-policy-configuration
+               gascity-serialize-maybe-list-of-gascity-beads-configuration
+               gascity-serialize-maybe-list-of-gascity-chat-sessions-configuration
+               gascity-serialize-maybe-list-of-gascity-city-configuration
+               gascity-serialize-maybe-list-of-gascity-context-advisory-configuration
+               gascity-serialize-maybe-list-of-gascity-context-advisory-tier-configuration
+               gascity-serialize-maybe-list-of-gascity-convergence-configuration
+               gascity-serialize-maybe-list-of-gascity-daemon-configuration
+               gascity-serialize-maybe-list-of-gascity-doctor-configuration
+               gascity-serialize-maybe-list-of-gascity-dolt-configuration
+               gascity-serialize-maybe-list-of-gascity-dolt-maintenance-configuration
+               gascity-serialize-maybe-list-of-gascity-events-configuration
+               gascity-serialize-maybe-list-of-gascity-events-rotation-configuration
+               gascity-serialize-maybe-list-of-gascity-extmsg-configuration
+               gascity-serialize-maybe-list-of-gascity-extmsg-default-route-configuration
+               gascity-serialize-maybe-list-of-gascity-formulas-configuration
+               gascity-serialize-maybe-list-of-gascity-github-configuration
+               gascity-serialize-maybe-list-of-gascity-github-pr-monitor-configuration
+               gascity-serialize-maybe-list-of-gascity-github-pr-monitor-patch-configuration
+               gascity-serialize-maybe-list-of-gascity-import-configuration
+               gascity-serialize-maybe-list-of-gascity-k8s-configuration
+               gascity-serialize-maybe-list-of-gascity-local-doctor-check-configuration
+               gascity-serialize-maybe-list-of-gascity-mail-configuration
+               gascity-serialize-maybe-list-of-gascity-maintenance-configuration
+               gascity-serialize-maybe-list-of-gascity-model-pricing-configuration
+               gascity-serialize-maybe-list-of-gascity-named-session-configuration
+               gascity-serialize-maybe-list-of-gascity-named-session-patch-configuration
+               gascity-serialize-maybe-list-of-gascity-option-choice-configuration
+               gascity-serialize-maybe-list-of-gascity-order-override-configuration
+               gascity-serialize-maybe-list-of-gascity-orders-configuration
+               gascity-serialize-maybe-list-of-gascity-pack-command-entry-configuration
+               gascity-serialize-maybe-list-of-gascity-pack-configuration
+               gascity-serialize-maybe-list-of-gascity-pack-defaults-configuration
+               gascity-serialize-maybe-list-of-gascity-pack-doctor-entry-configuration
+               gascity-serialize-maybe-list-of-gascity-pack-global-configuration
+               gascity-serialize-maybe-list-of-gascity-pack-patches-configuration
+               gascity-serialize-maybe-list-of-gascity-pack-requirement-configuration
+               gascity-serialize-maybe-list-of-gascity-pack-rig-defaults-configuration
+               gascity-serialize-maybe-list-of-gascity-pack-runtime-entry-configuration
+               gascity-serialize-maybe-list-of-gascity-patches-configuration
+               gascity-serialize-maybe-list-of-gascity-pool-override-configuration
+               gascity-serialize-maybe-list-of-gascity-pricing-tier-configuration
+               gascity-serialize-maybe-list-of-gascity-provider-configuration
+               gascity-serialize-maybe-list-of-gascity-provider-option-configuration
+               gascity-serialize-maybe-list-of-gascity-provider-patch-configuration
+               gascity-serialize-maybe-list-of-gascity-rig-configuration
+               gascity-serialize-maybe-list-of-gascity-rig-patch-configuration
+               gascity-serialize-maybe-list-of-gascity-service-configuration
+               gascity-serialize-maybe-list-of-gascity-service-process-configuration
+               gascity-serialize-maybe-list-of-gascity-service-publication-configuration
+               gascity-serialize-maybe-list-of-gascity-service-workflow-configuration
+               gascity-serialize-maybe-list-of-gascity-session-configuration
+               gascity-serialize-maybe-list-of-gascity-session-sleep-configuration
+               gascity-serialize-maybe-list-of-gascity-storage-binding-configuration
+               gascity-serialize-maybe-list-of-gascity-storage-classes-configuration
+               gascity-serialize-maybe-list-of-gascity-storage-configuration
+               gascity-serialize-maybe-list-of-gascity-supervisor-settings-configuration
+               gascity-serialize-maybe-list-of-gascity-upstream-configuration
+               gascity-serialize-maybe-list-of-gascity-upstream-env-binding-configuration
+               gascity-serialize-maybe-list-of-gascity-usage-configuration
+               gascity-serialize-maybe-list-of-gascity-webhook-allow-public-configuration
+               gascity-serialize-maybe-list-of-gascity-webhook-configuration
+               gascity-serialize-maybe-list-of-gascity-webhook-jwt-policy-configuration
+               gascity-serialize-maybe-list-of-gascity-webhook-policy-configuration
+               gascity-serialize-maybe-list-of-gascity-webhook-rate-limit-configuration
+               gascity-serialize-maybe-list-of-gascity-webhook-rate-limit-override-configuration
+               gascity-serialize-maybe-list-of-gascity-webhook-rule-configuration
+               gascity-serialize-maybe-list-of-gascity-webhook-verify-configuration
+               gascity-serialize-maybe-list-of-gascity-workspace-configuration
+               gascity-serialize-maybe-list-of-string-lists
+               gascity-serialize-maybe-list-of-strings
+               gascity-serialize-maybe-list-of-strings-or-gexps
+               gascity-serialize-maybe-real
+               gascity-serialize-maybe-string
+               gascity-serialize-maybe-string-map
+               gascity-serialize-maybe-string-or-gexp
+               gascity-serialize-real
+               gascity-serialize-required-string
+               gascity-serialize-required-string-or-gexp
+               gascity-serialize-string
+               gascity-serialize-string-map
+               gascity-serialize-string-or-gexp
+               gascity-serialize-subtable
+               gascity-serialize-subtables
+               gascity-serialize-toml-extra-config
+               gascity-service-configuration
+               gascity-service-configuration->toml
+               gascity-service-configuration-fields
+               gascity-service-configuration-kind
+               gascity-service-configuration-name
+               gascity-service-configuration-process
+               gascity-service-configuration-publication
+               gascity-service-configuration-publish-mode
+               gascity-service-configuration-state-root
+               gascity-service-configuration-workflow
+               gascity-service-configuration?
+               gascity-service-process-configuration
+               gascity-service-process-configuration->toml
+               gascity-service-process-configuration-command
+               gascity-service-process-configuration-fields
+               gascity-service-process-configuration-health-path
+               gascity-service-process-configuration?
+               gascity-service-publication-configuration
+               gascity-service-publication-configuration->toml
+               gascity-service-publication-configuration-allow-websockets?
+               gascity-service-publication-configuration-fields
+               gascity-service-publication-configuration-hostname
+               gascity-service-publication-configuration-visibility
+               gascity-service-publication-configuration?
+               gascity-service-workflow-configuration
+               gascity-service-workflow-configuration->toml
+               gascity-service-workflow-configuration-contract
+               gascity-service-workflow-configuration-fields
+               gascity-service-workflow-configuration?
+               gascity-session-configuration
+               gascity-session-configuration->toml
+               gascity-session-configuration-acp
+               gascity-session-configuration-claim-holder-stall-timeout
+               gascity-session-configuration-debounce-ms
+               gascity-session-configuration-display-ms
+               gascity-session-configuration-fields
+               gascity-session-configuration-k8s
+               gascity-session-configuration-nudge-lock-timeout
+               gascity-session-configuration-nudge-poll-interval
+               gascity-session-configuration-nudge-ready-timeout
+               gascity-session-configuration-nudge-retry-interval
+               gascity-session-configuration-progress-stall-timeout
+               gascity-session-configuration-provider
+               gascity-session-configuration-remote-match
+               gascity-session-configuration-setup-max-timeout
+               gascity-session-configuration-setup-timeout
+               gascity-session-configuration-socket
+               gascity-session-configuration-startup-timeout
+               gascity-session-configuration?
+               gascity-session-sleep-configuration
+               gascity-session-sleep-configuration->toml
+               gascity-session-sleep-configuration-fields
+               gascity-session-sleep-configuration-interactive-fresh
+               gascity-session-sleep-configuration-interactive-resume
+               gascity-session-sleep-configuration-noninteractive
+               gascity-session-sleep-configuration?
+               gascity-set?
                gascity-soft-reload
-               gascity-sync-packs))
-
-;; Re-export the field and record modules binding by binding (rather than
-;; through the module interface's uses), because
-;; `(r0man guix home services gascity)' derives its re-exports from the
-;; bindings of this module's interface.
-(eval-when (expand load eval)
-  (for-each (lambda (name)
-              (module-re-export! (current-module)
-                                 (module-map (lambda (symbol variable) symbol)
-                                             (resolve-interface name))))
-            '((r0man guix services gascity fields)
-              (r0man guix services gascity records)
-              (r0man guix services gascity records operations)
-              (r0man guix services gascity records services)
-              (r0man guix services gascity records root))))
+               gascity-storage-binding-configuration
+               gascity-storage-binding-configuration->toml
+               gascity-storage-binding-configuration-auth
+               gascity-storage-binding-configuration-config-ref
+               gascity-storage-binding-configuration-fields
+               gascity-storage-binding-configuration-path
+               gascity-storage-binding-configuration-provider
+               gascity-storage-binding-configuration-url
+               gascity-storage-binding-configuration?
+               gascity-storage-classes-configuration
+               gascity-storage-classes-configuration->toml
+               gascity-storage-classes-configuration-fields
+               gascity-storage-classes-configuration-graph
+               gascity-storage-classes-configuration-messaging
+               gascity-storage-classes-configuration-nudges
+               gascity-storage-classes-configuration-orders
+               gascity-storage-classes-configuration-sessions
+               gascity-storage-classes-configuration-work
+               gascity-storage-classes-configuration?
+               gascity-storage-configuration
+               gascity-storage-configuration->toml
+               gascity-storage-configuration-bindings
+               gascity-storage-configuration-classes
+               gascity-storage-configuration-fields
+               gascity-storage-configuration?
+               gascity-supervisor-configuration
+               gascity-supervisor-configuration-bind
+               gascity-supervisor-configuration-cities
+               gascity-supervisor-configuration-create-account?
+               gascity-supervisor-configuration-dolt
+               gascity-supervisor-configuration-environment-variables
+               gascity-supervisor-configuration-gc-home
+               gascity-supervisor-configuration-git-config
+               gascity-supervisor-configuration-group
+               gascity-supervisor-configuration-id
+               gascity-supervisor-configuration-log-directory
+               gascity-supervisor-configuration-package
+               gascity-supervisor-configuration-packages
+               gascity-supervisor-configuration-path-directories
+               gascity-supervisor-configuration-port
+               gascity-supervisor-configuration-preserve-sessions-on-stop?
+               gascity-supervisor-configuration-secrets-file
+               gascity-supervisor-configuration-settings
+               gascity-supervisor-configuration-shepherd-requirement
+               gascity-supervisor-configuration-state-directory
+               gascity-supervisor-configuration-stop-timeout
+               gascity-supervisor-configuration-user
+               gascity-supervisor-configuration?
+               gascity-supervisor-dolt-configuration
+               gascity-supervisor-dolt-configuration-extra-settings
+               gascity-supervisor-dolt-configuration-user-email
+               gascity-supervisor-dolt-configuration-user-name
+               gascity-supervisor-dolt-configuration?
+               gascity-supervisor-settings->toml-document
+               gascity-supervisor-settings->toml-string
+               gascity-supervisor-settings-configuration
+               gascity-supervisor-settings-configuration->toml
+               gascity-supervisor-settings-configuration-allow-mutations?
+               gascity-supervisor-settings-configuration-allowed-hosts
+               gascity-supervisor-settings-configuration-allowed-origins
+               gascity-supervisor-settings-configuration-bind
+               gascity-supervisor-settings-configuration-events-export-actor-salt
+               gascity-supervisor-settings-configuration-events-export-batch-interval
+               gascity-supervisor-settings-configuration-events-export-batch-max-events
+               gascity-supervisor-settings-configuration-events-export-cities
+               gascity-supervisor-settings-configuration-events-export-endpoint
+               gascity-supervisor-settings-configuration-events-export-export-ref
+               gascity-supervisor-settings-configuration-events-export-token
+               gascity-supervisor-settings-configuration-events-export-token-file
+               gascity-supervisor-settings-configuration-fields
+               gascity-supervisor-settings-configuration-patrol-interval
+               gascity-supervisor-settings-configuration-port
+               gascity-supervisor-settings-configuration-publication-provider
+               gascity-supervisor-settings-configuration-publication-public-base-domain
+               gascity-supervisor-settings-configuration-publication-tenant-auth-policy-ref
+               gascity-supervisor-settings-configuration-publication-tenant-base-domain
+               gascity-supervisor-settings-configuration-publication-tenant-slug
+               gascity-supervisor-settings-configuration-read-auth-required?
+               gascity-supervisor-settings-configuration-read-auth-verify-key
+               gascity-supervisor-settings-configuration-write-auth-allow-unverified?
+               gascity-supervisor-settings-configuration-write-auth-required?
+               gascity-supervisor-settings-configuration-write-auth-verify-key
+               gascity-supervisor-settings-configuration?
+               gascity-sync-packs
+               gascity-upstream-configuration
+               gascity-upstream-configuration->toml
+               gascity-upstream-configuration-api-key
+               gascity-upstream-configuration-api-key-env
+               gascity-upstream-configuration-auth-token
+               gascity-upstream-configuration-auth-token-env
+               gascity-upstream-configuration-base-url
+               gascity-upstream-configuration-base-url-env
+               gascity-upstream-configuration-description
+               gascity-upstream-configuration-env
+               gascity-upstream-configuration-fields
+               gascity-upstream-configuration?
+               gascity-upstream-env-binding-configuration
+               gascity-upstream-env-binding-configuration->toml
+               gascity-upstream-env-binding-configuration-api-key
+               gascity-upstream-env-binding-configuration-auth-token
+               gascity-upstream-env-binding-configuration-base-url
+               gascity-upstream-env-binding-configuration-fields
+               gascity-upstream-env-binding-configuration?
+               gascity-usage-configuration
+               gascity-usage-configuration->toml
+               gascity-usage-configuration-fields
+               gascity-usage-configuration-provider
+               gascity-usage-configuration?
+               gascity-validate-default-branch
+               gascity-validate-duration
+               gascity-validate-enum
+               gascity-validate-enum-list
+               gascity-validate-environment-variable-name
+               gascity-validate-integer
+               gascity-validate-name
+               gascity-validate-required-string
+               gascity-validate-session-bounds
+               gascity-webhook-allow-public-configuration
+               gascity-webhook-allow-public-configuration->toml
+               gascity-webhook-allow-public-configuration-digest
+               gascity-webhook-allow-public-configuration-fields
+               gascity-webhook-allow-public-configuration-name
+               gascity-webhook-allow-public-configuration-source
+               gascity-webhook-allow-public-configuration?
+               gascity-webhook-configuration
+               gascity-webhook-configuration->toml
+               gascity-webhook-configuration-fields
+               gascity-webhook-configuration-max-per-minute
+               gascity-webhook-configuration-name
+               gascity-webhook-configuration-publication
+               gascity-webhook-configuration-rig
+               gascity-webhook-configuration-rules
+               gascity-webhook-configuration-scope
+               gascity-webhook-configuration-verify
+               gascity-webhook-configuration?
+               gascity-webhook-jwt-policy-configuration
+               gascity-webhook-jwt-policy-configuration->toml
+               gascity-webhook-jwt-policy-configuration-audience
+               gascity-webhook-jwt-policy-configuration-fields
+               gascity-webhook-jwt-policy-configuration-issuer
+               gascity-webhook-jwt-policy-configuration-jwks-url
+               gascity-webhook-jwt-policy-configuration-name
+               gascity-webhook-jwt-policy-configuration?
+               gascity-webhook-policy-configuration
+               gascity-webhook-policy-configuration->toml
+               gascity-webhook-policy-configuration-allow-public
+               gascity-webhook-policy-configuration-fields
+               gascity-webhook-policy-configuration-jwt-policies
+               gascity-webhook-policy-configuration-rate-limit
+               gascity-webhook-policy-configuration?
+               gascity-webhook-rate-limit-configuration
+               gascity-webhook-rate-limit-configuration->toml
+               gascity-webhook-rate-limit-configuration-burst
+               gascity-webhook-rate-limit-configuration-fields
+               gascity-webhook-rate-limit-configuration-overrides
+               gascity-webhook-rate-limit-configuration-per-minute
+               gascity-webhook-rate-limit-configuration?
+               gascity-webhook-rate-limit-override-configuration
+               gascity-webhook-rate-limit-override-configuration->toml
+               gascity-webhook-rate-limit-override-configuration-burst
+               gascity-webhook-rate-limit-override-configuration-fields
+               gascity-webhook-rate-limit-override-configuration-name
+               gascity-webhook-rate-limit-override-configuration-per-minute
+               gascity-webhook-rate-limit-override-configuration?
+               gascity-webhook-rule-configuration
+               gascity-webhook-rule-configuration->toml
+               gascity-webhook-rule-configuration-args
+               gascity-webhook-rule-configuration-event
+               gascity-webhook-rule-configuration-fields
+               gascity-webhook-rule-configuration-match
+               gascity-webhook-rule-configuration-order
+               gascity-webhook-rule-configuration-rig
+               gascity-webhook-rule-configuration-target
+               gascity-webhook-rule-configuration?
+               gascity-webhook-verify-configuration
+               gascity-webhook-verify-configuration->toml
+               gascity-webhook-verify-configuration-allowed-cidrs
+               gascity-webhook-verify-configuration-audience
+               gascity-webhook-verify-configuration-bearer-env
+               gascity-webhook-verify-configuration-dedup-header
+               gascity-webhook-verify-configuration-event-header
+               gascity-webhook-verify-configuration-fields
+               gascity-webhook-verify-configuration-issuer
+               gascity-webhook-verify-configuration-jwks-url
+               gascity-webhook-verify-configuration-replay-window
+               gascity-webhook-verify-configuration-scheme
+               gascity-webhook-verify-configuration-secret-env
+               gascity-webhook-verify-configuration-secret-key
+               gascity-webhook-verify-configuration-signature-header
+               gascity-webhook-verify-configuration-timestamp-header
+               gascity-webhook-verify-configuration?
+               gascity-workspace-configuration
+               gascity-workspace-configuration->toml
+               gascity-workspace-configuration-default-rig-includes
+               gascity-workspace-configuration-env
+               gascity-workspace-configuration-fields
+               gascity-workspace-configuration-global-fragments
+               gascity-workspace-configuration-includes
+               gascity-workspace-configuration-install-agent-hooks
+               gascity-workspace-configuration-max-active-sessions
+               gascity-workspace-configuration-name
+               gascity-workspace-configuration-prefix
+               gascity-workspace-configuration-provider
+               gascity-workspace-configuration-session-template
+               gascity-workspace-configuration-start-command
+               gascity-workspace-configuration-suspended-on-start?
+               gascity-workspace-configuration-suspended?
+               gascity-workspace-configuration-timezone
+               gascity-workspace-configuration?
+               list-of-gascity-acp-session-configuration?
+               list-of-gascity-agent-configuration?
+               list-of-gascity-agent-defaults-configuration?
+               list-of-gascity-agent-override-configuration?
+               list-of-gascity-agent-patch-configuration?
+               list-of-gascity-api-configuration?
+               list-of-gascity-bead-policy-configuration?
+               list-of-gascity-beads-configuration?
+               list-of-gascity-chat-sessions-configuration?
+               list-of-gascity-city-configuration?
+               list-of-gascity-context-advisory-configuration?
+               list-of-gascity-context-advisory-tier-configuration?
+               list-of-gascity-convergence-configuration?
+               list-of-gascity-daemon-configuration?
+               list-of-gascity-doctor-configuration?
+               list-of-gascity-dolt-configuration?
+               list-of-gascity-dolt-maintenance-configuration?
+               list-of-gascity-events-configuration?
+               list-of-gascity-events-rotation-configuration?
+               list-of-gascity-extmsg-configuration?
+               list-of-gascity-extmsg-default-route-configuration?
+               list-of-gascity-formulas-configuration?
+               list-of-gascity-github-configuration?
+               list-of-gascity-github-pr-monitor-configuration?
+               list-of-gascity-github-pr-monitor-patch-configuration?
+               list-of-gascity-import-configuration?
+               list-of-gascity-k8s-configuration?
+               list-of-gascity-local-doctor-check-configuration?
+               list-of-gascity-mail-configuration?
+               list-of-gascity-maintenance-configuration?
+               list-of-gascity-model-pricing-configuration?
+               list-of-gascity-named-session-configuration?
+               list-of-gascity-named-session-patch-configuration?
+               list-of-gascity-option-choice-configuration?
+               list-of-gascity-order-override-configuration?
+               list-of-gascity-orders-configuration?
+               list-of-gascity-pack-command-entry-configuration?
+               list-of-gascity-pack-configuration?
+               list-of-gascity-pack-defaults-configuration?
+               list-of-gascity-pack-doctor-entry-configuration?
+               list-of-gascity-pack-global-configuration?
+               list-of-gascity-pack-patches-configuration?
+               list-of-gascity-pack-requirement-configuration?
+               list-of-gascity-pack-rig-defaults-configuration?
+               list-of-gascity-pack-runtime-entry-configuration?
+               list-of-gascity-patches-configuration?
+               list-of-gascity-pool-override-configuration?
+               list-of-gascity-pricing-tier-configuration?
+               list-of-gascity-provider-configuration?
+               list-of-gascity-provider-option-configuration?
+               list-of-gascity-provider-patch-configuration?
+               list-of-gascity-rig-configuration?
+               list-of-gascity-rig-patch-configuration?
+               list-of-gascity-service-configuration?
+               list-of-gascity-service-process-configuration?
+               list-of-gascity-service-publication-configuration?
+               list-of-gascity-service-workflow-configuration?
+               list-of-gascity-session-configuration?
+               list-of-gascity-session-sleep-configuration?
+               list-of-gascity-storage-binding-configuration?
+               list-of-gascity-storage-classes-configuration?
+               list-of-gascity-storage-configuration?
+               list-of-gascity-supervisor-settings-configuration?
+               list-of-gascity-upstream-configuration?
+               list-of-gascity-upstream-env-binding-configuration?
+               list-of-gascity-usage-configuration?
+               list-of-gascity-webhook-allow-public-configuration?
+               list-of-gascity-webhook-configuration?
+               list-of-gascity-webhook-jwt-policy-configuration?
+               list-of-gascity-webhook-policy-configuration?
+               list-of-gascity-webhook-rate-limit-configuration?
+               list-of-gascity-webhook-rate-limit-override-configuration?
+               list-of-gascity-webhook-rule-configuration?
+               list-of-gascity-webhook-verify-configuration?
+               list-of-gascity-workspace-configuration?
+               list-of-string-lists?
+               list-of-strings-or-gexps?
+               list-of-strings?
+               make-gascity-acp-session-configuration
+               make-gascity-api-configuration
+               make-gascity-bead-policy-configuration
+               make-gascity-chat-sessions-configuration
+               make-gascity-context-advisory-configuration
+               make-gascity-context-advisory-tier-configuration
+               make-gascity-convergence-configuration
+               make-gascity-doctor-configuration
+               make-gascity-dolt-maintenance-configuration
+               make-gascity-events-configuration
+               make-gascity-events-rotation-configuration
+               make-gascity-extmsg-configuration
+               make-gascity-extmsg-default-route-configuration
+               make-gascity-formulas-configuration
+               make-gascity-github-configuration
+               make-gascity-github-pr-monitor-configuration
+               make-gascity-github-pr-monitor-patch-configuration
+               make-gascity-k8s-configuration
+               make-gascity-local-doctor-check-configuration
+               make-gascity-mail-configuration
+               make-gascity-maintenance-configuration
+               make-gascity-named-session-patch-configuration
+               make-gascity-option-choice-configuration
+               make-gascity-order-override-configuration
+               make-gascity-orders-configuration
+               make-gascity-pool-override-configuration
+               make-gascity-provider-option-configuration
+               make-gascity-runtime-file-name
+               make-gascity-service-configuration
+               make-gascity-service-process-configuration
+               make-gascity-service-publication-configuration
+               make-gascity-service-workflow-configuration
+               make-gascity-storage-binding-configuration
+               make-gascity-supervisor-dolt-configuration
+               make-gascity-upstream-env-binding-configuration
+               make-gascity-usage-configuration
+               make-gascity-webhook-allow-public-configuration
+               make-gascity-webhook-configuration
+               make-gascity-webhook-jwt-policy-configuration
+               make-gascity-webhook-policy-configuration
+               make-gascity-webhook-rate-limit-configuration
+               make-gascity-webhook-rate-limit-override-configuration
+               make-gascity-webhook-rule-configuration
+               make-gascity-webhook-verify-configuration
+               maybe-alist-of-gascity-acp-session-configuration?
+               maybe-alist-of-gascity-agent-configuration?
+               maybe-alist-of-gascity-agent-defaults-configuration?
+               maybe-alist-of-gascity-agent-override-configuration?
+               maybe-alist-of-gascity-agent-patch-configuration?
+               maybe-alist-of-gascity-api-configuration?
+               maybe-alist-of-gascity-bead-policy-configuration?
+               maybe-alist-of-gascity-beads-configuration?
+               maybe-alist-of-gascity-chat-sessions-configuration?
+               maybe-alist-of-gascity-city-configuration?
+               maybe-alist-of-gascity-context-advisory-configuration?
+               maybe-alist-of-gascity-context-advisory-tier-configuration?
+               maybe-alist-of-gascity-convergence-configuration?
+               maybe-alist-of-gascity-daemon-configuration?
+               maybe-alist-of-gascity-doctor-configuration?
+               maybe-alist-of-gascity-dolt-configuration?
+               maybe-alist-of-gascity-dolt-maintenance-configuration?
+               maybe-alist-of-gascity-events-configuration?
+               maybe-alist-of-gascity-events-rotation-configuration?
+               maybe-alist-of-gascity-extmsg-configuration?
+               maybe-alist-of-gascity-extmsg-default-route-configuration?
+               maybe-alist-of-gascity-formulas-configuration?
+               maybe-alist-of-gascity-github-configuration?
+               maybe-alist-of-gascity-github-pr-monitor-configuration?
+               maybe-alist-of-gascity-github-pr-monitor-patch-configuration?
+               maybe-alist-of-gascity-import-configuration?
+               maybe-alist-of-gascity-k8s-configuration?
+               maybe-alist-of-gascity-local-doctor-check-configuration?
+               maybe-alist-of-gascity-mail-configuration?
+               maybe-alist-of-gascity-maintenance-configuration?
+               maybe-alist-of-gascity-model-pricing-configuration?
+               maybe-alist-of-gascity-named-session-configuration?
+               maybe-alist-of-gascity-named-session-patch-configuration?
+               maybe-alist-of-gascity-option-choice-configuration?
+               maybe-alist-of-gascity-order-override-configuration?
+               maybe-alist-of-gascity-orders-configuration?
+               maybe-alist-of-gascity-pack-command-entry-configuration?
+               maybe-alist-of-gascity-pack-configuration?
+               maybe-alist-of-gascity-pack-defaults-configuration?
+               maybe-alist-of-gascity-pack-doctor-entry-configuration?
+               maybe-alist-of-gascity-pack-global-configuration?
+               maybe-alist-of-gascity-pack-patches-configuration?
+               maybe-alist-of-gascity-pack-requirement-configuration?
+               maybe-alist-of-gascity-pack-rig-defaults-configuration?
+               maybe-alist-of-gascity-pack-runtime-entry-configuration?
+               maybe-alist-of-gascity-patches-configuration?
+               maybe-alist-of-gascity-pool-override-configuration?
+               maybe-alist-of-gascity-pricing-tier-configuration?
+               maybe-alist-of-gascity-provider-configuration?
+               maybe-alist-of-gascity-provider-option-configuration?
+               maybe-alist-of-gascity-provider-patch-configuration?
+               maybe-alist-of-gascity-rig-configuration?
+               maybe-alist-of-gascity-rig-patch-configuration?
+               maybe-alist-of-gascity-service-configuration?
+               maybe-alist-of-gascity-service-process-configuration?
+               maybe-alist-of-gascity-service-publication-configuration?
+               maybe-alist-of-gascity-service-workflow-configuration?
+               maybe-alist-of-gascity-session-configuration?
+               maybe-alist-of-gascity-session-sleep-configuration?
+               maybe-alist-of-gascity-storage-binding-configuration?
+               maybe-alist-of-gascity-storage-classes-configuration?
+               maybe-alist-of-gascity-storage-configuration?
+               maybe-alist-of-gascity-supervisor-settings-configuration?
+               maybe-alist-of-gascity-upstream-configuration?
+               maybe-alist-of-gascity-upstream-env-binding-configuration?
+               maybe-alist-of-gascity-usage-configuration?
+               maybe-alist-of-gascity-webhook-allow-public-configuration?
+               maybe-alist-of-gascity-webhook-configuration?
+               maybe-alist-of-gascity-webhook-jwt-policy-configuration?
+               maybe-alist-of-gascity-webhook-policy-configuration?
+               maybe-alist-of-gascity-webhook-rate-limit-configuration?
+               maybe-alist-of-gascity-webhook-rate-limit-override-configuration?
+               maybe-alist-of-gascity-webhook-rule-configuration?
+               maybe-alist-of-gascity-webhook-verify-configuration?
+               maybe-alist-of-gascity-workspace-configuration?
+               maybe-boolean?
+               maybe-duration?
+               maybe-gascity-acp-session-configuration?
+               maybe-gascity-agent-configuration?
+               maybe-gascity-agent-defaults-configuration?
+               maybe-gascity-agent-override-configuration?
+               maybe-gascity-agent-patch-configuration?
+               maybe-gascity-api-configuration?
+               maybe-gascity-bead-policy-configuration?
+               maybe-gascity-beads-configuration?
+               maybe-gascity-chat-sessions-configuration?
+               maybe-gascity-city-configuration?
+               maybe-gascity-context-advisory-configuration?
+               maybe-gascity-context-advisory-tier-configuration?
+               maybe-gascity-convergence-configuration?
+               maybe-gascity-daemon-configuration?
+               maybe-gascity-doctor-configuration?
+               maybe-gascity-dolt-configuration?
+               maybe-gascity-dolt-maintenance-configuration?
+               maybe-gascity-events-configuration?
+               maybe-gascity-events-rotation-configuration?
+               maybe-gascity-extmsg-configuration?
+               maybe-gascity-extmsg-default-route-configuration?
+               maybe-gascity-formulas-configuration?
+               maybe-gascity-github-configuration?
+               maybe-gascity-github-pr-monitor-configuration?
+               maybe-gascity-github-pr-monitor-patch-configuration?
+               maybe-gascity-import-configuration?
+               maybe-gascity-k8s-configuration?
+               maybe-gascity-local-doctor-check-configuration?
+               maybe-gascity-mail-configuration?
+               maybe-gascity-maintenance-configuration?
+               maybe-gascity-model-pricing-configuration?
+               maybe-gascity-named-session-configuration?
+               maybe-gascity-named-session-patch-configuration?
+               maybe-gascity-option-choice-configuration?
+               maybe-gascity-order-override-configuration?
+               maybe-gascity-orders-configuration?
+               maybe-gascity-pack-command-entry-configuration?
+               maybe-gascity-pack-configuration?
+               maybe-gascity-pack-defaults-configuration?
+               maybe-gascity-pack-doctor-entry-configuration?
+               maybe-gascity-pack-global-configuration?
+               maybe-gascity-pack-patches-configuration?
+               maybe-gascity-pack-requirement-configuration?
+               maybe-gascity-pack-rig-defaults-configuration?
+               maybe-gascity-pack-runtime-entry-configuration?
+               maybe-gascity-patches-configuration?
+               maybe-gascity-pool-override-configuration?
+               maybe-gascity-pricing-tier-configuration?
+               maybe-gascity-provider-configuration?
+               maybe-gascity-provider-option-configuration?
+               maybe-gascity-provider-patch-configuration?
+               maybe-gascity-rig-configuration?
+               maybe-gascity-rig-patch-configuration?
+               maybe-gascity-service-configuration?
+               maybe-gascity-service-process-configuration?
+               maybe-gascity-service-publication-configuration?
+               maybe-gascity-service-workflow-configuration?
+               maybe-gascity-session-configuration?
+               maybe-gascity-session-sleep-configuration?
+               maybe-gascity-storage-binding-configuration?
+               maybe-gascity-storage-classes-configuration?
+               maybe-gascity-storage-configuration?
+               maybe-gascity-supervisor-settings-configuration?
+               maybe-gascity-upstream-configuration?
+               maybe-gascity-upstream-env-binding-configuration?
+               maybe-gascity-usage-configuration?
+               maybe-gascity-webhook-allow-public-configuration?
+               maybe-gascity-webhook-configuration?
+               maybe-gascity-webhook-jwt-policy-configuration?
+               maybe-gascity-webhook-policy-configuration?
+               maybe-gascity-webhook-rate-limit-configuration?
+               maybe-gascity-webhook-rate-limit-override-configuration?
+               maybe-gascity-webhook-rule-configuration?
+               maybe-gascity-webhook-verify-configuration?
+               maybe-gascity-workspace-configuration?
+               maybe-integer?
+               maybe-list-of-gascity-acp-session-configuration?
+               maybe-list-of-gascity-agent-configuration?
+               maybe-list-of-gascity-agent-defaults-configuration?
+               maybe-list-of-gascity-agent-override-configuration?
+               maybe-list-of-gascity-agent-patch-configuration?
+               maybe-list-of-gascity-api-configuration?
+               maybe-list-of-gascity-bead-policy-configuration?
+               maybe-list-of-gascity-beads-configuration?
+               maybe-list-of-gascity-chat-sessions-configuration?
+               maybe-list-of-gascity-city-configuration?
+               maybe-list-of-gascity-context-advisory-configuration?
+               maybe-list-of-gascity-context-advisory-tier-configuration?
+               maybe-list-of-gascity-convergence-configuration?
+               maybe-list-of-gascity-daemon-configuration?
+               maybe-list-of-gascity-doctor-configuration?
+               maybe-list-of-gascity-dolt-configuration?
+               maybe-list-of-gascity-dolt-maintenance-configuration?
+               maybe-list-of-gascity-events-configuration?
+               maybe-list-of-gascity-events-rotation-configuration?
+               maybe-list-of-gascity-extmsg-configuration?
+               maybe-list-of-gascity-extmsg-default-route-configuration?
+               maybe-list-of-gascity-formulas-configuration?
+               maybe-list-of-gascity-github-configuration?
+               maybe-list-of-gascity-github-pr-monitor-configuration?
+               maybe-list-of-gascity-github-pr-monitor-patch-configuration?
+               maybe-list-of-gascity-import-configuration?
+               maybe-list-of-gascity-k8s-configuration?
+               maybe-list-of-gascity-local-doctor-check-configuration?
+               maybe-list-of-gascity-mail-configuration?
+               maybe-list-of-gascity-maintenance-configuration?
+               maybe-list-of-gascity-model-pricing-configuration?
+               maybe-list-of-gascity-named-session-configuration?
+               maybe-list-of-gascity-named-session-patch-configuration?
+               maybe-list-of-gascity-option-choice-configuration?
+               maybe-list-of-gascity-order-override-configuration?
+               maybe-list-of-gascity-orders-configuration?
+               maybe-list-of-gascity-pack-command-entry-configuration?
+               maybe-list-of-gascity-pack-configuration?
+               maybe-list-of-gascity-pack-defaults-configuration?
+               maybe-list-of-gascity-pack-doctor-entry-configuration?
+               maybe-list-of-gascity-pack-global-configuration?
+               maybe-list-of-gascity-pack-patches-configuration?
+               maybe-list-of-gascity-pack-requirement-configuration?
+               maybe-list-of-gascity-pack-rig-defaults-configuration?
+               maybe-list-of-gascity-pack-runtime-entry-configuration?
+               maybe-list-of-gascity-patches-configuration?
+               maybe-list-of-gascity-pool-override-configuration?
+               maybe-list-of-gascity-pricing-tier-configuration?
+               maybe-list-of-gascity-provider-configuration?
+               maybe-list-of-gascity-provider-option-configuration?
+               maybe-list-of-gascity-provider-patch-configuration?
+               maybe-list-of-gascity-rig-configuration?
+               maybe-list-of-gascity-rig-patch-configuration?
+               maybe-list-of-gascity-service-configuration?
+               maybe-list-of-gascity-service-process-configuration?
+               maybe-list-of-gascity-service-publication-configuration?
+               maybe-list-of-gascity-service-workflow-configuration?
+               maybe-list-of-gascity-session-configuration?
+               maybe-list-of-gascity-session-sleep-configuration?
+               maybe-list-of-gascity-storage-binding-configuration?
+               maybe-list-of-gascity-storage-classes-configuration?
+               maybe-list-of-gascity-storage-configuration?
+               maybe-list-of-gascity-supervisor-settings-configuration?
+               maybe-list-of-gascity-upstream-configuration?
+               maybe-list-of-gascity-upstream-env-binding-configuration?
+               maybe-list-of-gascity-usage-configuration?
+               maybe-list-of-gascity-webhook-allow-public-configuration?
+               maybe-list-of-gascity-webhook-configuration?
+               maybe-list-of-gascity-webhook-jwt-policy-configuration?
+               maybe-list-of-gascity-webhook-policy-configuration?
+               maybe-list-of-gascity-webhook-rate-limit-configuration?
+               maybe-list-of-gascity-webhook-rate-limit-override-configuration?
+               maybe-list-of-gascity-webhook-rule-configuration?
+               maybe-list-of-gascity-webhook-verify-configuration?
+               maybe-list-of-gascity-workspace-configuration?
+               maybe-list-of-string-lists?
+               maybe-list-of-strings-or-gexps?
+               maybe-list-of-strings?
+               maybe-real?
+               maybe-string-map?
+               maybe-string-or-gexp?
+               maybe-string?
+               required-string-or-gexp?
+               required-string?
+               serialize-toml-configuration
+               string-map?
+               string-or-gexp?
+               toml-extra-config?
+               toml-unset?))
 
 
 ;;;
@@ -150,7 +2152,9 @@
 ;;; `gc-home' or an effective bind address and port.  Enabled cities must not
 ;;; share a directory anywhere in the service, and enabled cities of
 ;;; supervisors running as the same user must not share an effective tmux
-;;; socket.
+;;; socket.  Paths are compared lexically after normalizing repeated slashes,
+;;; `.` and `..` components and trailing slashes; symbolic links are not
+;;; resolved.
 ;;;
 ;;; Each instance is a Shepherd service running `gc supervisor run' plus a
 ;;; one-shot provision service that runs genesis, fetches packs and updates
@@ -250,12 +2254,53 @@ strings PARTS appended, of the same kind as NAME."
        (apply string-append (gascity-runtime-file-name-suffix name) parts))
       (apply string-append name parts)))
 
+(define (gascity-normalize-absolute-file-name path)
+  "Return PATH, an absolute file name string, normalized lexically for
+comparison: repeated slashes and `.' components are dropped, `..' removes the
+preceding component but never escapes above `/`, and a trailing slash is
+dropped except for `/` itself.  Symbolic links are not resolved."
+  (let loop ((components (string-split path #\/))
+             (normalized '()))
+    (cond
+     ((null? components)
+      (if (null? normalized)
+          "/"
+          (string-append "/" (string-join (reverse normalized) "/"))))
+     ((member (car components) '("" "."))
+      (loop (cdr components) normalized))
+     ((string=? ".." (car components))
+      (loop (cdr components)
+            (if (null? normalized) '() (cdr normalized))))
+     (else
+      (loop (cdr components)
+            (cons (car components) normalized))))))
+
+(define (gascity-normalize-file-name name)
+  "Return NAME, an absolute file name string or a runtime file name,
+normalized lexically for comparison.  The base of a runtime file name counts
+as its root, so a suffix cannot escape above it.  Symbolic links are not
+resolved: the comparison is lexical."
+  (if (gascity-runtime-file-name? name)
+      (let* ((base (gascity-runtime-file-name-base name))
+             (suffix (gascity-runtime-file-name-suffix name))
+             (normalized (if (string-null? suffix)
+                             ""
+                             (let ((path (gascity-normalize-absolute-file-name
+                                          suffix)))
+                               (if (string=? path "/") "" path)))))
+        (make-gascity-runtime-file-name base normalized))
+      (gascity-normalize-absolute-file-name name)))
+
 (define (gascity-file-name-key name)
   "Return a string that identifies the file name NAME, a string or a runtime
-file name, for comparisons and messages."
-  (if (gascity-runtime-file-name? name)
-      (gascity-runtime-file-name-display name)
-      name))
+file name, for comparisons and messages.  Aliases that differ only in
+repeated slashes, `.', `..' or a trailing slash have the same key.  The key
+keeps the human-readable display of a runtime file name; symbolic links are
+not resolved."
+  (let ((name (gascity-normalize-file-name name)))
+    (if (gascity-runtime-file-name? name)
+        (gascity-runtime-file-name-display name)
+        name)))
 
 (define %gascity-runtime-home
   ;; Guile core only: this runs in Shepherd as well as in the programs.
@@ -628,7 +2673,9 @@ is invalid or two instances would provide the same Shepherd service, when a
 multi-instance service leaves an effective `port' implicit, when two
 instances share a `gc-home' or an effective `(bind, port)', when two enabled
 cities share a directory, or when two enabled cities of supervisors running
-as the same user share an effective tmux socket.  A lone instance defaults to
+as the same user share an effective tmux socket.  Paths are compared lexically
+after normalizing repeated slashes, `.` and `..` components and trailing
+slashes; symbolic links are not resolved.  A lone instance defaults to
 port 8372; blank settings binds and non-positive settings ports count as
 unset."
   (unless (and (list? value)
@@ -1246,13 +3293,42 @@ coreutils, git and the tools gc's bundled beads/dolt script runs by name."
   ;; it is set, which fails when GIT_CONFIG_GLOBAL is read-only.
   "[beads]\n\trole = maintainer\n")
 
+(define (gascity-git-config-quote-path path)
+  "Return PATH, an absolute file name string, as a double-quoted value of
+Git's configuration syntax.  Spaces and single quotes need no escape inside
+double quotes; a backslash and a double quote are escaped so Git recovers
+PATH."
+  (let ((port (open-output-string)))
+    (write-char #\" port)
+    (string-for-each
+     (lambda (char)
+       (case char
+         ((#\\) (display "\\\\" port))
+         ((#\") (display "\\\"" port))
+         (else (write-char char port))))
+     path)
+    (write-char #\" port)
+    (get-output-string port)))
+
 (define (gascity-git-config-text git-config)
   "Return the list of strings and file-likes whose concatenation is the
 global git configuration of a supervisor whose `git-config' is GIT-CONFIG:
 `%gascity-git-config-defaults' followed by an include of GIT-CONFIG, so a
-value GIT-CONFIG sets wins."
-  (list %gascity-git-config-defaults
-        "[include]\n\tpath = " git-config "\n"))
+value GIT-CONFIG sets wins.  A string GIT-CONFIG must be a safe absolute file
+name; it is quoted and escaped in the include directive.  A file-like object
+is spliced as its store file name, quoted the same way."
+  (when (string? git-config)
+    (unless (gascity-absolute-file-name? git-config)
+      (raise (formatted-message
+              (G_ "gascity: git-config must be a safe absolute file name, \
+got ~s")
+              git-config))))
+  (append
+   (list %gascity-git-config-defaults "[include]\n\tpath = ")
+   (if (string? git-config)
+       (list (gascity-git-config-quote-path git-config))
+       (list "\"" git-config "\""))
+   (list "\n")))
 
 (define (gascity-supervisor-git-config-file config)
   "Return the read-only global git configuration (GIT_CONFIG_GLOBAL) of the
@@ -1531,7 +3607,8 @@ The program body lives in `(r0man guix services gascity provision)'."
 output) and then execs `gc supervisor run', so no secret enters the store.
 It takes the secrets file as its first argument, since it may be a runtime
 file name that Shepherd resolves, and `default' as its second when that file
-is the default one, which it creates empty when missing."
+is the default one, which it creates empty when missing.  Parse errors are
+logged by line number without line text or values; valid entries still load."
   (let ((package (gascity-supervisor-configuration-package config)))
     (program-file
      "gascity-supervisor"
@@ -1540,59 +3617,30 @@ is the default one, which it creates empty when missing."
        #~(begin
            (use-modules (guix build utils)
                         (ice-9 textual-ports)
-                        (r0man guix services gascity script)
-                        (srfi srfi-1)
-                        (srfi srfi-13))
+                        (r0man guix services gascity script))
 
            (define (log fmt . args)
              (apply format (current-error-port)
                     (string-append "gascity-supervisor: " fmt "~%")
-                    args))
+                    args)
+             (force-output (current-error-port)))
 
            (define secrets-file (cadr (command-line)))
            (define default-secrets-file?
              (string=? (caddr (command-line)) "default"))
 
-           (define (unquote-value value)
-             (if (and (>= (string-length value) 2)
-                      (or (and (char=? (string-ref value 0) #\")
-                               (char=? (string-ref value
-                                                   (- (string-length value) 1))
-                                       #\"))
-                          (and (char=? (string-ref value 0) #\')
-                               (char=? (string-ref value
-                                                   (- (string-length value) 1))
-                                       #\'))))
-                 (substring value 1 (- (string-length value) 1))
-                 value))
-
-           (define (parse-line line)
-             ;; The subset of gc's env file format: KEY=VALUE, `#' comments,
-             ;; an optional "export" and one layer of matching quotes.
-             (let ((line (string-trim-both line)))
-               (cond
-                ((or (string-null? line) (char=? (string-ref line 0) #\#)) #f)
-                (else
-                 (let* ((line (if (string-prefix? "export " line)
-                                  (substring line 7)
-                                  line))
-                        (index (string-index line #\=)))
-                   (and index
-                        (let ((key (string-trim-both (substring line 0 index)))
-                              (value (string-trim-both
-                                      (substring line (1+ index)))))
-                          (and (gascity-environment-variable-name? key)
-                               (cons key (unquote-value value))))))))))
-
            (define (load-secrets file)
-             (let loop ((lines (string-split
-                                (call-with-input-file file get-string-all)
-                                #\newline)))
-               (unless (null? lines)
-                 (let ((parsed (parse-line (car lines))))
-                   (when parsed
-                     (setenv (car parsed) (cdr parsed))))
-                 (loop (cdr lines)))))
+             (call-with-values
+                 (lambda ()
+                   (gascity-parse-env-file
+                    (call-with-input-file file get-string-all)))
+               (lambda (entries errors)
+                 (for-each (lambda (error)
+                             (log "secrets file ~a: ~a" file error))
+                           errors)
+                 (for-each (lambda (entry)
+                             (setenv (car entry) (cdr entry)))
+                           entries))))
 
            (cond
             ((file-exists? secrets-file)
@@ -1877,23 +3925,25 @@ CREATE-STATE-DIRECTORY?, each instance's state directory is created first."
     #~(begin
         (use-modules (guix build utils))
 
-        (define (ensure-failure-directory directory)
+        (define (lstat-existing file)
+          ;; Return the lstat of FILE, or #f when FILE does not exist.  Only
+          ;; ENOENT and ENOTDIR mean absence.
+          (catch 'system-error
+            (lambda () (lstat file))
+            (lambda args
+              (if (memv (system-error-errno args) (list ENOENT ENOTDIR))
+                  #f
+                  (apply throw args)))))
+
+        (define (ensure-home-failure-directory directory)
           ;; Return #t when DIRECTORY is a real directory, creating it with
           ;; mode 0700 when missing; return #f when it exists as anything else,
           ;; in particular a symbolic link.  Never follow a symbolic link in
-          ;; place of DIRECTORY: this may run as root.
-          (define (lstat-type file)
-            (catch 'system-error
-              (lambda ()
-                (stat:type (lstat file)))
-              (lambda args
-                (if (memv (system-error-errno args) (list ENOENT ENOTDIR))
-                    #f
-                    (apply throw args)))))
-          (let ((type (lstat-type directory)))
+          ;; place of DIRECTORY.
+          (let ((st (lstat-existing directory)))
             (cond
-             ((eq? type 'directory) #t)
-             (type #f)
+             ((and st (eq? 'directory (stat:type st))) #t)
+             (st #f)
              (else
               (mkdir-p (dirname directory))
               (catch 'system-error
@@ -1902,10 +3952,39 @@ CREATE-STATE-DIRECTORY?, each instance's state directory is created first."
                 (lambda args
                   (unless (= EEXIST (system-error-errno args))
                     (apply throw args))))
-              (eq? 'directory (lstat-type directory))))))
+              (let ((st (lstat-existing directory)))
+                (and st (eq? 'directory (stat:type st))))))))
+
+        (define (ensure-root-failure-directory directory)
+          ;; Return #t when DIRECTORY and every ancestor are real root-owned
+          ;; directories group and others cannot write, creating missing
+          ;; components with mode 0755 and never following a symbolic link.
+          ;; Return the first unsafe path, otherwise.
+          (let loop ((components
+                      (string-tokenize directory
+                                       (char-set-complement
+                                        (char-set #\/))))
+                     (path ""))
+            (if (null? components)
+                #t
+                (let* ((path (string-append path "/" (car components)))
+                       (st (lstat-existing path)))
+                  (unless st
+                    (catch 'system-error
+                      (lambda () (mkdir path #o755))
+                      (lambda args
+                        (unless (= EEXIST (system-error-errno args))
+                          (apply throw args))))
+                    (set! st (lstat-existing path)))
+                  (if (and st
+                           (eq? 'directory (stat:type st))
+                           (zero? (stat:uid st))
+                           (zero? (logand (stat:perms st) #o022)))
+                      (loop (cdr components) path)
+                      path)))))
 
         (define (activate-gascity-instance name program state-directory
-                                           failure-file)
+                                           failure-file root?)
           ;; Run PROGRAM and return its status, or #f when it could not be
           ;; run at all.  Never raise.
           (define status
@@ -1934,21 +4013,30 @@ see the messages above.  ~a will not start until an activation succeeds.~%"
                             name code name)
                     ;; Never follow a symbolic link for the directory or the
                     ;; failure file: this may run as root.
-                    (if (ensure-failure-directory directory)
-                        (let ((fd (open-fdes failure-file
-                                             (logior O_WRONLY O_CREAT O_TRUNC
-                                                     O_NOFOLLOW O_CLOEXEC)
-                                             #o600)))
-                          (chmod fd #o600)
-                          (let ((port (fdopen fd "w")))
-                            (format port "activation of ~a failed at ~a~@[ \
+                    (let ((problem
+                           (if root?
+                               (ensure-root-failure-directory directory)
+                               (if (ensure-home-failure-directory directory)
+                                   #t
+                                   directory))))
+                      (if (eq? problem #t)
+                          (let ((fd (open-fdes failure-file
+                                               (logior O_WRONLY O_CREAT O_TRUNC
+                                                       O_NOFOLLOW O_CLOEXEC)
+                                               #o600)))
+                            (chmod fd #o600)
+                            (let ((port (fdopen fd "w")))
+                              (format port "activation of ~a failed at ~a~@[ \
 with status ~a~]~%"
-                                    name (current-time) code)
-                            (close-port port)))
-                        (format (current-error-port)
-                                "gascity: ~a is not a directory; the failure \
-of ~a is not recorded~%"
-                                directory name)))))
+                                      name (current-time) code)
+                              (close-port port)))
+                          (format (current-error-port)
+                                  (if root?
+                                      "gascity: ~a is not a root-owned, \
+non-writable directory; the failure of ~a is not recorded~%"
+                                      "gascity: ~a is not a directory; the \
+failure of ~a is not recorded~%")
+                                  problem name))))))
             (lambda args
               (format (current-error-port)
                       "gascity: cannot record the activation result of ~a: ~s~%"
@@ -1963,7 +4051,8 @@ of ~a is not recorded~%"
                             (gascity-file-name->gexp
                              (gascity-supervisor-state-directory config)))
                      #$(gascity-file-name->gexp
-                        (gascity-supervisor-activation-failure-file config))))
+                        (gascity-supervisor-activation-failure-file config))
+                     #$(and chown? #t)))
                 configs))))
 
 (define (gascity-supervisor-activation value)
