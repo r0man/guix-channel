@@ -70,6 +70,8 @@
   #:use-module (guix diagnostics)
   #:use-module (guix gexp)
   #:use-module (guix i18n)
+  #:use-module ((r0man guix services gascity script)
+                #:select (gascity-environment-variable-name?))
   #:use-module (r0man guix toml)
   #:use-module (r0man guix toml configuration)
   #:use-module (srfi srfi-1)
@@ -235,23 +237,16 @@ only, which is what gc treats as absent."
   (or (toml-unset? value)
       (and (string? value) (string-null? (string-trim-both value)))))
 
-(define %gascity-identifier-start
-  (string->char-set
-   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_"))
-
-(define %gascity-identifier-rest
-  (char-set-union %gascity-identifier-start (string->char-set "0123456789")))
-
 (define (gascity-identifier? value)
   "Return #t if VALUE is a string of the shape `[A-Za-z_][A-Za-z0-9_]*': the
-name of an environment variable, or of an order parameter."
-  (and (string? value)
-       (not (string-null? value))
-       (char-set-contains? %gascity-identifier-start (string-ref value 0))
-       (string-every %gascity-identifier-rest value)))
+name of an environment variable, or of an order parameter.  This is the
+shell-identifier rule of `gascity-environment-variable-name?'."
+  (gascity-environment-variable-name? value))
 
 (define %gascity-name-rest
-  (char-set-adjoin %gascity-identifier-rest #\-))
+  (char-set-union
+   (char-set-intersection char-set:ascii char-set:letter+digit)
+   (string->char-set "_-")))
 
 (define (gascity-name? value)
   "Return #t if VALUE is a string of the shape `[a-zA-Z0-9][a-zA-Z0-9_-]*',

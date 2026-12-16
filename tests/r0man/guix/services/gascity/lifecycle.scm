@@ -177,13 +177,9 @@ and return its exit status."
 
   (test-assert "the site binding is written before city.toml"
     ;; A reload the new city.toml triggers must see the rig paths: gc does
-    ;; not reload for a change to .gc/site.toml alone.
-    (let ((source (format #f "~s"
-                          (approximate-deeply
-                           (program-file-gexp
-                            (gascity-supervisor-activation-program
-                             (supervisor) #:chown? #f))
-                           #:rewrite use-stand-in-gc))))
+    ;; not reload for a change to .gc/site.toml alone.  The program body
+    ;; lives in `(r0man guix services gascity activation)'.
+    (let ((source (module-source '(r0man guix services gascity activation))))
       (< (string-contains source "/.gc/site.toml\")")
          (string-contains source "/city.toml\")"))))
 

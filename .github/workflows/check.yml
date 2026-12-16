@@ -29,3 +29,8 @@ jobs:
             make check &&
             make check-gascity-schemas
           '
+      - name: Check field reference (docs/gascity-service.org)
+        run: |
+          guix shell -D -f ./guix.scm -- \
+            ./pre-inst-env guile --no-auto-compile \
+            build-aux/update-gascity-field-reference.scm --check

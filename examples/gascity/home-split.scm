@@ -16,9 +16,8 @@
              (gnu services)
              (r0man guix home services gascity))
 
-(define %pin
-  ;; The builtin packs ship at this version, so nothing is fetched.
-  "sha:f895c0ff47d6ee9334ed282a416387eb5b084d24")
+;;; The minimal-city and builtin pack helpers.
+(load (string-append (dirname (current-filename)) "/common.scm"))
 
 (home-environment
  (services
@@ -32,15 +31,7 @@
               (cities
                (list
                 (gascity-city-configuration
-                 (name "split")
-                 (install-packs? #f)
-                 (workspace (gascity-workspace-configuration
-                             (name "split")
-                             (provider "claude")))
-                 (providers
-                  (list (cons "claude"
-                              (gascity-provider-configuration
-                               (base "builtin:claude")))))
+                 (inherit (minimal-city "split"))
                  ;; gc serves this split or none: work on the work ledger
                  ;; and all five infrastructure classes on one binding.
                  (storage
@@ -57,19 +48,6 @@
                                 (gascity-storage-binding-configuration
                                  (provider "sqlite-beads")
                                  (path ".gc/store")))))))
-                 (pack (gascity-pack-configuration
-                        (name "split")
-                        (schema 2)
-                        (imports
-                         (list
-                          (cons "core"
-                                (gascity-import-configuration
-                                 (source "https://github.com/gastownhall/gascity.git//internal/bootstrap/packs/core")
-                                 (version %pin)))
-                          (cons "bd"
-                                (gascity-import-configuration
-                                 (source "https://github.com/gastownhall/gascity.git//examples/bd")
-                                 (version %pin)))))))
                  (api (gascity-api-configuration
                        (bind "127.0.0.1")))))))))
    %base-home-services)))

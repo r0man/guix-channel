@@ -6,8 +6,6 @@
 ;;;   guix build --log-file $(guix build -e '(@ (tests r0man guix services gascity system) %test-gascity-system)')
 
 (define-module (tests r0man guix services gascity system)
-  #:use-module (gnu bootloader)
-  #:use-module (gnu bootloader u-boot)
   #:use-module (gnu packages linux)
   #:use-module (gnu services)
   #:use-module (gnu services base)
@@ -21,29 +19,8 @@
   #:use-module (guix utils)
   #:use-module (r0man guix services gascity)
   #:use-module (srfi srfi-64)
+  #:use-module (tests r0man guix services gascity system-support)
   #:export (%test-gascity-system))
-
-;; Never installed (the VM boots with -kernel); unlike GRUB it builds on
-;; aarch64.
-(define %bootloader
-  (bootloader-configuration
-   (bootloader u-boot-bootloader)
-   (targets '("/dev/sdX"))))
-
-;; On aarch64 the serial console is the PL011 UART of the virt machine.
-;; net.ifnames=0 names the NIC eth0, which %qemu-static-networking expects.
-(define %marionette-qemu-args
-  (if (target-aarch64?) '("-M" "virt" "-cpu" "max") '()))
-
-(define %kernel-arguments
-  (delete
-   "quiet"
-   (append
-    (if (target-aarch64?)
-        '("earlycon=pl011,0x9000000" "console=ttyAMA0")
-        '())
-    '("net.ifnames=0")
-    %default-kernel-arguments)))
 
 (define %gascity-os
   (operating-system
@@ -57,21 +34,13 @@
                       (state-directory "/var/lib/gascity/a")
                       (gc-home "/var/lib/gascity/a/.gc")
                       (port 8372)
-                      (cities (list (gascity-city-configuration
-                                     (name "alpha")
-                                     (genesis? #t)
-                                     (install-packs? #f)
-                                     (register? #t)))))
+                      (cities (list (minimal-city "alpha"))))
                      (gascity-supervisor-configuration
                       (id "b")
                       (state-directory "/var/lib/gascity/b")
                       (gc-home "/var/lib/gascity/b/.gc")
                       (port 8373)
-                      (cities (list (gascity-city-configuration
-                                     (name "beta")
-                                     (genesis? #t)
-                                     (install-packs? #f)
-                                     (register? #t)))))
+                      (cities (list (minimal-city "beta"))))
                      (gascity-supervisor-configuration
                       (id "c")
                       (user "gascity-reuse")
@@ -80,11 +49,7 @@
                       (state-directory "/var/lib/gascity/c")
                       (gc-home "/var/lib/gascity/c/.gc")
                       (port 8374)
-                      (cities (list (gascity-city-configuration
-                                     (name "gamma")
-                                     (genesis? #t)
-                                     (install-packs? #f)
-                                     (register? #t)))))))))
+                      (cities (list (minimal-city "gamma"))))))))
     ;; The account instance `c' reuses.
     (users (cons* (user-account
                    (name "gascity-reuse")
@@ -238,15 +203,6 @@
           (test-end))))
   (gexp->derivation "gascity-system-test" test))
 
-(define %supported-systems '("x86_64-linux" "aarch64-linux"))
-
-(define (skip-derivation)
-  (gexp->derivation
-   "gascity-system-test"
-   #~(begin
-       (display "SKIP: the VM test requires an x86_64 or aarch64 host.\n")
-       (exit 0))))
-
 (define %test-gascity-system
   (system-test
    (name "gascity-system")
@@ -259,4 +215,4 @@ reuses the account the OS declares without duplicating it or its group.")
    (value
     (if (member (%current-system) %supported-systems)
         (run-gascity-system-test)
-        (skip-derivation)))))
+        (skip-derivation "gascity-system-test")))))

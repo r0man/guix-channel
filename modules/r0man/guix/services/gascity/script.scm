@@ -73,17 +73,19 @@ resolved against."
               (string-split name #\/))))
 
 (define (gascity-environment-variable-name? name)
-  "Return #t when NAME is a shell identifier: a letter or `_' followed by
-letters, digits and `_'."
+  "Return #t when NAME is a shell identifier: an ASCII letter or `_' followed
+by ASCII letters, digits and `_'."
+  (define (start? character)
+    (or (char=? character #\_)
+        (and (char>=? character #\a) (char<=? character #\z))
+        (and (char>=? character #\A) (char<=? character #\Z))))
+  (define (rest? character)
+    (or (start? character)
+        (and (char>=? character #\0) (char<=? character #\9))))
   (and (string? name)
        (not (string-null? name))
-       (let ((first (string-ref name 0)))
-         (and (or (char-alphabetic? first) (char=? first #\_))
-              (string-every (lambda (character)
-                              (or (char-alphabetic? character)
-                                  (char-numeric? character)
-                                  (char=? character #\_)))
-                            name)))))
+       (start? (string-ref name 0))
+       (string-every rest? name)))
 
 
 ;;;

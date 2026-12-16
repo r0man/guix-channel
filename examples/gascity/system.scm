@@ -23,6 +23,9 @@
              (guix utils)
              (r0man guix services gascity))
 
+;;; The minimal-city and builtin pack helpers.
+(load (string-append (dirname (current-filename)) "/common.scm"))
+
 ;;; QEMU's aarch64 `virt' machine has its serial console on ttyAMA0, not the
 ;;; ttyS0 that `guix system vm' passes.
 (define %kernel-arguments
@@ -51,34 +54,10 @@
              (cities
               (list
                (gascity-city-configuration
-                (name "swarm")
-                ;; Fetch nothing: the example is self-contained and offline.
-                (install-packs? #f)
-                (workspace (gascity-workspace-configuration
-                            (name "swarm")
-                            (provider "claude")))
-                (providers
-                 (list (cons "claude"
-                             (gascity-provider-configuration
-                              (base "builtin:claude")))))
+                (inherit (minimal-city "swarm"))
                 (daemon (gascity-daemon-configuration
                          (patrol-interval "30s")
                          (max-restarts 5)))
-                (pack (gascity-pack-configuration
-                       (name "swarm")
-                       (schema 2)
-                       ;; The builtin packs `gc init' needs; gc ships
-                       ;; these versions, so nothing is fetched.
-                       (imports
-                        (list
-                         (cons "core"
-                               (gascity-import-configuration
-                                (source "https://github.com/gastownhall/gascity.git//internal/bootstrap/packs/core")
-                                (version "sha:f895c0ff47d6ee9334ed282a416387eb5b084d24")))
-                         (cons "bd"
-                               (gascity-import-configuration
-                                (source "https://github.com/gastownhall/gascity.git//examples/bd")
-                                (version "sha:f895c0ff47d6ee9334ed282a416387eb5b084d24")))))))
                 ;; Read mail is purged a day after it was read; mail itself stays
                 ;; with the default provider (beads).
                 (mail (gascity-mail-configuration
