@@ -70,8 +70,11 @@ Two instances that share a =gc-home= or an effective =(bind, port)= fail
 closed at evaluation.  So do two enabled cities that resolve to the same
 directory (anywhere in the service), and two enabled cities of supervisors
 running as the same user whose effective tmux sockets coincide
-(=[session].socket= when set and non-blank, the city name otherwise).  A lone
-instance defaults to port =8372= (a settings port =<= 0= counts as unset);
+(=[session].socket= when set and non-blank, the city name otherwise).  Paths
+are compared lexically after collapsing repeated slashes and trailing slashes
+and resolving =.= and =..= components (without letting =..= escape above the
+path root or a runtime file name's base); symbolic links are not resolved.  A
+lone instance defaults to port =8372= (a settings port =<= 0= counts as unset);
 every instance of a multi-instance service must set an effective =port=
 explicitly.  A system supervisor and a home supervisor on the same host share
 the network namespace, so they too need distinct effective =(bind, port)=
@@ -339,7 +342,7 @@ account, the directories and the paths.  Its =settings= field owns the
 | =environment-variables= | =gascity-supervisor-configuration-environment-variables= | non-secret ="KEY=value"= strings, each name once; an entry replaces the service's own variable of that name, except those a field decides (see [[#supervisor-environment]]) |
 | =secrets-file= | =gascity-supervisor-configuration-secrets-file= | dotenv file (default =<gc-home>/secrets.env=); see [[#secrets]] |
 | =shepherd-requirement= | =gascity-supervisor-configuration-shepherd-requirement= | extra Shepherd services the provision one-shot and the supervisor require (default ='()=) |
-| =git-config= | =gascity-supervisor-configuration-git-config= | read-only git config (file-like or file name), exported as =GIT_CONFIG_GLOBAL=; see [[*GitHub identity]] |
+| =git-config= | =gascity-supervisor-configuration-git-config= | read-only git config (file-like or absolute file name), exported as =GIT_CONFIG_GLOBAL=; see [[*GitHub identity]] |
 | =dolt= | =gascity-supervisor-configuration-dolt= | a =gascity-supervisor-dolt-configuration=: the Dolt commit author (=user-name=, =user-email=) and other keys (=extra-settings=) of Dolt's global configuration file; see [[#dolt-identity]] |
 | =cities= | =gascity-supervisor-configuration-cities= | =list= of =<gascity-city-configuration>= |
 | =preserve-sessions-on-stop?= | =gascity-supervisor-configuration-preserve-sessions-on-stop?= | whether =herd stop= leaves the agents' tmux sessions running for the next supervisor (default =#f=); see [[#supervisor-stop]] |
@@ -2687,10 +2690,21 @@ The =environment-variables= field is for *non-secret* configuration only.
 ** secrets-file and $GC_HOME/secrets.env
 
 The supervisor configuration's =secrets-file= (accessor
-=gascity-supervisor-configuration-secrets-file=) names a dotenv file
-(=KEY=VALUE= per line, =#= comments, an optional leading =export=, one layer of
-matching quotes) that the service loads into the supervisor environment at
-start.  It defaults to =<gc-home>/secrets.env=, matching Gas City's own
+=gascity-supervisor-configuration-secrets-file=) names a dotenv file that the
+service loads into the supervisor environment at start.  Its parser mirrors
+the subset =gc= accepts: one =KEY=VALUE= assignment per line, blank lines and
+=#= comments ignored, an optional leading =export=, whitespace trimmed around
+the key and value, and one layer of matching single or double quotes removed
+when the whole value is quoted.  Values are literal otherwise: no variable
+interpolation and no inline-comment stripping, so =#= and =+= inside a value
+survive.  The last duplicate key wins.  A malformed line (missing an equals
+sign, empty or non-identifier key) is skipped and logged with its line number
+without the
+line text or value; a quoted value continued over several lines (a PEM or JSON
+paste) is skipped as one block through its closing line.  Errors never include
+secret values.  Other valid entries in the same file still load.
+
+The file defaults to =<gc-home>/secrets.env=, matching Gas City's own
 convention, and defaults to being materialized mode =0600= and owned by the
 service user.  Point it at a decrypted path for sops-guix or any other injection
 path.
@@ -2874,9 +2888,12 @@ declares the settings =gc= would otherwise write there and then includes
 =beads.role = maintainer=: =gc='s bundled bd lifecycle script runs =git config
 --global beads.role maintainer= at every bead store init when the key is unset,
 and fails the init when the write fails, as it does on a read-only store file.
+A string =git-config= must be an absolute file name, is quoted and escaped in
+the generated include directive, and may not contain control characters; a
+relative file name would resolve against the generated file's store directory.
 Guix itself ships no git configuration service (only gitolite's), so the file
-is the configuration: =github-git-config=, or any =plain-file= or
-=mixed-text-file=.
+is the configuration: =github-git-config=, any =plain-file= or
+=mixed-text-file=, or an absolute file name.
 
 All three live in =(r0man guix services github-token)=, which works from both
 system and Home configurations.  The worked examples are
@@ -3072,10 +3089,14 @@ every derived path is keyed off it.  Two phases:
   activation refuses a path or fails is reported and skipped; it does not
   abort the activation of the other instances or of the rest of the system.
   The failure is recorded in =<log-directory>/supervisor[-ID]-activation-failed=
-  (root's on the system, so the service user cannot forge or remove it), and
-  the next successful activation removes it.  While it exists the provision
-  one-shot fails, so =herd status= shows the instance as failed and the
-  supervisor does not start on files the activation left half written; a
+  (root's on the system, so the service user cannot forge or remove it).  The
+  system activation validates the log directory and its ancestors: it creates
+  missing components with mode =0755= without following symbolic links and
+  refuses to record the marker, reporting the reason, when an existing
+  component is not a root-owned directory not writable by group or others.
+  The next successful activation removes the marker.  While it exists the
+  provision one-shot fails, so =herd status= shows the instance as failed and
+  the supervisor does not start on files the activation left half written; a
   supervisor that is already running keeps running.  The Home service runs
   as the user already and writes everything in-process, and handles a
   failing instance the same way.

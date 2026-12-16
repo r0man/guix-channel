@@ -44,6 +44,7 @@
             gascity-user-logger
             gascity-relative-file-name?
             gascity-environment-variable-name?
+            gascity-parse-env-file
             gascity-gc-init-supports?
             gascity-soft-reload
             gascity-sync-packs))
@@ -86,6 +87,148 @@ by ASCII letters, digits and `_'."
        (not (string-null? name))
        (start? (string-ref name 0))
        (string-every rest? name)))
+
+
+;;;
+;;; Dotenv secrets files.
+;;;
+;;; `gc' parses an EnvironmentFile / docker --env-file subset.  Errors name
+;;; only line numbers and valid identifier keys, never line contents,
+;;; values or invalid keys, because the input holds secrets.
+;;;
+
+(define (gascity-env-unquote-value value)
+  "Strip one layer of matching surrounding single or double quotes from
+VALUE; otherwise return VALUE unchanged."
+  (let ((length (string-length value)))
+    (if (and (>= length 2)
+             (let ((first (string-ref value 0))
+                   (last (string-ref value (- length 1))))
+               (and (or (char=? first #\")
+                        (char=? first #\'))
+                    (char=? first last))))
+        (substring value 1 (- length 1))
+        value)))
+
+(define (gascity-env-unclosed-quote value)
+  "Return the quote character opening VALUE when it does not appear again in
+VALUE, #f otherwise.  Such a value continues past the end of its line."
+  (and (not (string-null? value))
+       (let ((quote (string-ref value 0)))
+         (and (or (char=? quote #\")
+                  (char=? quote #\'))
+              (not (string-index (substring value 1) quote))
+              quote))))
+
+(define (gascity-env-quote-count string quote)
+  "Return the number of occurrences of QUOTE in STRING."
+  (let loop ((index 0)
+             (count 0))
+    (if (= index (string-length string))
+        count
+        (loop (1+ index)
+              (if (char=? (string-ref string index) quote)
+                  (1+ count)
+                  count)))))
+
+(define (gascity-env-multiline-quote-end lines from quote)
+  "Return the index of the first line at or after FROM whose trimmed text
+ends with QUOTE and holds an odd number of QUOTE, or #f if no line does."
+  (let ((count (vector-length lines)))
+    (let loop ((index from))
+      (if (>= index count)
+          #f
+          (let* ((line (string-trim-both (vector-ref lines index)))
+                 (length (string-length line)))
+            (if (and (> length 0)
+                     (char=? (string-ref line (- length 1)) quote)
+                     (odd? (gascity-env-quote-count line quote)))
+                index
+                (loop (1+ index))))))))
+
+(define (gascity-env-set entries key value)
+  "Return ENTRIES with KEY bound to VALUE, replacing any previous binding."
+  (append (filter (lambda (entry)
+                    (not (string=? (car entry) key)))
+                  entries)
+          (list (cons key value))))
+
+(define (gascity-env-assignment line)
+  "Split LINE, a trimmed non-comment dotenv line, into an identifier key and
+a trimmed raw value.  Return three values KEY, VALUE and REASON; REASON is
+#f on success, otherwise a message that names no text from LINE."
+  (let* ((line (if (string-prefix? "export " line)
+                   (substring line 7)
+                   line))
+         (equals (string-index line #\=)))
+    (if (not equals)
+        (values #f #f "missing '='")
+        (let ((key (string-trim-both (substring line 0 equals)))
+              (value (string-trim-both (substring line (1+ equals)))))
+          (cond
+           ((string-null? key)
+            (values #f #f "empty key"))
+           ((not (gascity-environment-variable-name? key))
+            (values #f #f "invalid key"))
+           (else
+            (values key value #f)))))))
+
+(define (gascity-parse-env-file content)
+  "Parse CONTENT, the text of a dotenv secrets file, into two values: an alist
+of (KEY . VALUE) entries with the last duplicate key winning, and a list of
+error strings.  The accepted format mirrors `gc': one KEY=VALUE assignment
+per line, blank lines and comments ignored, an optional exact `export '
+prefix, surrounding whitespace trimmed, one layer of matching quotes removed
+from a fully quoted value, and values otherwise literal (no interpolation,
+no inline-comment stripping).  A quote opened on a line without a matching
+quote on that line starts an unsupported multi-line value: the block through
+the closing line is skipped and reported once.  Malformed lines and skipped
+blocks are reported by line number, and identifier key where one is valid,
+never by value or raw line content; other entries survive."
+  (let* ((lines (string-split (or content "") #\newline))
+         (vector (list->vector lines))
+         (count (vector-length vector)))
+    (let loop ((index 0)
+               (entries '())
+               (errors '()))
+      (if (>= index count)
+          (values entries (reverse errors))
+          (let* ((line-number (1+ index))
+                 (line (string-trim-both (vector-ref vector index))))
+            (if (or (string-null? line)
+                    (string-prefix? "#" line))
+                (loop (1+ index) entries errors)
+                (call-with-values
+                    (lambda () (gascity-env-assignment line))
+                  (lambda (key value reason)
+                    (if reason
+                        (loop (1+ index)
+                              entries
+                              (cons (format #f "line ~a: ~a"
+                                            line-number reason)
+                                    errors))
+                        (let ((quote (gascity-env-unclosed-quote value)))
+                          (if quote
+                              (let ((end (gascity-env-multiline-quote-end
+                                          vector (1+ index) quote)))
+                                (if end
+                                    (loop (1+ end)
+                                          entries
+                                          (cons (format #f "lines ~a-~a: \
+multi-line quoted value for ~s is not supported; skipped"
+                                                        line-number (1+ end) key)
+                                                errors))
+                                    (loop (1+ index)
+                                          entries
+                                          (cons (format #f "line ~a: \
+unterminated quote in value for ~s; skipped"
+                                                        line-number key)
+                                                errors))))
+                              (loop (1+ index)
+                                    (gascity-env-set
+                                     entries key
+                                     (gascity-env-unquote-value value))
+                                    errors))))))))))))
 
 
 ;;;

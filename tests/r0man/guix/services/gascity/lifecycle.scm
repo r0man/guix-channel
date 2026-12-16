@@ -11,6 +11,7 @@
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
   #:use-module (srfi srfi-64)
+  #:use-module (ice-9 popen)
   #:use-module (ice-9 textual-ports))
 
 (define %root
@@ -540,6 +541,101 @@ and return its exit status."
       (let ((stable (gascity-gc-init-supports? %gc "--adopt-store")))
         (delete-file (path "gc-is-stable"))
         (list new other stable)))))
+
+(test-group "supervisor secrets wrapper"
+  (define %supervisor-gc
+    ;; Records its arguments and the values the wrapper exported.
+    (let ((file (path "supervisor-gc")))
+      (call-with-output-file file
+        (lambda (port)
+          (format port "#!~a
+printf '%s\\n' \"$*\" > ~a
+printf '%s\\n' \"$DOTENV_ONE|$DOTENV_TWO|$DOTENV_LAST|$DOTENV_AFTER\" > ~a
+exit 0
+"
+                  (search-path (parse-path (getenv "PATH")) "sh")
+                  (path "supervisor-gc-args")
+                  (path "supervisor-gc-env"))))
+      (chmod file #o755)
+      file))
+
+  (define (run-supervisor secrets-file kind)
+    (let* ((source (path "supervisor-program.scm"))
+           (log (path "supervisor.log"))
+           (args (path "supervisor-gc-args"))
+           (environment (path "supervisor-gc-env")))
+      (for-each (lambda (file)
+                  (when (file-exists? file)
+                    (delete-file file)))
+                (list args environment))
+      (write-program-source
+       (gascity-supervisor-program (supervisor))
+       source
+       #:rewrite (lambda (expression)
+                   (and (equal? expression '(*approximate*))
+                        %supervisor-gc)))
+      (let* ((pipe (open-pipe* OPEN_READ "sh" "-c"
+                               (string-append
+                                "guile --no-auto-compile -L "
+                                %guix-modules " " source " "
+                                secrets-file " " kind " 2> " log)))
+             (output (get-string-all pipe))
+             (status (status:exit-val (close-pipe pipe))))
+        (list status (read-file log) (read-file args)
+              (read-file environment)))))
+
+  (test-assert "it loads valid secrets, skips bad lines and logs no secrets"
+    (let* ((secrets (path "wrapper-secrets.env"))
+           (content (string-append
+                     "DOTENV_ONE=first\n"
+                     "export DOTENV_TWO=\"second=#value\"\n"
+                     "DOTENV_LAST=one\n"
+                     "DOTENV_LAST=two\n"
+                     "MALFORMED LINE s3cr3t-raw\n"
+                     "DOTENV_SECRET=\"s3cr3t-unterminated\n"
+                     "DOTENV_AFTER=kept\n")))
+      (call-with-output-file secrets
+        (lambda (port) (display content port)))
+      (let* ((result (run-supervisor secrets "custom"))
+             (status (list-ref result 0))
+             (log (list-ref result 1))
+             (args (list-ref result 2))
+             (environment (list-ref result 3)))
+        (and (zero? status)
+             (string=? (string-trim-right args) "supervisor run")
+             (string=? (string-trim-right environment)
+                       "first|second=#value|two|kept")
+             (string-contains log "loading secrets from")
+             (string-contains log "line 5: missing '='")
+             (string-contains
+              log
+              "line 6: unterminated quote in value for \"DOTENV_SECRET\"; \
+skipped")
+             (not (string-contains log "s3cr3t-raw"))
+             (not (string-contains log "s3cr3t-unterminated"))))))
+
+  (test-assert "a missing default file is created empty with mode 0600"
+    (let* ((secrets (path "default-home/secrets.env"))
+           (result (run-supervisor secrets "default")))
+      (and (zero? (list-ref result 0))
+           (string=? (string-trim-right (list-ref result 2))
+                     "supervisor run")
+           (string-contains (list-ref result 1)
+                            "creating empty secrets file")
+           (file-exists? secrets)
+           (= (logand (stat:perms (stat secrets)) #o777) #o600)
+           (string=? (read-file secrets) ""))))
+
+  (test-assert "a missing custom file is only reported"
+    (let* ((secrets (path "custom-missing/secrets.env"))
+           (result (run-supervisor secrets "custom")))
+      (and (zero? (list-ref result 0))
+           (string=? (string-trim-right (list-ref result 2))
+                     "supervisor run")
+           (string-contains (list-ref result 1)
+                            "does not exist; continuing")
+           (not (file-exists? secrets))
+           (not (file-exists? (path "custom-missing")))))))
 
 (test-rendered-documents)
 

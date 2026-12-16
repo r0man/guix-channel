@@ -196,21 +196,8 @@
             gascity-pack->toml-string
             gascity-pack-agent-files?
             gascity-pack-agent-documents
-            gascity-pack-agent-files
             gascity-city-files
-            anything?
-            serialize-city-rigs
-            serialize-city-formulas
-            gascity-validate-distinct
-            gascity-validate-agents
-            gascity-validate-named-sessions
-            gascity-validate-services
-            gascity-validate-webhooks
-            validate-city-records
-            gascity-extra-toml-gexp
-            gascity-document->string
-            %gascity-site-workspace-fields
-            gascity-strip-workspace-identity))
+            gascity-document->string))
 
 ;;;
 ;;; Supervisor records.
@@ -230,12 +217,15 @@ message that says what to write instead (see `gascity-supervisor-configurations'
   (suffix gascity-runtime-file-name-suffix))    ;"" or a string starting with /
 
 (define (gascity-absolute-file-name? value)
-  "Return #t when VALUE is an absolute file name other than `/'.  The
-activation and provision programs create and write these paths, so a
-relative one would be resolved against the activation's current directory."
+  "Return #t when VALUE is an absolute file name other than `/' without
+control characters.  The activation and provision programs create and write
+these paths, so a relative one would be resolved against the activation's
+current directory, and a newline or other control character could break the
+generated file it is written to."
   (and (string? value)
        (string-prefix? "/" value)
-       (not (string=? value "/"))))
+       (not (string=? value "/"))
+       (not (string-any char-set:iso-control value))))
 
 ;; The types of the service fields.  `define-configuration' checks a field
 ;; of type TYPE with `TYPE?' when the record is built.
@@ -291,7 +281,12 @@ Only the Home service accepts the latter (see
   (or (maybe-service-file-name? value) (file-like? value) (gexp? value)))
 
 (define (maybe-git-config? value)
-  (or (toml-unset? value) (file-like? value) (string? value)))
+  ;; A string is included from the generated global git configuration by its
+  ;; absolute file name: a relative one would resolve against that file's
+  ;; store directory, and a newline could inject another setting.
+  (or (toml-unset? value)
+      (file-like? value)
+      (gascity-absolute-file-name? value)))
 
 (define (positive-integer? value)
   (and (exact-integer? value) (positive? value)))
@@ -409,9 +404,11 @@ Dolt's global configuration file (not a city's `[dolt]' table).")
 as the one that decrypts the secrets file.")
   (git-config
    maybe-git-config
-   "A read-only git configuration, a file-like object or a file name, exported
-as GIT_CONFIG_GLOBAL, so that agents cannot change the identity and the
-credential helper they push with.  Unset: none.")
+   "A read-only git configuration, a file-like object or an absolute file name,
+exported as GIT_CONFIG_GLOBAL, so that agents cannot change the identity and
+the credential helper they push with.  An absolute file name is quoted in the
+generated include directive and may not contain control characters.  Unset:
+none.")
   (preserve-sessions-on-stop?
    (boolean #f)
    "Whether `herd stop' leaves the agents' tmux sessions running for the next
