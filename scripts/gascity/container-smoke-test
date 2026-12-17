@@ -122,26 +122,23 @@ if [ "$running" != yes ]; then
     fail "home-gascity-supervisor did not reach Started"
 fi
 
-# Shepherd reports the service running before gc listens; wait for the
-# socket.
+# Shepherd reports the service running before gc listens; wait until gc,
+# which finds the socket itself, sees the supervisor.
 i=0
-socket=
+supervisor=
 while [ "$i" -lt 60 ]; do
-    for candidate in "$gc_home/gc/supervisor.sock" "$gc_home/supervisor.sock"; do
-        [ -S "$candidate" ] && socket=$candidate
-    done
-    [ -n "$socket" ] && break
+    supervisor=$(GC_HOME="$gc_home" gc supervisor status 2>&1) && break
+    supervisor=
     sleep 1
     i=$((i + 1))
 done
-if [ -z "$socket" ]; then
+if [ -z "$supervisor" ]; then
     echo "----- $state/gascity/supervisor.log (tail) -----"
     tail -n 40 "$state/gascity/supervisor.log" 2>/dev/null || true
-    ls -la "$gc_home" "$gc_home/gc" 2>/dev/null || true
-    fail "no supervisor.sock in $gc_home/gc or $gc_home"
+    fail "gc supervisor status does not see the supervisor"
 fi
 [ -f "$gc_home/cities.toml" ] || fail "$gc_home/cities.toml is missing"
-echo "home-gascity-supervisor: Started ($socket)"
+echo "home-gascity-supervisor: Started ($supervisor)"
 
 echo "PASS: home"
 CHECK
@@ -252,7 +249,7 @@ done < "$git_config"
 echo "beads.role: declared, never written"
 
 # What the activation and provision run against a live city.
-export GC_HOME="$HOME/.gc" XDG_RUNTIME_DIR="$HOME/.gc"
+export GC_HOME="$HOME/.gc"
 gc import check --city "$city" || fail "gc import check failed"
 echo "gc import check: OK"
 
@@ -307,8 +304,7 @@ while [ "$i" -lt 180 ]; do
 done
 [ "$running" = yes ] || fail "home-gascity-supervisor did not reach Started"
 
-# After herd, which finds the user Shepherd under XDG_RUNTIME_DIR.
-export GC_HOME="$HOME/.gc" XDG_RUNTIME_DIR="$HOME/.gc"
+export GC_HOME="$HOME/.gc"
 
 # The controller creates the binding on the city's first start.
 i=0

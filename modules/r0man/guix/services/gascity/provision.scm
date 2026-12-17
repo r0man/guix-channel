@@ -217,10 +217,9 @@ but no runtime scaffold; initializing over it with --adopt-store" directory)
               (gascity-write-file-atomically registry merged #o600))
             (flock (fileno lock-port) LOCK_UN)
             (close-port lock-port)
-            ;; Best effort; only a running supervisor reloads.
-            (when (and changed?
-                       (file-exists?
-                        (string-append gc-home "/supervisor.sock")))
+            ;; Best effort; only a running supervisor reloads, and gc
+            ;; finds its socket itself.
+            (when changed?
               (false-if-exception
                (system* gc "supervisor" "reload")))))
 

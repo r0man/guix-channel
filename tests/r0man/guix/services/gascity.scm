@@ -2004,6 +2004,39 @@ directory."
     (test-assert "an override also drops the entry resolved at startup"
       (string-contains source "(\"USER\" \"SSL_CERT_FILE\" \"EXTRA\")")))
 
+  (test-equal "the Home environment adds the Home Shepherd's other variables"
+    '("HOME=/var/lib/gascity" "LANG=en_US.utf8" "USER=alice"
+      "XDG_RUNTIME_DIR=/run/user/1000")
+    (let* ((entries
+            (eval `(let ((default-environment-variables
+                          (lambda ()
+                            '("USER=bob" "LANG=en_US.utf8" "HOME=/home/bob"
+                              "XDG_RUNTIME_DIR=/run/user/1000" "PATH=/bob"))))
+                     ,(approximate-deeply
+                       (gascity-supervisor-environment
+                        (gascity-supervisor-configuration
+                         (environment-variables '("USER=alice")))
+                        #:home? #t)))
+                  (current-module)))
+           (names (map (lambda (entry)
+                         (substring entry 0 (string-index entry #\=)))
+                       entries)))
+      (and (equal? names (delete-duplicates names))
+           (not (member "PATH=/bob" entries))
+           (sort (filter (lambda (entry)
+                           (any (lambda (prefix)
+                                  (string-prefix? prefix entry))
+                                '("HOME=" "USER=" "LANG=" "XDG_RUNTIME_DIR=")))
+                         entries)
+                 string<?))))
+
+  (test-assert "the system environment does not inherit Shepherd's"
+    (not (string-contains
+          (format #f "~s" (gexp->approximate-sexp
+                           (gascity-supervisor-environment
+                            (gascity-supervisor-configuration))))
+          "default-environment-variables")))
+
   (test-equal "every name appears once in the Shepherd environment"
     '("HOME=/var/lib/gascity" "LOGNAME=gascity" "USER=alice")
     (let* ((entries (eval (approximate-deeply

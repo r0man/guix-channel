@@ -51,7 +51,10 @@ Gas City isolates supervisors by =GC_HOME=: the registry (=cities.toml=), the
 settings (=supervisor.toml=), the control socket, the instance lock and the
 runtime/events state all live under it.  The service sets =GC_HOME= to each
 instance's =gc-home=, so an instance never touches another supervisor's
-state.
+state.  One exception is gc's own: when =GC_HOME= is =~/.gc= (the Home
+service's default) and =XDG_RUNTIME_DIR= is set, gc keeps the socket and
+lock in =$XDG_RUNTIME_DIR/gc=, where a =gc= run from a login shell looks for
+them too.
 
 | Concern | Path | Isolated by |
 |---------+------+-------------|
@@ -2321,8 +2324,8 @@ that the state directory and the generated =city.toml=, =pack.toml= and
 =gc config show --validate= in the generated city directory (skipping
 gracefully if =gc= is unavailable).  It prints =PASS= or =FAIL: reason= and
 exits non-zero on failure.  The container runs the user's Shepherd, so the
-check also waits for =home-gascity-supervisor= to run and for its
-=supervisor.sock=; the =parity=, =split= and =stop= checks drive it with
+check also waits for =home-gascity-supervisor= to run and for
+=gc supervisor status= to see it; the =parity=, =split= and =stop= checks drive it with
 =herd=.
 
 The =system= check builds =tests/r0man/guix/services/gascity/container.scm=, a
@@ -3161,9 +3164,13 @@ stops or keeps the sessions as the old setting said.
 :CUSTOM_ID: supervisor-environment
 :END:
 
-Shepherd starts the supervisor with the environment the service builds and
-nothing else.  The activation, the one-shot and the supervisor (and so every
-agent) get the same one:
+The system Shepherd starts the supervisor with the environment the service
+builds and nothing else.  The Home service, like the other Guix Home
+services, starts it with the environment of the user's Shepherd, that of
+the login that started it (=LANG=, =GUIX_LOCPATH=, the =XDG_*= variables,
+=SSH_AUTH_SOCK= and so on), with the variables below in place of those of
+the same name.  The activation, the one-shot and the supervisor (and so
+every agent) get the same variables:
 
 - =HOME=, the home of the account (the state directory for the system
   service, the user's own home for the Home service), and =USER= and

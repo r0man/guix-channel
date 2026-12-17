@@ -3433,23 +3433,40 @@ supervisor instance CONFIG that its `environment-variables' do not override."
     (remove (lambda (entry) (member (car entry) overridden))
             (gascity-supervisor-static-environment config))))
 
-(define (gascity-supervisor-environment config)
+(define* (gascity-supervisor-environment config #:key home?)
   "Return a gexp lowering to the Shepherd environment-variables list of the
 supervisor instance CONFIG: `gascity-supervisor-static-environment', the
 entries resolved at startup, and the operator's `environment-variables',
-which replace the service's entries of the same name."
+which replace the service's entries of the same name.  With HOME?, as other
+Home services do, the list also holds the variables of the Home Shepherd,
+the user's login environment, that none of those entries set."
   (let ((extra (gascity-supervisor-configuration-environment-variables config))
         (overridden (gascity-supervisor-extra-environment-names config)))
-    #~(append
-       (list #$@(map gascity-supervisor-environment-entry
-                     (gascity-supervisor-own-environment config)))
-       ;; Guile core only: this runs in the Shepherd process.
-       (map (lambda (entry)
-              (string-append (car entry) "=" (cdr entry)))
-            (filter (lambda (entry)
-                      (not (member (car entry) '#$overridden)))
-                    #$%gascity-resolved-environment))
-       (list #$@extra))))
+    #~(let ((own
+             (append
+              (list #$@(map gascity-supervisor-environment-entry
+                            (gascity-supervisor-own-environment config)))
+              ;; Guile core only: this runs in the Shepherd process.
+              (map (lambda (entry)
+                     (string-append (car entry) "=" (cdr entry)))
+                   (filter (lambda (entry)
+                             (not (member (car entry) '#$overridden)))
+                           #$%gascity-resolved-environment))
+              (list #$@extra))))
+        #$(if home?
+              #~(let ((names (map (lambda (entry)
+                                    (substring entry 0
+                                               (string-index entry #\=)))
+                                  own)))
+                  (append own
+                          (filter (lambda (entry)
+                                    (let ((equals (string-index entry #\=)))
+                                      (not (and equals
+                                                (member (substring entry 0
+                                                                   equals)
+                                                        names)))))
+                                  (default-environment-variables))))
+              #~own))))
 
 (define (gascity-supervisor-program-environment config)
   "Return a gexp that sets up, in the program running it, the same
@@ -3776,13 +3793,13 @@ and session to stop."
                         (gascity-supervisor-configuration-stop-timeout config))
                        "s")))
 
-(define* (gascity-supervisor-stop config #:key (user #f) (group #f))
+(define* (gascity-supervisor-stop config #:key (user #f) (group #f) home?)
   "Return a gexp lowering to the Shepherd stop procedure of the supervisor
 instance CONFIG.  With `preserve-sessions-on-stop?', it sends SIGTERM and
 SIGKILL after `stop-timeout' seconds.  Otherwise, and whenever it is passed
 'stop-all, it runs `gascity-supervisor-stop-command' as USER and GROUP (#f:
-the user running Shepherd) with the supervisor's environment, so that it
-reaches the supervisor's socket, and kills what is left 10 seconds after
+the user running Shepherd) with the supervisor's environment (HOME?: that
+of the Home service), so that it reaches the supervisor's socket, and kills what is left 10 seconds after
 that."
   (let ((timeout (gascity-supervisor-configuration-stop-timeout config))
         (preserve? (gascity-supervisor-configuration-preserve-sessions-on-stop?
@@ -3800,7 +3817,8 @@ that."
                                           (gascity-supervisor-state-directory
                                            config))
                            #:environment-variables
-                           #$(gascity-supervisor-environment config))))
+                           #$(gascity-supervisor-environment
+                              config #:home? home?))))
               (unless (zero? status)
                 (format #t "gc supervisor stop failed with status ~a~%"
                         status))
@@ -3846,8 +3864,9 @@ HOME?, it is the Home service, run as the current user."
                #:directory #$state-directory
                #:log-file #$(gascity-file-name->gexp
                              (gascity-supervisor-log-file config))
-               #:environment-variables #$(gascity-supervisor-environment config)))
-     (stop (apply gascity-supervisor-stop config account))
+               #:environment-variables
+               #$(gascity-supervisor-environment config #:home? home?)))
+     (stop (apply gascity-supervisor-stop config #:home? home? account))
      (actions (list (gascity-supervisor-stop-all-action name)))
      (respawn? #t))))
 
