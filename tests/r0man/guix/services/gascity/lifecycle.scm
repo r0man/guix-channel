@@ -614,6 +614,20 @@ skipped")
              (not (string-contains log "s3cr3t-raw"))
              (not (string-contains log "s3cr3t-unterminated"))))))
 
+  (test-assert "it ignores variables the service sets itself"
+    (let ((secrets (path "reserved-secrets.env")))
+      (call-with-output-file secrets
+        (lambda (port)
+          (display "PATH=/nowhere\nGC_HOME=/elsewhere\nDOTENV_ONE=first\n"
+                   port)))
+      (let* ((result (run-supervisor secrets "custom"))
+             (log (list-ref result 1)))
+        (and (zero? (list-ref result 0))
+             (string=? (string-trim-right (list-ref result 2))
+                       "supervisor run")
+             (string-contains log "ignoring PATH")
+             (string-contains log "ignoring GC_HOME")))))
+
   (test-assert "a missing default file is created empty with mode 0600"
     (let* ((secrets (path "default-home/secrets.env"))
            (result (run-supervisor secrets "default")))

@@ -78,7 +78,10 @@ running supervisor when the registry changed, and re-syncs the imports of
 
   ;; The last activation of this instance failed: its files may be half
   ;; written, so do not provision or start on them.
-  (when (file-exists? failure-file)
+  (when (catch 'system-error
+          (lambda () (lstat failure-file) #t)
+          ;; Fail closed: only a missing file means the activation passed.
+          (lambda args (not (= ENOENT (system-error-errno args)))))
     (fail "the last activation failed (~a); fix it and reconfigure, then \
 start the supervisor again"
           failure-file))
@@ -93,7 +96,7 @@ start the supervisor again"
 
   (define (read-file file)
     (if (file-exists? file)
-        (call-with-input-file file get-string-all)
+        (call-with-input-file file get-string-all #:encoding "UTF-8")
         ""))
 
   (define city-manifest

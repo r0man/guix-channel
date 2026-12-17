@@ -379,7 +379,9 @@ contents or CONTENT."
 rewritten atomically only when its contents differ; otherwise only its mode
 is set.  Return #t when FILE was written, #f otherwise."
   (if (and (file-exists? file)
-           (string=? content (call-with-input-file file get-string-all)))
+           (string=? content
+                    (call-with-input-file file get-string-all
+                      #:encoding "UTF-8")))
       (begin
         (chmod file mode)
         #f)

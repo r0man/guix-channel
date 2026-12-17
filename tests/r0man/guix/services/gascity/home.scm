@@ -385,6 +385,10 @@ user, as `home-gascity-supervisor-configurations' leaves it."
                          (directory (gascity-home-file-name
                                      "cities/two"))))))))))
 
+(test-assert "a home instance may name a privileged group, which it ignores"
+  (pair? (home-gascity-supervisor-configurations
+          (list (gascity-supervisor-configuration (group "wheel"))))))
+
 (test-assert "home instances declaring different users still share the current user's tmux socket"
   (let ((message (error-message
                   (lambda ()

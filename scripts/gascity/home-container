@@ -122,8 +122,8 @@ SHARED
 container_command=$(cat <<'CHECK'
 set -u
 
-# `guix home container' has no /bin; the host's is exposed for the
-# `#!/bin/sh' scripts gc runs.
+# `guix home container' has no /bin; container_bin_expose provides one for
+# the `#!/bin/sh' scripts gc runs.
 PATH="$PATH:/bin"
 export PATH
 
@@ -230,5 +230,5 @@ fi
 
 echo "building and running the Home container ($example)..." >&2
 echo "  providers: $demo_providers" >&2
-guix home container -L "$root/modules" --network --expose=/bin=/bin \
+guix home container -L "$root/modules" --network "$(container_bin_expose)" \
     "$@" "$example" -- "$container_command"

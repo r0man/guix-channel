@@ -8,6 +8,7 @@
   #:use-module ((guix build syscalls) #:select (mkdtemp!))
   #:use-module ((guix build utils) #:select (delete-file-recursively))
   #:use-module (ice-9 exceptions)
+  #:use-module (ice-9 ftw)
   #:use-module (ice-9 match)
   #:use-module (ice-9 textual-ports)
   #:use-module (json)
@@ -317,7 +318,8 @@ minting TOKEN; return its result and the recorded calls."
                 (= #o640 (stat:perms (stat token)))
                 (= #o640 (stat:perms (stat sidecar)))
                 (= (getgid) (stat:gid (stat token)))
-                (not (file-exists? (string-append token ".tmp")))))))))
+                (equal? '("." ".." "app.pem" "token" "token.expires_at")
+                        (sort (scandir directory) string<?))))))))
 
   (test-assert "a token valid for more than 30 minutes is kept"
     (call-with-work-dir

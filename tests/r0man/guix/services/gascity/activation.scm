@@ -122,8 +122,8 @@ CAPTURE-STDERR?, include the standard error of the program in the output."
     (string-contains output "status=0"))
   (test-assert "the state directory belongs to the service user"
     (string-contains output "/mnt/gascity/state nobody nogroup 700 directory"))
-  (test-assert "the log directory stays root's, readable by the group"
-    (string-contains output "/mnt/gascity/log root nogroup 750 directory"))
+  (test-assert "the log directory stays root's"
+    (string-contains output "/mnt/gascity/log root root 755 directory"))
   (test-assert "root pre-creates the provision log for the service user"
     (string-contains output
                      "supervisor-provision.log nobody nogroup 640 regular"))

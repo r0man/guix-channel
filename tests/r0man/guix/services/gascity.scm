@@ -2353,7 +2353,34 @@ directory."
       (lambda ()
         (gascity-supervisor-configurations
          (list (gascity-supervisor-configuration (create-account? 'yes))))))
-     "for field 'create-account?'")))
+     "for field 'create-account?'"))
+
+  (test-assert "the log directory may not be the state directory"
+    (string-contains
+     (error-message
+      (lambda ()
+        (gascity-supervisor-configurations
+         (list (gascity-supervisor-configuration
+                (state-directory "/srv/gascity")
+                (log-directory "/srv/gascity/"))))))
+     "'log-directory' must not be the 'state-directory'"))
+
+  (test-assert "two enabled cities may not share a rig"
+    (string-contains
+     (error-message
+      (lambda ()
+        (gascity-supervisor-configurations
+         (list (gascity-supervisor-configuration
+                (cities
+                 (list (gascity-city-configuration
+                        (name "one")
+                        (rigs (list (gascity-rig-configuration
+                                     (name "app") (path "/src/app")))))
+                       (gascity-city-configuration
+                        (name "two")
+                        (rigs (list (gascity-rig-configuration
+                                     (name "app") (path "/src/app/"))))))))))))
+     "share the rig \"/src/app\"")))
 
 
 ;;;
@@ -2675,6 +2702,24 @@ inspection."
                 (broken-result (list broken (slurp target) (count)
                                      (backups directory))))
            (append lacking-result complete-result broken-result)))))))
+
+(test-group "installing a text file"
+  (test-equal "non-ASCII content is not rewritten under a C locale"
+    '(#t #f)
+    (let ((file (string-append (or (getenv "TMPDIR") "/tmp")
+                               "/gascity-install-test-"
+                               (number->string (getpid))))
+          (content "prompt = \"Café — naïve\"\n"))
+      (dynamic-wind
+        (const #t)
+        (lambda ()
+          ;; Activation and Shepherd run without a locale.
+          (with-fluids ((%default-port-encoding "ANSI_X3.4-1968"))
+            (list (gascity-install-file file content #o600)
+                  (gascity-install-file file content #o600))))
+        (lambda ()
+          (when (file-exists? file)
+            (delete-file file)))))))
 
 (test-rendered-documents)
 
