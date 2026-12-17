@@ -131,7 +131,6 @@
          (define done-file (string-append shared "/done"))
          (define started-file (string-append shared "/started"))
          (define progress-file (string-append shared "/progress.log"))
-         ;; Without XDG_RUNTIME_DIR, gc keeps its socket in GC_HOME.
          (define supervisor-socket
            (string-append gc-home "/supervisor.sock"))
          (define (live-supervisor-socket)
@@ -280,7 +279,6 @@
 
              (setenv "HOME" state-directory)
              (setenv "GC_HOME" gc-home)
-             (unsetenv "XDG_RUNTIME_DIR")
              (chdir city-directory)
              (let ((status (status:exit-val (system* gc "config" "show" "--validate"))))
                (log "gc config show --validate exit status: ~a" status)

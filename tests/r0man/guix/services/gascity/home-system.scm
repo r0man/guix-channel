@@ -221,7 +221,6 @@ alice's Home supervisor."
              `(begin
                 (setenv "HOME" ,home)
                 (setenv "GC_HOME" ,gc-home)
-                (unsetenv "XDG_RUNTIME_DIR")
                 (chdir ,city-directory)
                 (let ((status (false-if-exception
                                (system* ,gc "config" "show" "--validate"))))
