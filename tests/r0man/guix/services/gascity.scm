@@ -1886,8 +1886,6 @@ directory."
       (string-contains source "#:user \"gascity\" #:group \"gascity\""))
     (test-assert "the stop command gets the supervisor's GC_HOME"
       (string-contains source "\"GC_HOME=/var/lib/gascity/.gc\""))
-    (test-assert "the supervisor runs without XDG_RUNTIME_DIR"
-      (not (string-contains source "XDG_RUNTIME_DIR")))
     (test-assert "a supervisor still running afterwards is killed after 10s"
       (string-contains source "(make-kill-destructor #:grace-period 10)"))
     (test-assert "the destructive stop does not preserve sessions on SIGTERM"
@@ -2030,7 +2028,7 @@ directory."
   ;; variable.
   (test-equal "environment-variables cannot set what a field decides"
     '(("HOME" "state-directory") ("GC_HOME" "gc-home")
-      ("XDG_RUNTIME_DIR" "gc-home") ("PATH" "path-directories")
+      ("PATH" "path-directories")
       ("GIT_CONFIG_GLOBAL" "git-config")
       ("GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL"
        "preserve-sessions-on-stop?"))
@@ -2049,7 +2047,7 @@ directory."
               (string-contains message (cadr expected))
               expected)))
      '(("HOME" "state-directory") ("GC_HOME" "gc-home")
-       ("XDG_RUNTIME_DIR" "gc-home") ("PATH" "path-directories")
+       ("PATH" "path-directories")
        ("GIT_CONFIG_GLOBAL" "git-config")
        ("GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL"
         "preserve-sessions-on-stop?"))))

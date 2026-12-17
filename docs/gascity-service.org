@@ -50,12 +50,8 @@ one-element list.
 Gas City isolates supervisors by =GC_HOME=: the registry (=cities.toml=), the
 settings (=supervisor.toml=), the control socket, the instance lock and the
 runtime/events state all live under it.  The service sets =GC_HOME= to each
-instance's =gc-home= and runs the supervisor without =XDG_RUNTIME_DIR=, so gc
-keeps the socket and lock in =gc-home= too and an instance never touches
-another supervisor's.  A =gc= run by the service user from a login shell, whose
-=XDG_RUNTIME_DIR= is =/run/user/<uid>=, finds the socket there as well: it
-falls back to =~/.gc/supervisor.sock= when there is none under
-=$XDG_RUNTIME_DIR/gc=.
+instance's =gc-home=, so an instance never touches another supervisor's
+state.
 
 | Concern | Path | Isolated by |
 |---------+------+-------------|
@@ -3190,8 +3186,7 @@ agent) get the same one:
   variables, and for any the service leaves alone, such as =TMPDIR= or
   =DOLT_ROOT_PATH=.  The others are rejected when the configuration is
   evaluated, with the field to set instead: =HOME= (=state-directory=, for
-  the system service), =GC_HOME= and =XDG_RUNTIME_DIR= (=gc-home=; the
-  supervisor runs without =XDG_RUNTIME_DIR=), =PATH=
+  the system service), =GC_HOME= (=gc-home=), =PATH=
   (=packages=, =path-directories=), =GIT_CONFIG_GLOBAL= (=git-config=) and
   =GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL= (=preserve-sessions-on-stop?=,
   which also decides how =herd stop= stops the supervisor) -- the

@@ -2841,8 +2841,6 @@ share the rig ~s; a rig belongs to one city")
   '(("HOME" . "the account's home (for the system service, \
 'state-directory')")
     ("GC_HOME" . "'gc-home'")
-    ;; Unset for the supervisor, so gc keeps its socket and lock in gc-home.
-    ("XDG_RUNTIME_DIR" . "'gc-home'")
     ("PATH" . "'packages' and 'path-directories'")
     ("GIT_CONFIG_GLOBAL" . "'git-config'")
     ("GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL"
@@ -3397,9 +3395,6 @@ so they always agree."
       ;; Shepherd passes no other environment; git and agents read these.
       ("USER" . ,user)
       ("LOGNAME" . ,user)
-      ;; Without XDG_RUNTIME_DIR, which the environment leaves out, gc
-      ;; keeps its socket and lock in GC_HOME, where a gc run from a login
-      ;; shell also looks for them.
       ("GC_HOME" . ,gc-home)
       ,@(if (gascity-supervisor-configuration-preserve-sessions-on-stop? config)
             ;; SIGTERM then shuts gc down without stopping the sessions.
@@ -3466,8 +3461,6 @@ startup (`%gascity-resolved-environment'), and the operator's
       #$@(map (lambda (entry)
                 #~(setenv #$(car entry) #$(cdr entry)))
               (gascity-supervisor-static-environment config))
-      ;; Not inherited, so gc finds the supervisor's socket in GC_HOME.
-      (unsetenv "XDG_RUNTIME_DIR")
       (for-each (lambda (entry)
                   (setenv (car entry) (cdr entry)))
                 #$%gascity-resolved-environment)
