@@ -320,6 +320,12 @@ tries once and exits 1 on failure."
                ;; codes, never response bodies, tokens or the JWT.
                (catch #t
                  (lambda ()
+                   ;; Guile's HTTP client has no timeout: a stalled
+                   ;; connection would otherwise hang the boot one-shot and
+                   ;; every later run of the refresh timer.
+                   (sigaction SIGALRM
+                     (lambda _ (throw 'timeout)))
+                   (alarm 90)
                    (mint-and-store-installation-token
                     #:private-key-file #$private-key-file
                     #:client-id #$client-id
@@ -330,8 +336,10 @@ tries once and exits 1 on failure."
                     #:repositories '#$repositories
                     #:permissions '#$permissions
                     #:revoke-previous? #$revoke-previous?)
+                   (alarm 0)
                    #t)
                  (lambda (key . args)
+                   (alarm 0)
                    (log "minting failed: ~a"
                         (if (and (memq key '(misc-error system-error))
                                  (= 4 (length args)))

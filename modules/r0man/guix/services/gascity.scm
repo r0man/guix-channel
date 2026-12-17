@@ -2797,7 +2797,34 @@ run as the same user (~a) and would share the tmux socket ~s; set a distinct \
                   (gascity-supervisor-shepherd-service-name (car (car owners)))
                   (gascity-city-configuration-name (cdr (cadr owners)))
                   (gascity-supervisor-shepherd-service-name (car (cadr owners)))
-                  user-label socket))))))
+                  user-label socket)))))
+    ;; Each city converges the files of its rigs, so two cities sharing a
+    ;; rig would keep deleting each other's files.
+    (let ((duplicate
+           (gascity-duplicate-owners
+            (append-map
+             (lambda (entry)
+               (let ((rigs (gascity-city-configuration-rigs (cdr entry))))
+                 (filter-map
+                  (lambda (rig)
+                    (let ((path (gascity-rig-configuration-path rig)))
+                      (and (not (toml-unset? path))
+                           (cons path entry))))
+                  (if (toml-unset? rigs) '() rigs))))
+             cities)
+            (lambda (rig) (gascity-file-name-key (car rig))))))
+      (when duplicate
+        (let ((owners (cdr duplicate)))
+          (raise (formatted-message
+                  (G_ "gascity: the enabled cities ~s of ~a and ~s of ~a \
+share the rig ~s; a rig belongs to one city")
+                  (gascity-city-configuration-name (cddr (car owners)))
+                  (gascity-supervisor-shepherd-service-name
+                   (cadr (car owners)))
+                  (gascity-city-configuration-name (cddr (cadr owners)))
+                  (gascity-supervisor-shepherd-service-name
+                   (cadr (cadr owners)))
+                  (car duplicate)))))))
 
   normalized)
 
@@ -2947,12 +2974,27 @@ once")
    name (gascity-supervisor-configuration-dolt config))
 
   (let ((group (gascity-supervisor-group config)))
+    ;; The Home service runs as the current user and ignores 'group'.
     (when (and (member group %gascity-privileged-groups)
-               (not (string=? "root" (gascity-supervisor-user config))))
+               (not (member (gascity-supervisor-user config)
+                            '(current "root"))))
       (raise (formatted-message
               (G_ "gascity: ~a runs its agents in the privileged group ~s; \
 give it a group of its own")
               name group))))
+
+  ;; The system activation gives the log directory to root, so it must not
+  ;; be the state directory the service user owns.
+  (when (and (not runtime-file-names?)
+             (equal? (gascity-file-name-key
+                      (gascity-supervisor-log-directory config))
+                     (gascity-file-name-key
+                      (gascity-supervisor-state-directory config))))
+    (raise (formatted-message
+            (G_ "gascity: ~a: 'log-directory' must not be the \
+'state-directory' ~a")
+            name (gascity-file-name-key
+                  (gascity-supervisor-log-directory config)))))
 
   (gascity-validate-path-packages config)
 
@@ -3629,17 +3671,27 @@ logged by line number without line text or values; valid entries still load."
            (define default-secrets-file?
              (string=? (caddr (command-line)) "default"))
 
+           ;; Variables the service controls: a secrets file setting one
+           ;; would make the supervisor disagree with the activation.
+           (define reserved-variables
+             '#$(cons* "XDG_STATE_HOME" "USER" "LOGNAME"
+                       (map car %gascity-reserved-environment-variables)))
+
            (define (load-secrets file)
              (call-with-values
                  (lambda ()
                    (gascity-parse-env-file
-                    (call-with-input-file file get-string-all)))
+                    (call-with-input-file file get-string-all
+                      #:encoding "UTF-8")))
                (lambda (entries errors)
                  (for-each (lambda (error)
                              (log "secrets file ~a: ~a" file error))
                            errors)
                  (for-each (lambda (entry)
-                             (setenv (car entry) (cdr entry)))
+                             (if (member (car entry) reserved-variables)
+                                 (log "secrets file ~a: ignoring ~a, which \
+the service sets itself" file (car entry))
+                                 (setenv (car entry) (cdr entry))))
                            entries))))
 
            (cond

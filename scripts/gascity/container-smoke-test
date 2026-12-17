@@ -530,7 +530,7 @@ run_stop() {
 
     echo "building and running the stop Home container (preserve=$preserve)..."
     GASCITY_SMOKE_PRESERVE=$preserve \
-        guix home container -L "$root/modules" --expose=/bin=/bin \
+        guix home container -L "$root/modules" "$(container_bin_expose)" \
         "$file" -- "$check"
 }
 
@@ -539,7 +539,7 @@ run_split() {
     check=$(split_check_body)
 
     echo "building and running the split-city Home container..."
-    guix home container -L "$root/modules" --expose=/bin=/bin \
+    guix home container -L "$root/modules" "$(container_bin_expose)" \
         "$file" -- "$check"
 }
 
@@ -548,7 +548,7 @@ run_parity() {
     check=$(parity_check_body)
 
     echo "building and running the parity Home container..."
-    guix home container -L "$root/modules" --expose=/bin=/bin \
+    guix home container -L "$root/modules" "$(container_bin_expose)" \
         "$file" -- "$check"
 }
 
@@ -564,8 +564,9 @@ run_home() {
     check=$(home_check_body)
 
     echo "building and running the Home container ($file)..."
-    # `guix home container' has no /bin, but gc's bead shim is `#!/bin/sh'.
-    guix home container -L "$root/modules" --expose=/bin=/bin \
+    # container_bin_expose gives the container the /bin gc's `#!/bin/sh'
+    # bead shim needs.
+    guix home container -L "$root/modules" "$(container_bin_expose)" \
         "$file" -- "$check"
 }
 

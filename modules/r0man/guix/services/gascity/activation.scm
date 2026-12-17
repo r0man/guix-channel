@@ -198,7 +198,8 @@ the state directory.  Otherwise everything is written as the current user."
     (if (file-exists? file)
         (filter gascity-relative-file-name?
                 (string-split (call-with-input-file file
-                                get-string-all)
+                                get-string-all
+                                #:encoding "UTF-8")
                               #\newline))
         '()))
 
@@ -318,9 +319,9 @@ the state directory.  Otherwise everything is written as the current user."
         (let ((removed
                (append
                 (converge-root directory files)
-                (map (lambda (rig-directory)
-                       (converge-root rig-directory rig-files))
-                     rig-directories))))
+                (append-map (lambda (rig-directory)
+                              (converge-root rig-directory rig-files))
+                            rig-directories))))
           (remove-dangling-formula-links
            (cons directory rig-directories)
            removed))
@@ -409,8 +410,10 @@ directory; refusing to manage ~a as root" directory file))))
 
         (secure-directory state-directory uid gid #o700)
         ;; Shepherd opens the supervisor log as root, following symbolic
-        ;; links, so the service user must not own this.
-        (secure-directory log-directory 0 gid #o750)
+        ;; links, so the service user must not own this.  It stays root's
+        ;; group too: instances of different groups may share it, and each
+        ;; log file below it carries its own ownership.
+        (secure-directory log-directory 0 0 #o755)
         ;; Provisioning runs as the service user and appends to this log.
         (let ((fd (open-fdes provision-log-file
                              (logior O_WRONLY O_CREAT O_APPEND

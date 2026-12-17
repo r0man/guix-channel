@@ -90,3 +90,12 @@ demo_shared_paths() {
 demo_banner_sling() {
     printf 'gc sling %s/%s "your task"' "$1" "$demo_first_provider"
 }
+
+# The --expose argument that gives `guix home container' a /bin.  It has none,
+# but gc's bead shim is `#!/bin/sh', and the host's /bin/sh may point at a
+# store item outside the container; the bash the supervisor's profile pulls in
+# is inside it.
+container_bin_expose() {
+    printf -- '--expose=%s/bin=/bin\n' \
+           "$(guix build bash | grep -E -- '-bash-[0-9.]+$')"
+}

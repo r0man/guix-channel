@@ -2310,11 +2310,12 @@ split storage, =herd= stop/preserve lifecycle and the interactive demos.
 
 #+begin_src sh
 scripts/gascity/container-smoke-test home     # Home activation and generated TOML
+scripts/gascity/container-smoke-test parity   # read-only git-config, rigs and files
 scripts/gascity/container-smoke-test split    # a split city's SQLite binding converges
 scripts/gascity/container-smoke-test system   # machine-wide lifecycle
 scripts/gascity/container-smoke-test stop     # herd stop ends the sessions
 scripts/gascity/container-smoke-test stop-preserve  # they survive and are adopted
-scripts/gascity/container-smoke-test all      # all of the above, in order
+scripts/gascity/container-smoke-test all      # all of the above, in this order
 #+end_src
 
 The =home= check builds =examples/gascity/home.scm= with
@@ -2323,10 +2324,10 @@ that the state directory and the generated =city.toml=, =pack.toml= and
 =supervisor.toml= exist and contain the expected keys, then runs
 =gc config show --validate= in the generated city directory (skipping
 gracefully if =gc= is unavailable).  It prints =PASS= or =FAIL: reason= and
-exits non-zero on failure.  Because =guix home container= never starts
-=home-shepherd-service-type=, the provision one-shot (genesis, site binding,
-registry) and the running user shepherd are not covered here; the unit tests
-cover them, and the =system= check covers the machine-wide path.
+exits non-zero on failure.  The container runs the user's Shepherd, so the
+check also waits for =home-gascity-supervisor= to run and for its
+=supervisor.sock=; the =parity=, =split= and =stop= checks drive it with
+=herd=.
 
 The =system= check builds =tests/r0man/guix/services/gascity/container.scm=, a
 test-only =operating-system= that mirrors =examples/gascity/system.scm= and adds
@@ -3494,7 +3495,8 @@ initialized.  What changes, and what to look at first:
   and =GC_HOME== entries from =environment-variables=: the service sets them,
   and rejects the ones a field decides ([[#supervisor-environment]]).
 - *Ownership.*  Root creates and chowns only the state directory (=0700=, the
-  service user) and the log directory (=0750=, root and the service group),
+  service user) and the log directory (=0755=, root's; the provision log in it
+  is =0640=, the service user's),
   and refuses a parent that is not root-owned or is group- or world-writable.
   Anything else that reads below the state directory needs its own access
   (an ACL, a group).

@@ -261,35 +261,37 @@ first 12 hex digits of its SHA-256."
         (else #f)))
 
 (define* (write-file-atomically file content #:key group (mode #o640))
-  "Write the string CONTENT to FILE atomically: create FILE.tmp exclusively
-under a 077 umask, set MODE and the group GROUP (when given and resolvable),
-flush it to disk, and rename it over FILE.  A reader thus sees either the
-previous complete file or the new one, never a partial or world-readable
-one."
-  (let ((temporary (string-append file ".tmp"))
-        (gid (and group (group-id group)))
+  "Write the string CONTENT to FILE atomically: create a uniquely named
+temporary file next to it under a 077 umask, set MODE and the group GROUP
+(when given and resolvable), flush it to disk, and rename it over FILE.  A
+reader thus sees either the previous complete file or the new one, never a
+partial or world-readable one, even when two runs write at once."
+  (let ((gid (and group (group-id group)))
         (old-umask (umask #o077)))
     (dynamic-wind
       (const #t)
       (lambda ()
-        ;; Remove a leftover of an interrupted run, so O_EXCL succeeds.
-        (when (false-if-exception (lstat temporary))
-          (delete-file temporary))
-        (let ((port (open temporary (logior O_WRONLY O_CREAT O_EXCL) #o600)))
-          (dynamic-wind
-            (const #t)
+        (let* ((port (mkstemp! (string-append file ".tmp-XXXXXX") "w"))
+               (temporary (port-filename port)))
+          (catch #t
             (lambda ()
-              (chmod port mode)
-              (when (and gid (not (= gid (stat:gid (stat port)))))
-                ;; Inside a setgid directory the group is already right;
-                ;; otherwise this needs membership in GROUP.
-                (chown port -1 gid))
-              (put-string port content)
-              (force-output port)
-              (fsync port))
-            (lambda ()
-              (close-port port))))
-        (rename-file temporary file))
+              (dynamic-wind
+                (const #t)
+                (lambda ()
+                  (chmod port mode)
+                  (when (and gid (not (= gid (stat:gid (stat port)))))
+                    ;; Inside a setgid directory the group is already right;
+                    ;; otherwise this needs membership in GROUP.
+                    (chown port -1 gid))
+                  (put-string port content)
+                  (force-output port)
+                  (fsync port))
+                (lambda ()
+                  (close-port port)))
+              (rename-file temporary file))
+            (lambda args
+              (false-if-exception (delete-file temporary))
+              (apply throw args)))))
       (lambda ()
         (umask old-umask)))))
 

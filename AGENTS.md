@@ -35,13 +35,14 @@ System tests boot the service in a VM; they need the Guix daemon and QEMU, so
 ./scripts/guix-dev -- make check-system SYSTEM_TEST_FILES=tests/r0man/guix/services/gascity/system.scm
 ```
 
-The Gas City services also have container smoke tests (Home, system and Home
-inside a system; they fall back to a VM) and a schema drift check:
+The Gas City services also have container smoke tests (Home and system; they
+fall back to a VM) and a schema drift check.  Home inside a system is covered
+by the VM test `tests/r0man/guix/services/gascity/home-system.scm` of
+`make check-system`.
 
 ```bash
 make check-gascity-containers   # or check-gascity-home-container,
-                                # check-gascity-system-container,
-                                # check-gascity-home-system-container
+                                # check-gascity-system-container
 make check-gascity-schemas
 ```
 
