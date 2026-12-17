@@ -250,6 +250,17 @@ alice's Home supervisor."
                    (or (false-if-exception (scandir "/proc")) '()))))
              marionette))
 
+          ;; The XDG_RUNTIME_DIR of alice's login, which her supervisor
+          ;; inherits from her Shepherd: gc keeps the socket of a ~/.gc
+          ;; supervisor there.
+          (define alice-runtime-directory
+            (marionette-eval '(format #f "/run/user/~a"
+                                      (passwd:uid (getpwnam "alice")))
+                             marionette))
+
+          (define alice-socket
+            (string-append alice-runtime-directory "/gc/supervisor.sock"))
+
           (define (process-environment pid)
             (marionette-eval
              `(begin
@@ -317,8 +328,7 @@ alice's Home supervisor."
                                          marionette))
                  (eventually
                   (lambda ()
-                    (and (guest-file-exists?
-                          "/home/alice/.gc/supervisor.sock")
+                    (and (guest-file-exists? alice-socket)
                          (guest-file-exists?
                           "/home/alice/.gc/cities.toml")
                          (pair? (supervisor-pids "alice"))))
@@ -352,6 +362,10 @@ alice's Home supervisor."
                           (string=? gc-home home-gc-home)
                           (string=? user "alice")
                           (string=? logname "alice")
+                          ;; Inherited from her Shepherd, as are the rest
+                          ;; of her login's variables.
+                          (equal? (assoc-ref environment "XDG_RUNTIME_DIR")
+                                  alice-runtime-directory)
                           ;; Not set: Dolt and the agents use HOME and /tmp.
                           (not (assoc-ref environment "DOLT_ROOT_PATH"))
                           (not (assoc-ref environment "TMPDIR")))))))
@@ -374,8 +388,10 @@ alice's Home supervisor."
                    (not (string-contains home-registry "system-city"))
                    (string-contains system-settings "port = 8372")
                    (string-contains home-settings "port = 8373")
-                   (not (string=? "/var/lib/gascity/.gc/supervisor.sock"
-                                  "/home/alice/.gc/supervisor.sock")))))
+                   (guest-file-exists? "/var/lib/gascity/.gc/supervisor.sock")
+                   (guest-file-exists? alice-socket)
+                   (not (guest-file-exists?
+                         "/home/alice/.gc/supervisor.sock")))))
 
           (test-assert "the Home files and environment do not mention the builder's home"
             (let* ((files '("/home/alice/.gc/cities.toml"

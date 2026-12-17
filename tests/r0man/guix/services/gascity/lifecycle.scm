@@ -418,10 +418,13 @@ and return its exit status."
   (delete-file-recursively (path "city"))
   (delete-file-recursively (path "state"))
 
-  (test-equal "the first run initializes the city, then checks its imports"
+  ;; gc, not the provision, decides whether a supervisor runs to reload.
+  (test-equal "the first run initializes the city, registers it, then checks \
+its imports"
     (list 0 (list (string-append "init --file " (path "city/city.toml")
                                  " --preserve-existing --no-start"
                                  " --skip-provider-readiness " (path "city"))
+                  "supervisor reload"
                   (string-append "import check --city " (path "city"))))
     (let ((config (supervisor #:install-packs? #t)))
       (activate config)
