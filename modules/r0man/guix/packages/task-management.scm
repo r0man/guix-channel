@@ -638,7 +638,7 @@ per-city state.")
 (define-public gascity
   (package
     (name "gascity")
-    (version "1.5.2")
+    (version "1.5.3")
     (source
      (origin
        (method git-fetch)
@@ -647,7 +647,7 @@ per-city state.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0x6p78xbwbiknnzh0bnwk6w1nhykfwyrh3jdfcycdrndy6k9xyv4"))))
+        (base32 "0h4lvvil1iql01744p5xs675f2py8v3m6qfbnzjgm0ifsrbnqrmd"))))
     (build-system go-build-system)
     (arguments
      (list
