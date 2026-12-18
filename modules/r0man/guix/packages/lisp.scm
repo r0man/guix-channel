@@ -3,6 +3,7 @@
   #:use-module (gnu packages libffi)
   #:use-module (gnu packages lisp-check)
   #:use-module (gnu packages lisp-xyz)
+  #:use-module (gnu packages texinfo)
   #:use-module (gnu packages zig)
   #:use-module (guix build-system asdf)
   #:use-module (guix build-system zig)
@@ -588,3 +589,49 @@ Protocol data.  Parenmedic can also run as a stdio @acronym{MCP, Model Context
 Protocol} server so that language models can call its @code{diagnose} and
 @code{repair} tools.")
       (license license:cc0))))
+
+(define-public sbcl-test-check
+  (package
+    (name "sbcl-test-check")
+    (version "0.1.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/r0man/cl-test-check")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name "cl-test-check" version))
+       (sha256
+        (base32 "1iq89dh76ir3awchp0crzxwy7nhs8zf18n9nw8f6bqvlhxyfqgqf"))))
+    (build-system asdf-build-system/sbcl)
+    (arguments
+     (list #:asd-systems ''("test-check"
+                            "test-check/stateful"
+                            "test-check/parachute")
+           #:phases
+           #~(modify-phases %standard-phases
+               (add-after 'build 'install-manual
+                 (lambda _
+                   (invoke "make" "install-info"
+                           (string-append "prefix=" #$output)))))))
+    (native-inputs (list texinfo))
+    (inputs (list sbcl-alexandria
+                  sbcl-bordeaux-threads
+                  sbcl-closer-mop
+                  sbcl-parachute))
+    (home-page "https://github.com/r0man/cl-test-check")
+    (synopsis "Property-based and stateful testing for Common Lisp")
+    (description
+     "@code{test-check} is a property-based testing library for Common Lisp
+with first-class support for stateful, model-based testing in the style of
+Quviq QuickCheck's @code{eqc_statem}, including parallel tests that find race
+conditions.  Shrinking works on recorded choice sequences, and failures are
+reported as runnable Lisp.  An integration with the Parachute test framework
+runs properties as Parachute tests.")
+    (license license:expat)))
+
+(define-public cl-test-check
+  (sbcl-package->cl-source-package sbcl-test-check))
+
+(define-public ecl-test-check
+  (sbcl-package->ecl-package sbcl-test-check))
