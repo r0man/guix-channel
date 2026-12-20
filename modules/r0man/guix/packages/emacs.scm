@@ -2395,3 +2395,28 @@ include viewing status, staging tables, committing changes, diffing at the row
 and cell level, branching, merging, rebasing, cherry-picking, stashing, blame,
 conflict resolution, remote operations, and running arbitrary SQL queries.")
       (license license:gpl3+))))
+
+(define-public emacs-markdown-table-wrap
+  (package
+    (name "emacs-markdown-table-wrap")
+    (version "0.2.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/dnouri/markdown-table-wrap")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0n21p6r3bdnpj611m79qlipr54rwk3sbg2bqqcybb9qnx8sfwl3g"))))
+    (build-system emacs-build-system)
+    (arguments (list #:tests? #f)) ; tests need the full checkout fixtures
+    (home-page "https://github.com/dnouri/markdown-table-wrap")
+    (synopsis "Wrap GFM pipe tables to fit a window width")
+    (description
+     "This package rewrites GitHub Flavored Markdown pipe tables so that
+they fit a given character width.  Cells that exceed their allocated
+column width are wrapped by emitting additional pipe-table lines, with
+markup-aware wrapping, alignment preservation, Unicode-aware width
+measurement, and optional cell-height limits.")
+    (license license:gpl3+)))
