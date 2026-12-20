@@ -2444,3 +2444,33 @@ Emacs's built-in tree-sitter support.  It offers syntax highlighting for
 headings, emphasis, code spans, links, block quotes, and fenced code
 blocks with embedded language highlighting, and makes links clickable.")
     (license license:gpl3+)))
+
+(define-public emacs-pilish
+  (package
+    (name "emacs-pilish")
+    (version "3.5.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/dnouri/pilish")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0bjm19xxvnzva2wiw6c3ab5iaazw35vybbm6ray4xx91c0n88l8c"))))
+    (build-system emacs-build-system)
+    ;; Tests require pi, tree-sitter grammars, and helper scripts.
+    (arguments (list #:tests? #f))
+    (propagated-inputs (list emacs-magit-section
+                             emacs-markdown-table-wrap
+                             emacs-md-ts-mode
+                             emacs-transient))
+    (home-page "https://github.com/dnouri/pilish")
+    (synopsis "Emacs frontend for the Pi coding agent")
+    (description
+     "Pilish is an Emacs interface for the Pi coding agent.  It renders
+conversations as Markdown in one window while prompts are composed in an
+ordinary Emacs buffer in another, so all editing habits, key bindings, and
+extensions apply directly.  It supports streaming responses, tool calls,
+session history, extensions, and optional Evil integration.")
+    (license license:gpl3+)))
