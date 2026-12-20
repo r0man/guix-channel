@@ -2420,3 +2420,27 @@ column width are wrapped by emitting additional pipe-table lines, with
 markup-aware wrapping, alignment preservation, Unicode-aware width
 measurement, and optional cell-height limits.")
     (license license:gpl3+)))
+
+(define-public emacs-md-ts-mode
+  (package
+    (name "emacs-md-ts-mode")
+    (version "0.5")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/dnouri/md-ts-mode")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "0jq05ng4kxii5p2jl8qjqyj77mphnv6p7zy3i7avr6s5b3m68532"))))
+    (build-system emacs-build-system)
+    (arguments (list #:tests? #f)) ; tests require tree-sitter grammars
+    (home-page "https://github.com/dnouri/md-ts-mode")
+    (synopsis "Tree-sitter-based Markdown major mode for Emacs")
+    (description
+     "This package provides a major mode for editing Markdown files using
+Emacs's built-in tree-sitter support.  It offers syntax highlighting for
+headings, emphasis, code spans, links, block quotes, and fenced code
+blocks with embedded language highlighting, and makes links clickable.")
+    (license license:gpl3+)))
