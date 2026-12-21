@@ -1,36 +1,30 @@
-# Build and test the channel in its development environment (./guix.scm)
-# on GitHub-hosted x86_64 and aarch64 runners.
+# Reusable workflow: build and test the channel in its development
+# environment (./guix.scm) on one architecture.
 #
 # scripts/install-guix-ci.sh installs a released Guix binary for the
 # runner's architecture; the pinned Guix and nonguix channels from
 # .guix/channels.scm are then pulled by scripts/guix-dev at test time.
-name: check
+name: check-arch
 'on':
-  push:
-    branches: [main]
-  pull_request:
-  workflow_dispatch: {}
-
-concurrency:
-  group: check-${{ github.ref }}
-  cancel-in-progress: true
+  workflow_call:
+    inputs:
+      arch:
+        description: Architecture label for the job and cache
+        required: true
+        type: string
+      runner:
+        description: GitHub-hosted runner label
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   check:
-    name: check (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
+    name: check (${{ inputs.arch }})
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-latest
-          - arch: aarch64
-            runner: ubuntu-24.04-arm
     steps:
       - name: Check out the channel
         uses: actions/checkout@v4
@@ -41,9 +35,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/guix
-          key: guix-cache-${{ matrix.arch }}-${{ hashFiles('.guix/channels.scm') }}
+          key: guix-cache-${{ inputs.arch }}-${{ hashFiles('.guix/channels.scm') }}
           restore-keys: |
-            guix-cache-${{ matrix.arch }}-
+            guix-cache-${{ inputs.arch }}-
 
       - name: Install Guix
         run: ./scripts/install-guix-ci.sh
