@@ -36,8 +36,15 @@ wget -nv "https://ftp.gnu.org/gnu/guix/${tarball}" -O "$tarball"
 sudo -- tar --extract --file "$tarball" -C / --no-overwrite-dir
 sudo -- groupadd --system guixbuild
 
+# Give the build users access to /dev/kvm so the VM system tests can run
+# with acceleration when the runner provides it.
+kvm_group=
+if getent group kvm >/dev/null; then
+    kvm_group=,kvm
+fi
+
 for i in $(seq -w 1 10); do
-    sudo useradd -g guixbuild -G guixbuild -d /var/empty \
+    sudo useradd -g guixbuild -G "guixbuild${kvm_group}" -d /var/empty \
         -s "$(command -v nologin || echo /usr/sbin/nologin)" \
         -c "Guix build user $i" --system "guixbuilder${i}"
 done
