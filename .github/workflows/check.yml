@@ -1,0 +1,60 @@
+# Build and test the channel in its development environment (./guix.scm)
+# on GitHub-hosted x86_64 and aarch64 runners.
+#
+# scripts/install-guix-ci.sh installs a released Guix binary for the
+# runner's architecture; the pinned Guix and nonguix channels from
+# .guix/channels.scm are then pulled by scripts/guix-dev at test time.
+name: check
+'on':
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: {}
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Check out the channel
+        uses: actions/checkout@v4
+
+      # Cache the Guix channel checkouts and time-machine profiles
+      # across runs.
+      - name: Guix cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/guix
+          key: guix-cache-${{ matrix.arch }}-${{ hashFiles('.guix/channels.scm') }}
+          restore-keys: |
+            guix-cache-${{ matrix.arch }}-
+
+      - name: Install Guix
+        run: ./scripts/install-guix-ci.sh
+
+      - name: Guix version
+        run: guix --version
+
+      - name: Build and test
+        run: |
+          ./scripts/guix-dev -- sh -c '
+            ./bootstrap &&
+            ./configure &&
+            make check
+          '

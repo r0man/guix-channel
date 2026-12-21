@@ -1,6 +1,6 @@
 #+title: My Guix channel
 
-[[https://github.com/r0man/guix-channel/actions/workflows/test.yml][https://github.com/r0man/guix-channel/actions/workflows/test.yml/badge.svg]]
+[[https://github.com/r0man/guix-channel/actions/workflows/check.yml][https://github.com/r0man/guix-channel/actions/workflows/check.yml/badge.svg]]
 
 [[https://guix.gnu.org/static/blog/img/gnu-guix-a-frogs-dream.jpg]]
 

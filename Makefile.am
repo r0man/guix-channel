@@ -104,6 +104,7 @@ EXTRA_DIST =					\
   bootstrap					\
   scripts/github-actions-vm-smoke-test		\
   scripts/guix-dev				\
+  scripts/install-guix-ci.sh			\
   pre-inst-env.in				\
   build-aux/test-driver.scm			\
   m4/guile.m4					\
