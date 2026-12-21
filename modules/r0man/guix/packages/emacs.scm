@@ -2220,7 +2220,7 @@ command history, auto-completion, and customizable prompts.")
 (define-public emacs-acp
   (package
     (name "emacs-acp")
-    (version "0.11.3")
+    (version "0.21.1")
     (source
      (origin
        (method git-fetch)
@@ -2229,7 +2229,7 @@ command history, auto-completion, and customizable prompts.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0hr1176sy8xrx6wkqadmvwdjm1sv7aq8ddrw8h3ha6sn74glx8ws"))))
+        (base32 "1nbl960ax20ys5z036qac0xin2h72902r36jlkz64bjsahx4vv72"))))
     (build-system emacs-build-system)
     (home-page "https://github.com/xenodium/acp.el")
     (synopsis "Emacs client library for the Agent Client Protocol")
