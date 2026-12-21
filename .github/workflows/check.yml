@@ -51,13 +51,16 @@ jobs:
       - name: Guix version
         run: guix --version
 
-      - name: Build and test
+      - name: Build
         run: |
           ./scripts/guix-dev -- sh -c '
             ./bootstrap &&
             ./configure &&
-            make check
+            make
           '
+
+      - name: Unit tests
+        run: ./scripts/guix-dev -- make check
 
       - name: System tests
         run: ./scripts/guix-dev -- make check-system
