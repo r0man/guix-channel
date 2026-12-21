@@ -9,6 +9,7 @@
   #:use-module (gnu packages machine-learning)
   #:use-module (gnu packages sqlite)
   #:use-module (gnu packages tree-sitter)
+  #:use-module (gnu packages version-control)
   #:use-module (gnu packages zig)
   #:use-module (gnu packages)
   #:use-module (guix build-system emacs)
@@ -2243,7 +2244,7 @@ through a unified protocol.")
 (define-public emacs-agent-shell
   (package
     (name "emacs-agent-shell")
-    (version "0.50.1")
+    (version "1.0.9")
     (source
      (origin
        (method git-fetch)
@@ -2252,8 +2253,12 @@ through a unified protocol.")
              (commit (string-append "v" version))))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0njajpz51pbz4hqaq7lcvwaypilq1c9sdxsk6sdxgk1xpivqlxfb"))))
+        (base32 "0qcl3ya3c3hxxj1ncrd518r10sqkk6ipb6r1mpqa2pwm2qk0j7nx"))))
     (build-system emacs-build-system)
+    (arguments
+     (list #:test-command
+           #~(list "sh" "-c" "HOME=$(mktemp -d) make test DEPS=")))
+    (native-inputs (list git-minimal))
     (propagated-inputs (list emacs-shell-maker emacs-acp))
     (home-page "https://github.com/xenodium/agent-shell")
     (synopsis "Native Emacs shell for interacting with LLM agents via ACP")
