@@ -7,19 +7,21 @@ generated section below.
 
 ## Running the Tests
 
-Run the tests from the development environment of `./guix.scm`, as CI does:
-outside of it some modules (such as `nonguix`) are not on the load path and
-the package smoke test fails.
+Run the tests from the development environment of `./guix.scm`, using the
+pinned Guix and nonguix channels in `.guix/channels.scm`.  `scripts/guix-dev`
+enters that environment and exposes the pinned channel modules (such as
+`nonguix`) to Guile inside it; plain `guix shell -D -f ./guix.scm` does not
+automatically put those modules on the shell's `GUILE_LOAD_PATH`.
 
 ```bash
 # Once, in a fresh checkout:
-guix shell -D -f ./guix.scm -- sh -c './bootstrap && ./configure'
+./scripts/guix-dev -- sh -c './bootstrap && ./configure'
 
 # Unit tests (UNIT_TESTS in Makefile.am):
-guix shell -D -f ./guix.scm -- make check
+./scripts/guix-dev -- make check
 
 # Some unit test files only:
-make check TESTS="tests/r0man/guix/services/github-actions.scm tests/r0man/guix/services/runner-script.scm"
+./scripts/guix-dev -- make check TESTS="tests/r0man/guix/services/github-actions.scm tests/r0man/guix/services/runner-script.scm"
 ```
 
 System tests boot the service in a VM; they need the Guix daemon and QEMU, so
@@ -27,10 +29,10 @@ System tests boot the service in a VM; they need the Guix daemon and QEMU, so
 
 ```bash
 # Every system test (SYSTEM_TEST_FILES in Makefile.am):
-make check-system
+./scripts/guix-dev -- make check-system
 
 # The system tests of one file:
-make check-system SYSTEM_TEST_FILES=tests/r0man/guix/services/github-actions-system.scm
+./scripts/guix-dev -- make check-system SYSTEM_TEST_FILES=tests/r0man/guix/services/github-actions-system.scm
 ```
 
 **Before committing a change to a Guix Home or system service** (its module,

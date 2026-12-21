@@ -14,7 +14,7 @@
 #
 # The boot script is built with:
 #
-#   guix build --no-grafts -L modules \
+#   guix time-machine -C .guix/channels.scm -- build --no-grafts -L modules \
 #     -e '(begin (use-modules (r0man guix services github-actions-vm))
 #                (github-actions-runner-vm-boot-script
 #                 (github-actions-runner-vm-configuration) #:index 1))'
@@ -37,13 +37,10 @@ LOG=$STATE_DIR/serial.log
 SCRIPT=${1:-}
 
 if [ -z "$SCRIPT" ]; then
-    # The channel depends on nonguix (declared in .guix-channel); point
-    # the CLI at the local nonguix checkout when available.
-    NONGUIX=$(ls -d "$HOME/.cache/guix/checkouts/"* 2>/dev/null | while read d; do \
-                 test -d "$d/nonguix" && echo "$d" && break; done)
-    SCRIPT=$(guix build --no-grafts \
-             -L "$(dirname "$0")/../modules" \
-             ${NONGUIX:+-L "$NONGUIX"} \
+    ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+    PROFILE=$(guix time-machine -C "$ROOT/.guix/channels.scm")
+    SCRIPT=$("$PROFILE/bin/guix" build --no-grafts \
+             -L "$ROOT/modules" \
              -e "(begin (use-modules (r0man guix services github-actions-vm))\
                         (github-actions-runner-vm-boot-script\
                          (github-actions-runner-vm-configuration\

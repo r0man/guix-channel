@@ -40,9 +40,9 @@ STATE_DIR=${STATE_DIR:-/tmp/github-actions-vm-e2e}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-3600}
 GITHUB_WORKFLOW_FILE=${GITHUB_WORKFLOW_FILE:-.github/workflows/test.yml}
 GITHUB_WORKFLOW_REF=${GITHUB_WORKFLOW_REF:-main}
-MODULES="$(dirname "$0")/../modules"
-NONGUIX=$(ls -d "$HOME/.cache/guix/checkouts/"* 2>/dev/null | while read d; do \
-           test -d "$d/nonguix" && echo "$d" && break; done)
+ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+MODULES="$ROOT/modules"
+PROFILE=$(guix time-machine -C "$ROOT/.guix/channels.scm")
 
 if [ -z "${GITHUB_PAT_FILE:-}" ] || [ -z "${GITHUB_REPO_URL:-}" ]; then
     echo "usage: GITHUB_PAT_FILE=... GITHUB_REPO_URL=... \\
@@ -62,8 +62,8 @@ fail () {
 }
 
 build () {
-    guix build --no-grafts \
-         -L "$MODULES" ${NONGUIX:+-L "$NONGUIX"} \
+    "$PROFILE/bin/guix" build --no-grafts \
+         -L "$MODULES" \
          -e "$1"
 }
 

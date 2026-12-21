@@ -1,6 +1,7 @@
 bin_SCRIPTS =
 noinst_SCRIPTS = \
-  scripts/github-actions-vm-smoke-test
+  scripts/github-actions-vm-smoke-test \
+  scripts/guix-dev
 
 # Handle substitution of fully-expanded Autoconf variables.
 do_subst = $(SED)					\
@@ -102,10 +103,12 @@ ACLOCAL_AMFLAGS = -I m4
 EXTRA_DIST =					\
   bootstrap					\
   scripts/github-actions-vm-smoke-test		\
+  scripts/guix-dev				\
   pre-inst-env.in				\
   build-aux/test-driver.scm			\
   m4/guile.m4					\
   .guix-channel					\
+  .guix/channels.scm				\
   .guix-authorizations				\
   .gitignore					\
   README.org					\
