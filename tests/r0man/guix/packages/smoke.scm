@@ -74,6 +74,10 @@
                    (r0man guix packages herdr)
                    herdr)
 
+(test-load-package "hex"
+                   (r0man guix packages hex)
+                   hex)
+
 (test-load-package "java"
                    (r0man guix packages java)
                    graalvm-ce-21)
