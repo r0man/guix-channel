@@ -12,7 +12,7 @@
 ;; GitHub release (the canonical, signed upstream source) and patchelfs
 ;; the native ELF to use Guix's glibc.
 
-(define %claude-code-version "2.1.347")
+(define %claude-code-version "2.1.355")
 
 (define (claude-code-binary arch hash)
   (origin
@@ -30,9 +30,9 @@
      (let-system system
                  (if (string-prefix? "aarch64" system)
                      (claude-code-binary "arm64"
-                      "0nypkkj6g69hsicsrmsbccbh559yg7whmy6xad8pkc5pby9la3qa")
+                      "04lq8b2nh99v2c4rgc1wv4aifvbpdisayp1ypidxi3b3nd17md9h")
                      (claude-code-binary "x64"
-                      "0qnl3z4i2xxy4q5i8cj9wq1f3mrs39c07w5lc045pwcblpdv43fq"))))
+                      "0jl30wnfhcvqias3ghc11jalc0ljzf29p8n71pm06w6lmrh2b998"))))
     (build-system binary-build-system)
     (arguments
      (list
