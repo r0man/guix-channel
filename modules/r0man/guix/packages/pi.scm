@@ -7,7 +7,7 @@
   #:use-module (guix packages)
   #:use-module (nonguix build-system binary))
 
-(define %pi-coding-agent-version "1.10.0")
+(define %pi-coding-agent-version "1.11.0")
 
 (define (pi-coding-agent-binary arch hash)
   (origin
@@ -25,9 +25,9 @@
      (let-system system
                  (if (string-prefix? "aarch64" system)
                      (pi-coding-agent-binary "arm64"
-                      "1fma5a5plqml87w047cvqc54i6as0bvb2qr27s0l513z2qx1nj4a")
+                      "1abc30l4a981rc4sfxl3xx533vgd9bj918mp82vw5fkvm07gngfi")
                      (pi-coding-agent-binary "x64"
-                      "10mxlql4n8x0fk8icl4ahpjzcbhbyn96a83ba9s4p5zri0ybcflx"))))
+                      "1fmnpk9gfcgwnylhhirl3yzp49r6m5z24zjqc25s1v1k5agjyzil"))))
     (build-system binary-build-system)
     (arguments
      (list
