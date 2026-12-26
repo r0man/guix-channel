@@ -179,8 +179,8 @@ alice's Home supervisor."
             "/home/alice/.local/state/gascity/home-city")
           (define alice-home "/home/alice")
 
-          (define (eventually predicate seconds)
-            (let loop ((remaining seconds))
+          (define (eventually predicate)
+            (let loop ((remaining #$%service-timeout))
               (cond ((predicate) #t)
                     ((<= remaining 0) #f)
                     (else (sleep 1) (loop (- remaining 1))))))
@@ -208,6 +208,17 @@ alice's Home supervisor."
                        (or (string-contains text "running")
                            (string-contains text "started")))))
              marionette))
+
+          (define (show-guest-output command)
+            (format #t "guest: ~a~%~a~%" command
+                    (marionette-eval
+                     `(begin
+                        (use-modules (ice-9 popen) (ice-9 textual-ports))
+                        (let* ((port (open-input-pipe ,command))
+                               (text (get-string-all port)))
+                          (close-pipe port)
+                          text))
+                     marionette)))
 
           (define (file-owned-by? file user)
             (marionette-eval
@@ -294,9 +305,12 @@ alice's Home supervisor."
                                          marionette))))
 
           (test-assert "the machine-wide supervisor is running"
-            (eventually
-             (lambda () (herd-running? "gascity-supervisor"))
-             120))
+            (or (eventually
+                 (lambda () (herd-running? "gascity-supervisor")))
+                (begin
+                  (show-guest-output "herd status gascity-provision")
+                  (show-guest-output "tail -n 50 /var/log/gascity/*")
+                  #f)))
 
           (test-assert "the machine-wide city is materialized, owned and valid"
             (and (eventually
@@ -304,8 +318,7 @@ alice's Home supervisor."
                     (and (guest-file-exists?
                           "/var/lib/gascity/system-city/city.toml")
                          (guest-file-exists?
-                          "/var/lib/gascity/system-city/pack.toml")))
-                  120)
+                          "/var/lib/gascity/system-city/pack.toml"))))
                  (every (lambda (file) (file-owned-by? file "gascity"))
                         (list "/var/lib/gascity" "/var/lib/gascity/.gc"
                               "/var/lib/gascity/system-city"
@@ -320,8 +333,7 @@ alice's Home supervisor."
                (and (guest-file-exists?
                      "/home/alice/.guix-home/on-first-login")
                     (guest-file-exists?
-                     "/home/alice/.local/state/gascity/home-city/city.toml")))
-             180))
+                     "/home/alice/.local/state/gascity/home-city/city.toml")))))
 
           (test-assert "alice's user Shepherd starts her supervisor"
             (and (zero? (marionette-eval `(system* ,login-program)
@@ -331,8 +343,7 @@ alice's Home supervisor."
                     (and (guest-file-exists? alice-socket)
                          (guest-file-exists?
                           "/home/alice/.gc/cities.toml")
-                         (pair? (supervisor-pids "alice"))))
-                  180)))
+                         (pair? (supervisor-pids "alice")))))))
 
           (test-assert "the Home city is materialized, owned and valid"
             (and (guest-file-exists?

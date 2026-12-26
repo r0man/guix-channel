@@ -82,10 +82,10 @@
             (make-marionette (cons* #$vm '#$%marionette-qemu-args)))
 
           (define (eventually predicate)
-            (let loop ((attempt 0))
-              (or (predicate)
-                  (>= attempt 60)
-                  (begin (sleep 1) (loop (+ attempt 1))))))
+            (let loop ((remaining #$%service-timeout))
+              (cond ((predicate) #t)
+                    ((<= remaining 0) #f)
+                    (else (sleep 1) (loop (- remaining 1))))))
 
           (test-runner-current (system-test-runner #$output))
 

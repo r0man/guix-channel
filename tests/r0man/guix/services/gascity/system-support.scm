@@ -13,6 +13,7 @@
             %marionette-qemu-args
             %kernel-arguments
             %supported-systems
+            %service-timeout
             skip-derivation
             minimal-city))
 
@@ -24,9 +25,11 @@
    (targets '("/dev/sdX"))))
 
 ;; On aarch64 the serial console is the PL011 UART of the virt machine.
+;; GitHub's aarch64 runners have no KVM: give the emulated VM several CPUs, or
+;; polling `herd status' starves the services the tests wait for.
 ;; net.ifnames=0 names the NIC eth0, which %qemu-static-networking expects.
 (define %marionette-qemu-args
-  (if (target-aarch64?) '("-M" "virt" "-cpu" "max") '()))
+  (if (target-aarch64?) '("-M" "virt" "-cpu" "max" "-smp" "4") '()))
 
 (define %kernel-arguments
   (delete
@@ -39,6 +42,10 @@
     %default-kernel-arguments)))
 
 (define %supported-systems '("x86_64-linux" "aarch64-linux"))
+
+;; Seconds to wait for a service in the VM.  Generous, since booting takes
+;; over ten times longer without KVM; waiting ends as soon as it is up.
+(define %service-timeout 600)
 
 (define (skip-derivation name)
   "Return a derivation named NAME that records that the VM test requires an
