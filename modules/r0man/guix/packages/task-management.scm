@@ -694,6 +694,32 @@ per-city state.")
               (substitute* "src/github.com/gastownhall/gascity/cmd/gc/main.go"
                 (("^package main")
                  "//go:debug httpmuxgo121=0\npackage main"))))
+          (add-after 'unpack 'make-provider-timeout-configurable
+            ;; gc gives the bead store two minutes to start or initialize,
+            ;; which slow machines exceed (such as a VM without KVM).  Let
+            ;; GC_PROVIDER_OP_TIMEOUT, a Go duration, replace that limit.
+            (lambda* (#:key unpack-path #:allow-other-keys)
+              (let ((file (string-append
+                           "src/" unpack-path
+                           "/cmd/gc/beads_provider_lifecycle.go")))
+                (substitute* file
+                  (("^var providerOpTimeout = func\\(op string\\).*" all)
+                   (string-append
+                    all
+                    "\tswitch op {\n"
+                    "\tcase \"start\", \"recover\", \"init\":\n"
+                    "\t\tif raw := strings.TrimSpace("
+                    "os.Getenv(\"GC_PROVIDER_OP_TIMEOUT\")); raw != \"\" {\n"
+                    "\t\t\tif d, err := time.ParseDuration(raw); "
+                    "err == nil && d > 0 {\n"
+                    "\t\t\t\treturn d\n"
+                    "\t\t\t}\n"
+                    "\t\t\tfmt.Fprintf(os.Stderr, \"gc: ignoring invalid "
+                    "GC_PROVIDER_OP_TIMEOUT=%s\\n\", raw) //nolint:errcheck\n"
+                    "\t\t}\n"
+                    "\t}\n")))
+                ;; Fail when upstream changes the function.
+                (invoke "grep" "-q" "GC_PROVIDER_OP_TIMEOUT" file))))
           (add-before 'build 'set-home
             (lambda _
               (setenv "HOME" "/tmp")))
