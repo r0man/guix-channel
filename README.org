@@ -55,8 +55,8 @@ it outside it:
     guix shell -D -f ./guix.scm -- make check-gascity-schemas
 #+end_src
 
-=.github/workflows/check.yml= runs this on a runner with GNU Guix (manual
-trigger only).
+CI (=.github/workflows/check-x86_64.yml= and =check-aarch64.yml=) runs =make
+check= and =make check-system=, but not the schema check.
 
 * Services
 
