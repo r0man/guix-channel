@@ -63,8 +63,19 @@ case \"$1 $2\" in
       # The newer gc refuses a store binding without the runtime scaffold.
       case \"$*\" in *--adopt-store*) ;; *) exit 1 ;; esac
     fi
+    if [ -e ~a ]; then
+      echo 'gc init: no such provider' >&2
+      exit 1
+    elif [ -e ~a ] && [ -e \"$city/.gc/runtime\" ]; then
+      echo 'gc init: already initialized' >&2
+      exit 2
+    fi
     ~a -p \"$city/.gc/runtime\"
     ~a \"$city/.gc/events.jsonl\"
+    if [ -e ~a ]; then
+      echo 'gc init: provider-owned beads init: context deadline exceeded' >&2
+      exit 1
+    fi
     echo \"USER=$USER LOGNAME=$LOGNAME EXTRA=$GASCITY_TEST_EXTRA PATH=$PATH\" > ~a
     echo 'workspace_name = \"renamed-by-gc\"' > \"$city/.gc/site.toml\" ;;
 esac
@@ -74,8 +85,10 @@ exit 0
                 (path "gc-is-stable")
                 %gc-log (path "check-fails") (path "install-fails")
                 (path "reload-fails") (path "gc-is-stable")
+                (path "init-fails") (path "init-times-out")
                 ;; The programs replace PATH.
-                (which "mkdir") (which "touch") (path "gc.env"))))
+                (which "mkdir") (which "touch")
+                (path "init-times-out") (path "gc.env"))))
     (chmod file #o755)
     file))
 
@@ -488,6 +501,37 @@ its imports"
                              environment)
              (string-suffix? ":/run/current-system/profile/bin"
                              environment))))))
+
+(test-group "provision when gc init fails"
+  (define init
+    (string-append "init --file " (path "city/city.toml")
+                   " --preserve-existing --no-start"
+                   " --skip-provider-readiness " (path "city")))
+
+  (define (provision-with marker)
+    ;; A wiped runtime scaffold makes genesis run again.
+    (delete-file-recursively (path "city/.gc/runtime"))
+    (touch (path marker))
+    (let ((status (provision (supervisor))))
+      (delete-file (path marker))
+      (list status (gc-calls))))
+
+  (test-equal "a timeout is retried, and the initialized city accepted"
+    (list 0 (list init init))
+    (provision-with "init-times-out"))
+
+  (test-assert "it says so in the provision log"
+    (string-contains (read-file (path "log/supervisor-provision.log"))
+                     "gc init timed out"))
+
+  ;; The log now holds an earlier timeout, which must not count.
+  (test-equal "another failure is not retried and fails the provision"
+    (list 1 (list init))
+    (provision-with "init-fails"))
+
+  (test-equal "the next run recovers"
+    (list 0 (list init))
+    (list (provision (supervisor)) (gc-calls))))
 
 (test-group "provision over a split-storage city"
   ;; A gc that knows `.gc/store' refuses to initialize a directory that

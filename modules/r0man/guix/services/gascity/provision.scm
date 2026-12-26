@@ -161,6 +161,49 @@ start the supervisor again"
                (string-append directory "/.gc/runtime")))
          (gascity-gc-init-supports? gc "--adopt-store")))
 
+  (define (run-gc-init directory)
+    (apply system* gc "init"
+           "--file" (string-append directory "/city.toml")
+           "--preserve-existing"
+           "--no-start"
+           "--skip-provider-readiness"
+           (append
+            (if (adopt-store? directory)
+                (begin
+                  (log "~a holds a store (.gc/store) \
+but no runtime scaffold; initializing over it with --adopt-store" directory)
+                  '("--adopt-store"))
+                '())
+            (list directory))))
+
+  (define (log-size)
+    (or (false-if-exception (stat:size (stat log-file))) 0))
+
+  (define (timed-out? offset)
+    ;; Whether gc reported a timeout in the log after OFFSET.
+    (->bool
+     (false-if-exception
+      (call-with-input-file log-file
+        (lambda (port)
+          (seek port offset SEEK_SET)
+          (string-contains (get-string-all port)
+                           "deadline exceeded"))))))
+
+  (define (gc-init directory)
+    ;; gc gives the bead store two minutes, which a slow or busy machine
+    ;; exceeds.  Run it again then: gc keeps what it has done, and the
+    ;; supervisor finishes the store.  Other failures are not retried, since
+    ;; the second run could report a broken city as initialized.
+    (let* ((offset (log-size))
+           (status (run-gc-init directory)))
+      (if (and (not (zero? status))
+               (not (already-initialized? status))
+               (timed-out? offset))
+          (begin
+            (log "gc init timed out for ~a; running it again" directory)
+            (run-gc-init directory))
+          status)))
+
   ;; Derived from GC-HOME, where the registry lives.
   (define registry (string-append gc-home "/cities.toml"))
 
@@ -178,22 +221,7 @@ start the supervisor again"
             (gascity-install-file
              (string-append directory "/.gc/site.toml") site #o600)
             (when genesis?
-              (let ((status
-                     (apply
-                      system* gc "init"
-                      "--file"
-                      (string-append directory "/city.toml")
-                      "--preserve-existing"
-                      "--no-start"
-                      "--skip-provider-readiness"
-                      (append
-                       (if (adopt-store? directory)
-                           (begin
-                             (log "~a holds a store (.gc/store) \
-but no runtime scaffold; initializing over it with --adopt-store" directory)
-                             '("--adopt-store"))
-                           '())
-                       (list directory)))))
+              (let ((status (gc-init directory)))
                 (unless (or (zero? status)
                             (already-initialized? status))
                   (fail "gc init failed for city ~a (exit ~a)"

@@ -3103,7 +3103,8 @@ every derived path is keyed off it.  Two phases:
 - Provision one-shot (runs as the service user, and the supervisor =requires=
   it) does the *stateful* work per instance: writes =.gc/site.toml=, runs
   =gc init --file <city>/city.toml --preserve-existing --no-start
-  --skip-provider-readiness= for each city (=genesis?=), optionally runs =gc
+  --skip-provider-readiness= for each city (=genesis?=), once more if gc
+  exceeds its own two-minute limit on a slow machine, optionally runs =gc
   import install --city <city>= (=install-packs?=), then read-merge-writes the
   =cities.toml= registry (=register?=).  On every run, stamp or not, it then
   re-syncs the imports of each =install-packs?= city (see
