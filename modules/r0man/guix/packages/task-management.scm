@@ -41,7 +41,9 @@
                         go-github-com-charmbracelet-x-term
                         go-github-com-charmbracelet-x-windows))
   #:use-module ((gnu packages base)
-                #:select (coreutils-minimal grep))
+                #:select (coreutils-minimal findutils grep))
+  #:use-module ((gnu packages gawk)
+                #:select (gawk))
   #:use-module ((gnu packages bash)
                 #:select (bash-minimal))
   #:use-module (gnu packages icu4c)
@@ -692,6 +694,32 @@ per-city state.")
               (substitute* "src/github.com/gastownhall/gascity/cmd/gc/main.go"
                 (("^package main")
                  "//go:debug httpmuxgo121=0\npackage main"))))
+          (add-after 'unpack 'make-provider-timeout-configurable
+            ;; gc gives the bead store two minutes to start or initialize,
+            ;; which slow machines exceed (such as a VM without KVM).  Let
+            ;; GC_PROVIDER_OP_TIMEOUT, a Go duration, replace that limit.
+            (lambda* (#:key unpack-path #:allow-other-keys)
+              (let ((file (string-append
+                           "src/" unpack-path
+                           "/cmd/gc/beads_provider_lifecycle.go")))
+                (substitute* file
+                  (("^var providerOpTimeout = func\\(op string\\).*" all)
+                   (string-append
+                    all
+                    "\tswitch op {\n"
+                    "\tcase \"start\", \"recover\", \"init\":\n"
+                    "\t\tif raw := strings.TrimSpace("
+                    "os.Getenv(\"GC_PROVIDER_OP_TIMEOUT\")); raw != \"\" {\n"
+                    "\t\t\tif d, err := time.ParseDuration(raw); "
+                    "err == nil && d > 0 {\n"
+                    "\t\t\t\treturn d\n"
+                    "\t\t\t}\n"
+                    "\t\t\tfmt.Fprintf(os.Stderr, \"gc: ignoring invalid "
+                    "GC_PROVIDER_OP_TIMEOUT=%s\\n\", raw) //nolint:errcheck\n"
+                    "\t\t}\n"
+                    "\t}\n")))
+                ;; Fail when upstream changes the function.
+                (invoke "grep" "-q" "GC_PROVIDER_OP_TIMEOUT" file))))
           (add-before 'build 'set-home
             (lambda _
               (setenv "HOME" "/tmp")))
@@ -800,10 +828,15 @@ per-city state.")
     ;; must live in the same profile as gc itself: coreutils-minimal and grep
     ;; cover tr/dirname/mktemp/grep, and python-for-gascity is a python3 whose
     ;; baked-in GUIX_PYTHONPATH makes `import yaml` work under the gate's
-    ;; env whitelist.
+    ;; env whitelist.  The recovery hook gc generates for an agent without
+    ;; its own on_boot pipes into awk and xargs, which gc runs from PATH
+    ;; (its built-in versions are used on Windows only), hence gawk and
+    ;; findutils.
     (propagated-inputs (list beads
                              coreutils-minimal
                              dolt
+                             findutils
+                             gawk
                              grep
                              jq
                              lsof
@@ -838,6 +871,48 @@ runtime backends including tmux, subprocess, exec, ACP, and Kubernetes.")
          (file-name (git-file-name name version))
          (sha256
           (base32 "0nd1zxb3ddzckksfasydywv4k3apf582dwgcx8w0swl2il49kzqs"))))
+      (arguments
+       (substitute-keyword-arguments (package-arguments gascity)
+         ;; `package-arguments' evaluates gascity's `this-package', so
+         ;; stamp this package's version again.
+         ((#:build-flags _)
+          #~(list (string-append "-ldflags=-s -w -X main.version=v"
+                                 #$(package-version this-package))))
+         ((#:phases phases)
+          #~(modify-phases #$phases
+              ;; On a split city, gc runs `gc bd' only through a bd whose Go
+              ;; build info lists the cobra and pflag that gc parses bd's
+              ;; arguments with.  Guix builds Go programs in GOPATH mode,
+              ;; which records no module versions, but builds gc and bd from
+              ;; the same cobra and pflag.  So trust the bd built with gc,
+              ;; and refuse to build if those versions are not the ones gc's
+              ;; inventory of that bd was made with.
+              (add-after 'unpack 'trust-guix-bd
+                (lambda* (#:key unpack-path #:allow-other-keys)
+                  (let ((source (string-append "src/" unpack-path)))
+                    (for-each
+                     (lambda (entry)
+                       (unless (zero? (system* "grep" "-qF" entry
+                                               (string-append
+                                                source
+                                                "/internal/bdflags/inventory/bd-"
+                                                #$(package-version
+                                                   beads-for-gascity-next)
+                                                ".json")))
+                         (error "gc's bd inventory does not list" entry)))
+                     (list #$(string-append
+                              "\"cobra_version\": \"v"
+                              (package-version go-github-com-spf13-cobra) "\"")
+                           #$(string-append
+                              "\"pflag_version\": \"v"
+                              (package-version go-github-com-spf13-pflag) "\"")))
+                    (substitute* (string-append
+                                  source "/cmd/gc/bd_inventory_trust.go")
+                      (("bi, err := readGoBuildInfo\\(path\\)" all)
+                       (string-append
+                        "if path == \""
+                        #$(file-append beads-for-gascity-next "/bin/bd")
+                        "\" {\n\t\treturn nil\n\t}\n\t" all))))))))))
       (native-inputs
        (modify-inputs (package-native-inputs gascity)
          ;; Main pins the November 2026 pack content; the stable release

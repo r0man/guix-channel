@@ -58,3 +58,19 @@ jobs:
 
       - name: System tests
         run: ./scripts/guix-dev -- make check-system
+
+      # Guix only prints the path of a failed derivation's log.
+      - name: Show the latest Guix build logs
+        if: failure()
+        run: |
+          sudo find /var/log/guix/drvs -type f -printf '%T@ %p\n' |
+            sort -rn | head -n 5 | cut -d' ' -f2- |
+            while read -r log; do
+              echo "::group::$log"
+              case "$log" in
+                *.gz) sudo zcat "$log" ;;
+                *.bz2) sudo bzcat "$log" ;;
+                *) sudo cat "$log" ;;
+              esac | tail -n 100
+              echo "::endgroup::"
+            done

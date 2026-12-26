@@ -1,0 +1,234 @@
+#!/bin/sh
+# Interactive Home Gas City demo: boot examples/gascity/bright-lights-home.scm
+# in an ephemeral `guix home container' and drop into a login shell once the
+# supervisor is up.  Run with --help for usage.
+
+set -eu
+
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+root=$(CDPATH= cd -- "$script_dir/../.." && pwd)
+example="$root/examples/gascity/bright-lights-home.scm"
+
+. "$script_dir/demo-lib.sh"
+
+usage() {
+    cat <<'USAGE'
+Usage: scripts/gascity/home-container [-- CMD...]
+
+Boot examples/gascity/bright-lights-home.scm in a fresh, ephemeral
+`guix home container' and drop into a login shell with the Gas City
+supervisor already up.
+
+Options:
+  -h, --help        show this help and exit
+  -- CMD...         run CMD in the container instead of the login shell
+                    (still after the supervisor is up); its exit status is
+                    propagated
+
+Environment:
+  GASCITY_DEMO_CMD  a command line to run instead of the login shell when no
+                    `-- CMD' is given (used for non-interactive checks)
+USAGE
+    demo_usage_environment
+    cat <<'USAGE'
+
+Examples:
+  scripts/gascity/home-container
+  GASCITY_DEMO_PROVIDER=claude,pi scripts/gascity/home-container
+  scripts/gascity/home-container -- gc status
+  scripts/gascity/home-container -- sh -c 'gc status; command -v claude'
+
+The host ~/.claude, ~/.claude.json and ~/.pi (those of the chosen providers
+that exist) are mounted read-write, so an existing login works inside the
+container.  The city, its GC_HOME and the container home are ephemeral.  The
+container runs with the host network.
+
+USAGE
+    printf '%s\n' "$demo_share_warning"
+}
+
+# Single-quote $1 for a POSIX shell, using builtins only (the pure
+# development shell has no sed).
+shell_quote() {
+    _q=$1
+    _out="'"
+    while [ -n "$_q" ]; do
+        case "$_q" in
+            *\'*)
+                _out="$_out${_q%%\'*}'\\''"
+                _q=${_q#*\'}
+                ;;
+            *)
+                _out="$_out$_q"
+                _q=
+                ;;
+        esac
+    done
+    printf '%s' "$_out'"
+}
+
+command_string=
+demo_cmd=${GASCITY_DEMO_CMD:-}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --)
+            shift
+            for arg in "$@"; do
+                command_string="$command_string $(shell_quote "$arg")"
+            done
+            command_string=${command_string# }
+            break
+            ;;
+        *)
+            echo "unknown argument: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+if [ -n "$command_string" ]; then
+    demo_cmd=$command_string
+fi
+
+[ -f "$example" ] || {
+    echo "FAIL: $example not found" >&2
+    exit 1
+}
+
+require_guix
+
+demo_select_providers
+
+# Share the host's agent state read-write at the same paths: the Home
+# supervisor runs with the user's real HOME.
+set --
+shared=$(demo_shared_paths)
+while read -r path _; do
+    [ -n "$path" ] || continue
+    set -- "$@" --share="$HOME/$path=$HOME/$path"
+done <<SHARED
+$shared
+SHARED
+
+# Run in the container's login shell: wait for the supervisor and the rig,
+# print the banner, then run the given command or a login shell.  The
+# container has no grep.
+container_command=$(cat <<'CHECK'
+set -u
+
+# `guix home container' has no /bin; container_bin_expose provides one for
+# the `#!/bin/sh' scripts gc runs.
+PATH="$PATH:/bin"
+export PATH
+
+# `guix home container' mounts /dev/pts with ptmxmode=000, so tmux cannot
+# allocate a PTY and no agent session starts.  The container user owns the
+# node and can chmod it; the supervisor retries session starts.
+if [ -e /dev/pts/ptmx ]; then
+    chmod 666 /dev/pts/ptmx 2>/dev/null || true
+fi
+
+state="$HOME/.local/state/gascity"
+city="$state/bright-lights"
+gc_home="$HOME/.gc"
+
+# Give the interactive gc the supervisor's GC_HOME, the city and the Dolt
+# author identity the activation wrote.
+GC_HOME="$gc_home"
+GC_DIR="$city"
+DOLT_ROOT_PATH="$state"
+export GC_HOME GC_DIR DOLT_ROOT_PATH
+
+i=0
+status=""
+while [ "$i" -lt 180 ]; do
+    status=$(herd status home-gascity-supervisor 2>&1 || true)
+    case "$status" in
+        *Started*|*started*|*running*|*Running*) break ;;
+    esac
+    sleep 1
+    i=$((i + 1))
+done
+
+case "$status" in
+    *Started*|*started*|*running*|*Running*)
+        echo "home-gascity-supervisor: Started"
+        ;;
+    *)
+        echo "$status"
+        echo "----- $state/supervisor-provision.log -----"
+        cat "$state/supervisor-provision.log" 2>/dev/null || true
+        echo "WARNING: home-gascity-supervisor did not reach Started within 180s" >&2
+        ;;
+esac
+
+printf '\n'
+printf 'Gas City bright-lights demo (ephemeral container)\n'
+printf '  city directory: %s\n' "$city"
+printf '  GC_HOME:        %s\n' "$gc_home"
+printf '  providers:      %s\n' "$GASCITY_DEMO_PROVIDER"
+printf '\n'
+printf '%s\n' "$GASCITY_DEMO_WARNING" | fold -s -w 72 | while IFS= read -r line; do
+    printf '  %s\n' "$line"
+done
+printf '\n'
+printf '  gc status\n'
+printf '  cd ~/my-project && gc sling my-project/%s "your task"\n' \
+       "${GASCITY_DEMO_PROVIDER%%,*}"
+printf '  gc session list\n'
+printf '\n'
+
+# The controller initializes the declared rig's bead store shortly after the
+# city starts; wait until bd reports its prefix.  Running `gc rig add' as
+# well would race it and leave the store without an issue_prefix.
+rig_dir="$HOME/my-project"
+i=0
+rig_prefix=""
+while [ "$i" -lt 120 ]; do
+    rig_prefix=$( (cd "$rig_dir" 2>/dev/null \
+                   && bd config get issue_prefix 2>/dev/null) || true)
+    case "$rig_prefix" in
+        ""|*"not set"*) ;;
+        *) break ;;
+    esac
+    sleep 1
+    i=$((i + 1))
+done
+case "$rig_prefix" in
+    ""|*"not set"*)
+        printf 'WARNING: the bead store of %s is not ready after 120s;\n' \
+               "$rig_dir" >&2
+        printf '  see %s/supervisor.log\n' "$state" >&2
+        ;;
+    *)
+        printf 'rig ready: %s (bead prefix %s)\n' "$rig_dir" "$rig_prefix"
+        ;;
+esac
+CHECK
+)
+
+# The container does not inherit the environment.
+container_command="GASCITY_DEMO_PROVIDER='$demo_providers'
+GASCITY_DEMO_WARNING='$demo_share_warning'
+$container_command"
+
+if [ -n "$demo_cmd" ]; then
+    container_command="$container_command
+$demo_cmd"
+else
+    # Re-exec the running bash: the host's /bin/bash may point outside the
+    # container's closure.  `-a bash' keeps it out of POSIX mode.
+    container_command="$container_command
+exec -a bash \"\${BASH:-/bin/sh}\" -l"
+fi
+
+echo "building and running the Home container ($example)..." >&2
+echo "  providers: $demo_providers" >&2
+guix home container -L "$root/modules" --network "$(container_bin_expose)" \
+    "$@" "$example" -- "$container_command"

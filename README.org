@@ -21,3 +21,46 @@ Add this channel to =~/.config/guix/channels.scm=
              "D226 A339 D8DF 4481 5DDE  0CA0 3DDA 5252 7D2A C199"))))
          %default-channels)
 #+end_src
+
+* Development
+
+Build and test in the development environment of =guix.scm= (keep the
+leading =./=):
+
+#+begin_src sh
+  guix shell -D -f ./guix.scm -- make check
+#+end_src
+
+=make check= builds every module and runs the unit tests.  Tests that need
+unprivileged user namespaces are skipped when those are unavailable.  The
+environment includes =gascity=, the =gc= release the Gas City records model:
+the records test loads a city that sets every table into it, and fails
+without it (or set =GASCITY_GC= to that =gc=).
+
+The JSON schemas in =docs/reference/schema/= are copies of the ones in the
+source of the Gas City service's default =gc= package, =gascity=.  After
+updating that package (these targets need the Guix daemon):
+
+#+begin_src sh
+  make check-gascity-schemas   # fail when the committed schemas have drifted
+  make update-gascity-schemas  # copy the schemas of the packaged gc
+#+end_src
+
+The targets build the package source unless =GASCITY_SOURCE= is set.  The
+=guix= of the development shell may be another revision than yours, so resolve
+it outside it:
+
+#+begin_src sh
+  GASCITY_SOURCE="$(guix build -L modules -S gascity)" \
+    guix shell -D -f ./guix.scm -- make check-gascity-schemas
+#+end_src
+
+CI (=.github/workflows/check-x86_64.yml= and =check-aarch64.yml=) runs =make
+check= and =make check-system=, but not the schema check.
+
+* Services
+
+- [[file:docs/gascity-service.org][Gas City service]] --- run one or more
+  Gas City supervisors (=gc supervisor run=) as system or home services, with
+  the =city.toml=/=pack.toml= record surface, escape hatches and secrets
+  wiring.

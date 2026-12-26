@@ -9,13 +9,14 @@
 ;;; and from store programs built with 'program-file' (see the
 ;;; 'github-actions-vm-mint-program' and
 ;;; 'github-actions-vm-remove-runner-program' procedures of
-;;; (r0man guix services github-actions-vm)).
+;;; (r0man guix services github-actions-vm)).  '%http-request' and
+;;; '%github-api-base' are re-exported from (r0man guix github-api), so
+;;; store programs must import both modules.
 
 (define-module (r0man guix services github-actions-vm-mint)
   #:use-module (ice-9 match)
   #:use-module (ice-9 optargs)
   #:use-module (ice-9 textual-ports)
-  #:use-module (rnrs bytevectors)
   #:use-module (json)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-11)
@@ -23,27 +24,16 @@
   #:use-module (web client)
   #:use-module (web response)
   #:use-module (web uri)
-  #:export (%github-api-base
-            %http-request
-            github-api-url
+  #:use-module (r0man guix github-api)
+  #:re-export (%github-api-base
+               %http-request)
+  #:export (github-api-url
             read-pat-file
             mint-registration-token
             mint-and-store-registration-token
             remove-github-actions-runner
             dispatch-workflow-file
             cancel-queued-workflow-runs))
-
-(define %http-request
-  ;; The HTTP request procedure, a parameter so that tests can stub it
-  ;; out; defaults to Guile core's 'http-request' (see the design doc
-  ;; for why (guix http-client) could not be used: it is GET-only).
-  (make-parameter http-request))
-
-(define %github-api-base
-  ;; Base URL of the GitHub REST API.  Overridable with the
-  ;; GITHUB_API_BASE environment variable, which lets tests point the
-  ;; store programs at a mock API server.
-  (make-parameter (or (getenv "GITHUB_API_BASE") "https://api.github.com")))
 
 (define (github-api-url url path)
   "Return the full GitHub API URL for the API PATH, derived from URL,
@@ -81,15 +71,9 @@ surrounding whitespace stripped."
   (string-trim-both (call-with-input-file pat-file get-string-all)))
 
 (define (api-headers pat)
-  "Return the HTTP headers for an authenticated GitHub API request.
-Note: the Accept and Authorization headers are given in the form
-Guile's HTTP library expects (parsed structures); the Authorization
-header writes as \"Bearer <token>\".  The token is turned into a
-symbol because Guile's header validator only accepts key-value lists
-of symbols, and this is the shape that writes as a plain bearer token."
-  `((accept . ((application/vnd.github+json)))
-    (authorization . (bearer ,(string->symbol pat)))
-    (user-agent . "github-actions-runner-vm-guix")))
+  "Return the HTTP headers for a GitHub API request authenticated with the
+personal access token PAT."
+  (github-api-headers pat "github-actions-runner-vm-guix"))
 
 (define (mint-registration-token pat url)
   "Return a new runner registration token, minted with the personal
@@ -108,7 +92,7 @@ or a body without a token field."
     (let ((code (response-code response)))
       (if (memv code '(200 201))
           (or (assoc-ref (json-string->scm
-                          (if (bytevector? body) (utf8->string body) body))
+                          (github-response-body->string body))
                          "token")
               (error "github-actions-vm: registration-token response has no token field"
                      code body))
@@ -153,8 +137,7 @@ API request fails."
     (let ((code (response-code response)))
       (if (eqv? code 200)
           (let* ((runners (or (assoc-ref (json-string->scm
-                                          (if (bytevector? body)
-                                              (utf8->string body) body))
+                                          (github-response-body->string body))
                                          "runners")
                               '()))
                  ;; guile-json parses JSON arrays as vectors.
@@ -183,11 +166,6 @@ API request fails."
                                name code body))))
                 #f))
           (error "github-actions-vm: runner list request failed" code body)))))
-
-(define (api-request-body code body)
-  "Return BODY as a string, decoding UTF-8 when Guile returned it as a
-bytevector."
-  (if (bytevector? body) (utf8->string body) body))
 
 (define (workflow-id workflow-file)
   "Return the workflow identifier accepted by GitHub's workflow API:
@@ -221,7 +199,8 @@ branch."
       (if (eqv? code 204)
           #t
           (error "github-actions-vm: workflow dispatch failed"
-                 workflow-file ref code (api-request-body code body))))))
+                 workflow-file ref code
+                 (github-response-body->string body))))))
 
 (define (workflow-run-ids pat url workflow-file status)
   "Return the list of workflow run IDs of WORKFLOW-FILE at URL whose
@@ -241,7 +220,7 @@ status is STATUS (for instance \"queued\" or \"in_progress\")."
     (let ((code (response-code response)))
       (if (eqv? code 200)
           (let* ((runs (or (assoc-ref (json-string->scm
-                                       (api-request-body code body))
+                                       (github-response-body->string body))
                                       "workflow_runs")
                            '()))
                  (runs (cond ((vector? runs) (vector->list runs))
@@ -249,7 +228,8 @@ status is STATUS (for instance \"queued\" or \"in_progress\")."
                              (else '()))))
             (map (lambda (run) (assoc-ref run "id")) runs))
           (error "github-actions-vm: workflow runs request failed"
-                 workflow-file status code (api-request-body code body))))))
+                 workflow-file status code
+                 (github-response-body->string body))))))
 
 (define (cancel-queued-workflow-runs pat url workflow-file)
   "Cancel all queued workflow runs of WORKFLOW-FILE at URL, using PAT.
@@ -272,6 +252,6 @@ one."
          (let ((code (response-code response)))
            (unless (memv code '(202 204))
              (error "github-actions-vm: cancelling workflow run failed"
-                    id code (api-request-body code body))))))
+                    id code (github-response-body->string body))))))
      ids)
     (length ids)))
