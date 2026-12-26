@@ -31,6 +31,7 @@
 (define %system-supervisor
   (gascity-supervisor-configuration
    (port 8372)
+   (environment-variables %environment-variables)
    (dolt (gascity-supervisor-dolt-configuration
           (user-name "Gas City")
           (user-email "gascity@example.com")))
@@ -41,6 +42,7 @@
    ;; Distinct from the system service's default port; both run on the same
    ;; host and share its network namespace.
    (port 8373)
+   (environment-variables %environment-variables)
    (dolt (gascity-supervisor-dolt-configuration
           (user-name "Gas City")
           (user-email "gascity@example.com")))

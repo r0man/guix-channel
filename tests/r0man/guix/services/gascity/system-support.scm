@@ -14,6 +14,7 @@
             %kernel-arguments
             %supported-systems
             %service-timeout
+            %environment-variables
             skip-derivation
             minimal-city))
 
@@ -46,6 +47,10 @@
 ;; Seconds to wait for a service in the VM.  Generous, since booting takes
 ;; over ten times longer without KVM; waiting ends as soon as it is up.
 (define %service-timeout 600)
+
+;; Without KVM, `gc init' exceeds the two minutes gc gives the bead store.
+(define %environment-variables
+  '("GC_PROVIDER_OP_TIMEOUT=10m"))
 
 (define (skip-derivation name)
   "Return a derivation named NAME that records that the VM test requires an

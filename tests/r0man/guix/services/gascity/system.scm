@@ -34,12 +34,14 @@
                       (state-directory "/var/lib/gascity/a")
                       (gc-home "/var/lib/gascity/a/.gc")
                       (port 8372)
+                      (environment-variables %environment-variables)
                       (cities (list (minimal-city "alpha"))))
                      (gascity-supervisor-configuration
                       (id "b")
                       (state-directory "/var/lib/gascity/b")
                       (gc-home "/var/lib/gascity/b/.gc")
                       (port 8373)
+                      (environment-variables %environment-variables)
                       (cities (list (minimal-city "beta"))))
                      (gascity-supervisor-configuration
                       (id "c")
@@ -49,6 +51,7 @@
                       (state-directory "/var/lib/gascity/c")
                       (gc-home "/var/lib/gascity/c/.gc")
                       (port 8374)
+                      (environment-variables %environment-variables)
                       (cities (list (minimal-city "gamma"))))))))
     ;; The account instance `c' reuses.
     (users (cons* (user-account

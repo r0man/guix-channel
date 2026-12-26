@@ -3103,8 +3103,7 @@ every derived path is keyed off it.  Two phases:
 - Provision one-shot (runs as the service user, and the supervisor =requires=
   it) does the *stateful* work per instance: writes =.gc/site.toml=, runs
   =gc init --file <city>/city.toml --preserve-existing --no-start
-  --skip-provider-readiness= for each city (=genesis?=), once more if gc
-  exceeds its own two-minute limit on a slow machine, optionally runs =gc
+  --skip-provider-readiness= for each city (=genesis?=), optionally runs =gc
   import install --city <city>= (=install-packs?=), then read-merge-writes the
   =cities.toml= registry (=register?=).  On every run, stamp or not, it then
   re-syncs the imports of each =install-packs?= city (see
@@ -3201,6 +3200,16 @@ every agent) get the same variables:
   activation would keep using the field while the supervisor followed the
   variable.  A name set twice, and an entry that is not =NAME=value=, are
   errors too.
+
+On a slow machine =gc init= can exceed the two minutes =gc= gives the bead
+store to start or initialize; the one-shot then fails with =context deadline
+exceeded= in the provision log, and the supervisor stays down.  Raise the
+limit with =GC_PROVIDER_OP_TIMEOUT=, a Go duration.  This channel patches the
+variable into =gascity= and =gascity-next=; upstream =gc= ignores it:
+
+#+begin_src scheme
+(environment-variables '("GC_PROVIDER_OP_TIMEOUT=10m"))
+#+end_src
 
 ** PATH
 :PROPERTIES:
