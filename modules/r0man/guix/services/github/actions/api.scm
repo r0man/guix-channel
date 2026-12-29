@@ -1,19 +1,41 @@
-;;; Mint and revoke GitHub Actions runner registration tokens.
+;;; api.scm --- GitHub Actions REST API client
+;;; Copyright © 2026 Roman Scherer <roman@burningswell.com>
 ;;;
-;;; This module implements the GitHub REST API calls needed for the
-;;; lifecycle of a VM-backed runner: minting a registration token with a
-;;; personal access token (PAT), and removing a registered runner.
+;;; This file is part of the r0man Guix channel.
+;;;
+;;; This program is free software: you can redistribute it and/or modify it
+;;; under the terms of the GNU General Public License as published by the
+;;; Free Software Foundation, either version 3 of the License, or (at your
+;;; option) any later version.
+;;;
+;;; This program is distributed in the hope that it will be useful, but
+;;; WITHOUT ANY WARRANTY; without even the implied warranty of
+;;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+;;; General Public License for more details.
+;;;
+;;; You should have received a copy of the GNU General Public License along
+;;; with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+;;; Commentary:
+;;;
+;;; The GitHub REST API calls needed for the lifecycle of a runner, made
+;;; with a personal access token (PAT): minting a registration token,
+;;; removing a registered runner, and dispatching and cancelling workflow
+;;; runs.
 ;;;
 ;;; The module deliberately depends on nothing beyond Guile core and
 ;;; guile-json, so that it can be imported both from the service module
-;;; and from store programs built with 'program-file' (see the
-;;; 'github-actions-vm-mint-program' and
-;;; 'github-actions-vm-remove-runner-program' procedures of
-;;; (r0man guix services github-actions-vm)).  '%http-request' and
-;;; '%github-api-base' are re-exported from (r0man guix github-api), so
-;;; store programs must import both modules.
+;;; and from store programs built with 'program-file' (see
+;;; 'github-actions-runner-mint-program' of (r0man guix services github
+;;; actions registration-token) and
+;;; 'github-actions-vm-remove-runner-program' of (r0man guix services
+;;; github actions vm)).  '%http-request' and '%github-api-base' are
+;;; re-exported from (r0man guix services github api), so store programs
+;;; must import both modules.
+;;;
+;;; Code:
 
-(define-module (r0man guix services github-actions-vm-mint)
+(define-module (r0man guix services github actions api)
   #:use-module (ice-9 match)
   #:use-module (ice-9 optargs)
   #:use-module (ice-9 textual-ports)
@@ -24,7 +46,7 @@
   #:use-module (web client)
   #:use-module (web response)
   #:use-module (web uri)
-  #:use-module (r0man guix github-api)
+  #:use-module (r0man guix services github api)
   #:re-export (%github-api-base
                %http-request)
   #:export (github-api-url
@@ -255,3 +277,5 @@ one."
                     id code (github-response-body->string body))))))
      ids)
     (length ids)))
+
+;;; api.scm ends here

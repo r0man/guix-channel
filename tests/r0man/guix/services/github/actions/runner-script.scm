@@ -4,7 +4,7 @@
 ;;; that the registration invocation, idempotency, argument passing, the
 ;;; launchers' environment, and error handling are exercised for real.
 
-(define-module (test-r0man-guix-services-runner-script)
+(define-module (test-r0man-guix-services-github-actions-runner-script)
   #:use-module (gnu packages bash)
   #:use-module (guix derivations)
   #:use-module (guix gexp)
@@ -12,7 +12,7 @@
   #:use-module (guix store)
   #:use-module ((guix build syscalls) #:select (mkdtemp!))
   #:use-module ((guix build utils) #:select (delete-file-recursively))
-  #:use-module (r0man guix services github-actions)
+  #:use-module (r0man guix services github actions)
   #:use-module (ice-9 textual-ports)
   #:use-module (srfi srfi-64))
 

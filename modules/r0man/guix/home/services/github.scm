@@ -1,4 +1,24 @@
-;;; Home service counterpart of (r0man guix services github-actions).
+;;; github.scm --- Home services for GitHub
+;;; Copyright © 2026 Roman Scherer <roman@burningswell.com>
+;;;
+;;; This file is part of the r0man Guix channel.
+;;;
+;;; This program is free software: you can redistribute it and/or modify it
+;;; under the terms of the GNU General Public License as published by the
+;;; Free Software Foundation, either version 3 of the License, or (at your
+;;; option) any later version.
+;;;
+;;; This program is distributed in the hope that it will be useful, but
+;;; WITHOUT ANY WARRANTY; without even the implied warranty of
+;;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+;;; General Public License for more details.
+;;;
+;;; You should have received a copy of the GNU General Public License along
+;;; with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+;;; Commentary:
+;;;
+;;; Home service counterpart of (r0man guix services github actions).
 ;;;
 ;;; The service type is derived from the system service type with
 ;;; 'system->home-service-type', following the convention of upstream
@@ -6,14 +26,16 @@
 ;;; services mcron).  Like the system service, its value is a list of
 ;;; runner configurations, one per instance, so that a user can run
 ;;; several runners in parallel.
+;;;
+;;; Code:
 
-(define-module (r0man guix home services github-actions)
+(define-module (r0man guix home services github)
   #:use-module (gnu home services)
   #:use-module (gnu home services shepherd)
   #:use-module (gnu services)
   #:use-module (gnu services shepherd)
   #:use-module (guix gexp)
-  #:use-module (r0man guix services github-actions)
+  #:use-module (r0man guix services github actions)
   #:use-module (srfi srfi-1)
   #:export (home-github-actions-runner-service-type
             home-github-actions-runner-log-file)
@@ -59,7 +81,7 @@ named after its id."
 
 (define (home-github-actions-runner-shepherd-service config)
   ;; Plain accessors instead of 'match-record': the record type is
-  ;; defined in (r0man guix services github-actions), and a literal
+  ;; defined in (r0man guix services github actions), and a literal
   ;; <github-actions-runner-configuration> type argument to 'match-record'
   ;; is not resolvable while compiling this module.
   (define id
@@ -163,3 +185,5 @@ jobs dispatched by GitHub Actions workflows from its work directory.")))
 ;; service, as (gnu home services mcron) does.
 (define-service-type-mapping
   github-actions-runner-service-type => home-github-actions-runner-service-type)
+
+;;; github.scm ends here

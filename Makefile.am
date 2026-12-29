@@ -39,10 +39,8 @@ NOCOMP_SOURCES = \
   modules/r0man/guix/files/gnu-head.svg
 
 SOURCES = \
-  modules/r0man/guix/github-api.scm \
-  modules/r0man/guix/github-app.scm \
   modules/r0man/guix/home/services/gascity.scm \
-  modules/r0man/guix/home/services/github-actions.scm \
+  modules/r0man/guix/home/services/github.scm \
   modules/r0man/guix/packages/bootloader.scm \
   modules/r0man/guix/packages/claude.scm \
   modules/r0man/guix/packages/clojure.scm \
@@ -51,6 +49,7 @@ SOURCES = \
   modules/r0man/guix/packages/curl.scm \
   modules/r0man/guix/packages/display-managers.scm \
   modules/r0man/guix/packages/emacs.scm \
+  modules/r0man/guix/packages/github-actions.scm \
   modules/r0man/guix/packages/golang-charm.scm \
   modules/r0man/guix/packages/golang-dolthub.scm \
   modules/r0man/guix/packages/golang-maths.scm \
@@ -81,11 +80,15 @@ SOURCES = \
   modules/r0man/guix/services/gascity/records/storage.scm \
   modules/r0man/guix/services/gascity/runner.scm \
   modules/r0man/guix/services/gascity/script.scm \
-  modules/r0man/guix/services/github-actions.scm \
-  modules/r0man/guix/services/github-actions-vm.scm \
-  modules/r0man/guix/services/github-actions-vm-mint.scm \
-  modules/r0man/guix/services/github-app-token.scm \
-  modules/r0man/guix/services/github-token.scm \
+  modules/r0man/guix/services/github.scm \
+  modules/r0man/guix/services/github/actions.scm \
+  modules/r0man/guix/services/github/actions/api.scm \
+  modules/r0man/guix/services/github/actions/registration-token.scm \
+  modules/r0man/guix/services/github/actions/vm.scm \
+  modules/r0man/guix/services/github/api.scm \
+  modules/r0man/guix/services/github/app.scm \
+  modules/r0man/guix/services/github/app-token.scm \
+  modules/r0man/guix/services/github/token.scm \
   modules/r0man/guix/toml.scm \
   modules/r0man/guix/toml/configuration.scm
 
@@ -115,16 +118,24 @@ gascity_sources = \
 
 $(gascity_sources:.scm=.go): $(gascity_sources)
 
+# Likewise for the GitHub modules.
+github_sources = \
+  modules/r0man/guix/home/services/github.scm \
+  modules/r0man/guix/services/github.scm \
+  modules/r0man/guix/services/github/actions.scm \
+  modules/r0man/guix/services/github/actions/api.scm \
+  modules/r0man/guix/services/github/actions/registration-token.scm \
+  modules/r0man/guix/services/github/actions/vm.scm \
+  modules/r0man/guix/services/github/api.scm \
+  modules/r0man/guix/services/github/app.scm \
+  modules/r0man/guix/services/github/app-token.scm \
+  modules/r0man/guix/services/github/token.scm
+
+$(github_sources:.scm=.go): $(github_sources)
+
 # Regular, fast SRFI-64 tests — run by `make check`.
 UNIT_TESTS = \
-  tests/r0man/guix/github-app.scm \
   tests/r0man/guix/packages/smoke.scm \
-  tests/r0man/guix/services/github-actions-vm.scm \
-  tests/r0man/guix/services/runner-script.scm \
-  tests/r0man/guix/services/github-actions-token-mint.scm \
-  tests/r0man/guix/services/github-actions.scm \
-  tests/r0man/guix/services/github-app-token.scm \
-  tests/r0man/guix/services/github-token.scm \
   tests/r0man/guix/services/gascity.scm \
   tests/r0man/guix/services/gascity/activation.scm \
   tests/r0man/guix/services/gascity/files.scm \
@@ -133,6 +144,13 @@ UNIT_TESTS = \
   tests/r0man/guix/services/gascity/records.scm \
   tests/r0man/guix/services/gascity/records/operations.scm \
   tests/r0man/guix/services/gascity/records/services.scm \
+  tests/r0man/guix/services/github/actions.scm \
+  tests/r0man/guix/services/github/actions/registration-token.scm \
+  tests/r0man/guix/services/github/actions/runner-script.scm \
+  tests/r0man/guix/services/github/actions/vm.scm \
+  tests/r0man/guix/services/github/app.scm \
+  tests/r0man/guix/services/github/app-token.scm \
+  tests/r0man/guix/services/github/token.scm \
   tests/r0man/guix/services/smoke.scm \
   tests/r0man/guix/toml.scm \
   tests/r0man/guix/toml/configuration.scm
@@ -143,8 +161,8 @@ UNIT_TESTS = \
 SYSTEM_TEST_FILES = \
   tests/r0man/guix/services/gascity/system.scm \
   tests/r0man/guix/services/gascity/home-system.scm \
-  tests/r0man/guix/services/github-actions-system.scm \
-  tests/r0man/guix/services/github-actions-vm-system.scm
+  tests/r0man/guix/services/github/actions/system.scm \
+  tests/r0man/guix/services/github/actions/vm-system.scm
 
 TESTS = $(UNIT_TESTS)
 

@@ -1,4 +1,4 @@
-;;; github-api.scm --- Shared GitHub REST API plumbing
+;;; api.scm --- Shared GitHub REST API plumbing
 ;;; Copyright © 2026 Roman Scherer <roman@burningswell.com>
 ;;;
 ;;; This file is part of the r0man Guix channel.
@@ -26,7 +26,7 @@
 ;;;
 ;;; Code:
 
-(define-module (r0man guix github-api)
+(define-module (r0man guix services github api)
   #:use-module (rnrs bytevectors)
   #:use-module (web client)
   #:export (%github-api-base
@@ -78,4 +78,4 @@ a string, or #f when there is none."
   "Return PERMISSION, a symbol or a string, as a symbol."
   (if (symbol? permission) permission (string->symbol permission)))
 
-;;; github-api.scm ends here
+;;; api.scm ends here

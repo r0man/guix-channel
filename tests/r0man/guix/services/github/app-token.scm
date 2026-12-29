@@ -1,4 +1,4 @@
-;;; Unit tests for (r0man guix services github-app-token): validation, the
+;;; Unit tests for (r0man guix services github app-token): validation, the
 ;;; account and activation, and the Shepherd services.
 
 (define-module (test-r0man-guix-services-github-app-token)
@@ -6,7 +6,7 @@
   #:use-module (gnu services shepherd)
   #:use-module (gnu system accounts)
   #:use-module (guix gexp)
-  #:use-module (r0man guix services github-app-token)
+  #:use-module (r0man guix services github app-token)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
   #:use-module (srfi srfi-34)

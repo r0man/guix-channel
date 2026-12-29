@@ -1,3 +1,23 @@
+;;; vm.scm --- GitHub Actions runners in disposable VMs
+;;; Copyright © 2026 Roman Scherer <roman@burningswell.com>
+;;;
+;;; This file is part of the r0man Guix channel.
+;;;
+;;; This program is free software: you can redistribute it and/or modify it
+;;; under the terms of the GNU General Public License as published by the
+;;; Free Software Foundation, either version 3 of the License, or (at your
+;;; option) any later version.
+;;;
+;;; This program is distributed in the hope that it will be useful, but
+;;; WITHOUT ANY WARRANTY; without even the implied warranty of
+;;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+;;; General Public License for more details.
+;;;
+;;; You should have received a copy of the GNU General Public License along
+;;; with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+;;; Commentary:
+;;;
 ;;; VM-backed GitHub Actions runner ("the third way").
 ;;;
 ;;; Each runner executes inside a dedicated, disposable QEMU virtual
@@ -21,8 +41,10 @@
 ;;; docker-service-type hardcodes its requirement list, so there is no
 ;;; way to make dockerd wait for the per-boot scratch disk (which holds
 ;;; /var/lib/docker) to be formatted and mounted.
+;;;
+;;; Code:
 
-(define-module (r0man guix services github-actions-vm)
+(define-module (r0man guix services github actions vm)
   #:use-module (gnu packages admin)
   #:use-module (gnu packages bash)
   #:use-module (gnu packages nss)
@@ -56,17 +78,10 @@
   #:use-module (ice-9 match)
   #:use-module (ice-9 optargs)
   #:use-module (r0man guix packages github-actions)
-  #:use-module (r0man guix services github-actions)
-  #:use-module (r0man guix services github-actions-vm-mint)
+  #:use-module (r0man guix services github actions)
+  #:use-module (r0man guix services github actions registration-token)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-26)
-  #:re-export (%github-api-base
-               %http-request
-               github-api-url
-               read-pat-file
-               mint-registration-token
-               mint-and-store-registration-token
-               remove-github-actions-runner)
   #:export (github-actions-runner-vm-mint-program
             github-actions-vm-remove-runner-program
             github-actions-runner-vm-configuration
@@ -105,8 +120,8 @@
 
 (define (github-actions-runner-vm-mint-program)
   "Return the store program minting runner registration tokens, an
-alias of `github-actions-runner-mint-program' (r0man guix services
-github-actions): the VM service predates the general one-shot service
+alias of `github-actions-runner-mint-program' of (r0man guix services
+github actions registration-token): the VM service predates the general one-shot service
 type and keeps its own program name for compatibility with its tests
 and smoke scripts."
   (github-actions-runner-mint-program))
@@ -117,11 +132,11 @@ PAT-FILE, a repository/organization URL, and a runner NAME as
 arguments, and removes the runner (best effort)."
   (program-file "github-actions-vm-remove-runner"
                 (with-extensions (list guile-json-4 guile-gnutls)
-                  (with-imported-modules '((r0man guix github-api)
-                                           (r0man guix services github-actions-vm-mint))
+                  (with-imported-modules '((r0man guix services github api)
+                                           (r0man guix services github actions api))
                     #~(begin
                       (use-modules (ice-9 match)
-                                   (r0man guix services github-actions-vm-mint))
+                                   (r0man guix services github actions api))
                       (setenv "GUILE_EXTENSIONS_PATH"
                               #$(file-append guile-gnutls
                                              "/lib/guile/3.0/extensions"))
@@ -160,11 +175,11 @@ as arguments.  Subcommands:
 GITHUB_API_BASE overrides the API base URL for testing."
   (program-file "github-actions-vm-workflow"
                 (with-extensions (list guile-json-4 guile-gnutls)
-                  (with-imported-modules '((r0man guix github-api)
-                                           (r0man guix services github-actions-vm-mint))
+                  (with-imported-modules '((r0man guix services github api)
+                                           (r0man guix services github actions api))
                     #~(begin
                       (use-modules (ice-9 match)
-                                   (r0man guix services github-actions-vm-mint))
+                                   (r0man guix services github actions api))
                       (setenv "GUILE_EXTENSIONS_PATH"
                               #$(file-append guile-gnutls
                                              "/lib/guile/3.0/extensions"))
@@ -821,3 +836,5 @@ minted on the host from a personal access token and never cross into
 the VM.  The VM appears in GitHub as an ordinary runner with the
 configured labels, so @code{runs-on: [self-hosted, docker]} routes
 jobs to it unmodified.")))
+
+;;; vm.scm ends here

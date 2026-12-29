@@ -1,4 +1,4 @@
-;;; github-token.scm --- Consume a GitHub token file from git and gh
+;;; token.scm --- Consume a GitHub token file from git and gh
 ;;; Copyright © 2026 Roman Scherer <roman@burningswell.com>
 ;;;
 ;;; This file is part of the r0man Guix channel.
@@ -39,7 +39,7 @@
 ;;;
 ;;; Code:
 
-(define-module (r0man guix services github-token)
+(define-module (r0man guix services github token)
   #:use-module (guix gexp)
   #:use-module (guix packages)
   #:use-module (ice-9 match)
@@ -240,4 +240,4 @@ is required"))
    "[push]\n"
    "\tautoSetupRemote = true\n"))
 
-;;; github-token.scm ends here
+;;; token.scm ends here

@@ -7,7 +7,7 @@
 ;;; derivation only succeeds when all assertions pass.  Inspect the
 ;;; log of a failing test with:
 ;;;
-;;;   guix build --log-file $(guix build -e '(@ (tests r0man guix services github-actions-system) %test-github-actions-runner)')
+;;;   guix build --log-file $(guix build -e '(@ (tests r0man guix services github actions system) %test-github-actions-runner)')
 ;;;
 ;;; The VM boots the kernel directly (-kernel) on both x86_64 and
 ;;; aarch64: the bootloader is a placeholder (u-boot-bootloader carries
@@ -17,7 +17,7 @@
 ;;; architecture.  The runner service is configured without
 ;;; registration credentials, so the test never reaches the network.
 
-(define-module (tests r0man guix services github-actions-system)
+(define-module (tests r0man guix services github actions system)
   #:use-module (gnu bootloader)
   #:use-module (gnu bootloader u-boot)
   #:use-module (gnu services)
@@ -28,7 +28,7 @@
   #:use-module (gnu tests)
   #:use-module (guix gexp)
   #:use-module (guix utils)
-  #:use-module (r0man guix services github-actions)
+  #:use-module (r0man guix services github actions)
   #:use-module (srfi srfi-64)
   #:export (%test-github-actions-runner))
 

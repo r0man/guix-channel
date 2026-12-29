@@ -18,9 +18,9 @@
 ;;; As with the (gnu tests ...) modules, the files define `system-test'
 ;;; objects; build and inspect a failing test with:
 ;;;
-;;;   guix build --log-file $(guix build -e '(@ (tests r0man guix services github-actions-vm-system) %test-github-actions-runner-vm-guest)')
+;;;   guix build --log-file $(guix build -e '(@ (tests r0man guix services github actions vm-system) %test-github-actions-runner-vm-guest)')
 
-(define-module (tests r0man guix services github-actions-vm-system)
+(define-module (tests r0man guix services github actions vm-system)
   #:use-module (gnu bootloader)
   #:use-module (gnu bootloader u-boot)
   #:use-module (gnu services)
@@ -31,8 +31,8 @@
   #:use-module (gnu tests)
   #:use-module (guix gexp)
   #:use-module (guix utils)
-  #:use-module (r0man guix services github-actions)
-  #:use-module (r0man guix services github-actions-vm)
+  #:use-module (r0man guix services github actions)
+  #:use-module (r0man guix services github actions vm)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-64)
   #:export (%test-github-actions-runner-vm-guest
@@ -234,7 +234,7 @@ programs of the credential lifecycle, and assert their contents."
           (test-assert "mint program mints and stores tokens"
             ;; GITHUB_API_BASE, which points the program at a mock
             ;; server, is read by (r0man guix services
-            ;; github-actions-vm-mint), not by the program itself.
+            ;; github actions api), not by the program itself.
             (string-contains (read-file #$mint)
                              "mint-and-store-registration-token"))
 

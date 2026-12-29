@@ -15,7 +15,7 @@
 # The boot script is built with:
 #
 #   guix time-machine -C .guix/channels.scm -- build --no-grafts -L modules \
-#     -e '(begin (use-modules (r0man guix services github-actions-vm))
+#     -e '(begin (use-modules (r0man guix services github actions vm))
 #                (github-actions-runner-vm-boot-script
 #                 (github-actions-runner-vm-configuration) #:index 1))'
 
@@ -41,7 +41,7 @@ if [ -z "$SCRIPT" ]; then
     PROFILE=$(guix time-machine -C "$ROOT/.guix/channels.scm")
     SCRIPT=$("$PROFILE/bin/guix" build --no-grafts \
              -L "$ROOT/modules" \
-             -e "(begin (use-modules (r0man guix services github-actions-vm))\
+             -e "(begin (use-modules (r0man guix services github actions vm))\
                         (github-actions-runner-vm-boot-script\
                          (github-actions-runner-vm-configuration\
                           (state-directory \"$STATE_DIR\")\

@@ -2,7 +2,7 @@
 ;;; service types: expansion of the `instances' field, the per-instance
 ;;; Shepherd service names, work directories and log files, the checks on
 ;;; the service value, and the accounts shared by instances.  Nothing is
-;;; built or booted; the VM test in github-actions-system.scm covers the
+;;; built or booted; the VM test in actions/system.scm covers the
 ;;; running system.
 
 (define-module (test-r0man-guix-services-github-actions)
@@ -10,20 +10,20 @@
   #:use-module (gnu services shepherd)
   #:use-module (gnu system accounts)
   #:use-module (guix diagnostics)
-  #:use-module (r0man guix services github-actions)
-  #:use-module (r0man guix home services github-actions)
+  #:use-module (r0man guix services github actions)
+  #:use-module (r0man guix home services github)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-34)
   #:use-module (srfi srfi-64))
 
 ;; The extension procedures are private; reach them directly.
 (define runner-accounts
-  (@@ (r0man guix services github-actions) github-actions-runner-accounts))
+  (@@ (r0man guix services github actions) github-actions-runner-accounts))
 (define runner-shepherd-services
-  (@@ (r0man guix services github-actions)
+  (@@ (r0man guix services github actions)
       github-actions-runner-shepherd-services))
 (define home-runner-shepherd-services
-  (@@ (r0man guix home services github-actions)
+  (@@ (r0man guix home services github)
       home-github-actions-runner-shepherd-services))
 
 (define (error-message thunk)

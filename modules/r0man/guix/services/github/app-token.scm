@@ -1,4 +1,4 @@
-;;; github-app-token.scm --- Mint GitHub App installation tokens periodically
+;;; app-token.scm --- Mint GitHub App installation tokens periodically
 ;;; Copyright © 2026 Roman Scherer <roman@burningswell.com>
 ;;;
 ;;; This file is part of the r0man Guix channel.
@@ -23,7 +23,7 @@
 ;;; own Unix user.  The consumer never sees the App's private key: a
 ;;; dedicated `github-app-token' system account reads the key, mints a token
 ;;; narrowed to explicit repositories and permissions (see
-;;; (r0man guix github-app)), and writes it into a per-record directory that
+;;; (r0man guix services github app)), and writes it into a per-record directory that
 ;;; only the consumer's group can read:
 ;;;
 ;;;   /run/github-app-token/<name>/token             the token, 0640
@@ -42,7 +42,7 @@
 ;;;
 ;;; Code:
 
-(define-module (r0man guix services github-app-token)
+(define-module (r0man guix services github app-token)
   #:use-module (gnu packages admin)
   #:use-module (gnu packages guile)
   #:use-module (gnu packages tls)
@@ -55,7 +55,7 @@
   #:use-module (guix i18n)
   #:use-module (guix records)
   #:use-module (ice-9 match)
-  #:use-module ((r0man guix github-api)
+  #:use-module ((r0man guix services github api)
                 #:select (%github-app-forbidden-permissions
                           github-permission-name))
   #:use-module (srfi srfi-1)
@@ -294,10 +294,10 @@ tries once and exits 1 on failure."
      ;; extension path has to be set by hand.
      (with-extensions (list guile-json-4 guile-gnutls)
        (with-imported-modules '((guix base64)
-                                (r0man guix github-api)
-                                (r0man guix github-app))
+                                (r0man guix services github api)
+                                (r0man guix services github app))
          #~(begin
-             (use-modules (r0man guix github-app))
+             (use-modules (r0man guix services github app))
 
              (define (log fmt . args)
                (apply format (current-error-port)
@@ -516,4 +516,4 @@ only by the record's reader group.  A boot-time one-shot,
 @code{github-app-token-@var{name}}, mints the first token, and the timer
 @code{github-app-token-@var{name}-refresh} re-mints before it expires.")))
 
-;;; github-app-token.scm ends here
+;;; app-token.scm ends here

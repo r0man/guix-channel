@@ -1,10 +1,10 @@
-;;; Unit tests for (r0man guix services github-token).  The credential
+;;; Unit tests for (r0man guix services github token).  The credential
 ;;; helper is run for real: its approximate S-expression is executed by a
 ;;; `guile' subprocess with the request on its standard input.
 
 (define-module (test-r0man-guix-services-github-token)
   #:use-module (guix gexp)
-  #:use-module (r0man guix services github-token)
+  #:use-module (r0man guix services github token)
   #:use-module (ice-9 popen)
   #:use-module (ice-9 textual-ports)
   #:use-module (srfi srfi-1)

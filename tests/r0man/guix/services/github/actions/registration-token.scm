@@ -4,7 +4,7 @@
 ;;; runner account, and the minting itself (against a mock GitHub API
 ;;; served on loopback) are exercised for real.
 
-(define-module (test-r0man-guix-services-github-actions-token-mint)
+(define-module (test-r0man-guix-services-github-actions-registration-token)
   #:use-module (gnu packages bash)
   #:use-module (guix derivations)
   #:use-module (guix gexp)
@@ -12,7 +12,7 @@
   #:use-module (guix store)
   #:use-module ((guix build syscalls) #:select (mkdtemp!))
   #:use-module ((guix build utils) #:select (delete-file-recursively))
-  #:use-module (r0man guix services github-actions)
+  #:use-module (r0man guix services github actions registration-token)
   #:use-module (ice-9 textual-ports)
   #:use-module (ice-9 threads)               ; call-with-new-thread
   #:use-module (web client)

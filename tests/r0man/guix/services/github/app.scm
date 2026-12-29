@@ -1,8 +1,8 @@
-;;; Unit tests for (r0man guix github-app): the RS256 JWT, installation
+;;; Unit tests for (r0man guix services github app): the RS256 JWT, installation
 ;;; token narrowing, the REST calls against a stubbed `%http-request', and
 ;;; the token storage.
 
-(define-module (test-r0man-guix-github-app)
+(define-module (test-r0man-guix-services-github-app)
   #:use-module ((gnutls) #:hide (base64-encode base64-decode))
   #:use-module ((guix base64) #:select (base64-decode base64url-alphabet))
   #:use-module ((guix build syscalls) #:select (mkdtemp!))
@@ -12,7 +12,7 @@
   #:use-module (ice-9 match)
   #:use-module (ice-9 textual-ports)
   #:use-module (json)
-  #:use-module (r0man guix github-app)
+  #:use-module (r0man guix services github app)
   #:use-module (rnrs bytevectors)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-11)

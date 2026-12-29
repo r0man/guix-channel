@@ -68,13 +68,13 @@ build () {
 }
 
 echo "building the store programs and the boot script..."
-MINT_PROGRAM=$(build '(begin (use-modules (r0man guix services github-actions-vm))
+MINT_PROGRAM=$(build '(begin (use-modules (r0man guix services github actions vm))
                               (github-actions-runner-vm-mint-program))')
-REMOVE_PROGRAM=$(build '(begin (use-modules (r0man guix services github-actions-vm))
+REMOVE_PROGRAM=$(build '(begin (use-modules (r0man guix services github actions vm))
                                 (github-actions-vm-remove-runner-program))')
-WORKFLOW_PROGRAM=$(build '(begin (use-modules (r0man guix services github-actions-vm))
+WORKFLOW_PROGRAM=$(build '(begin (use-modules (r0man guix services github actions vm))
                                  (github-actions-vm-workflow-program))')
-BOOT_SCRIPT=$(build "(begin (use-modules (r0man guix services github-actions-vm))
+BOOT_SCRIPT=$(build "(begin (use-modules (r0man guix services github actions vm))
                              (github-actions-runner-vm-boot-script
                               (github-actions-runner-vm-configuration
                                (url \"$GITHUB_REPO_URL\")

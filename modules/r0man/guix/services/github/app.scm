@@ -1,4 +1,4 @@
-;;; github-app.scm --- Mint GitHub App installation tokens
+;;; app.scm --- Mint GitHub App installation tokens
 ;;; Copyright © 2026 Roman Scherer <roman@burningswell.com>
 ;;;
 ;;; This file is part of the r0man Guix channel.
@@ -37,14 +37,14 @@
 ;;;
 ;;; Code:
 
-(define-module (r0man guix github-app)
+(define-module (r0man guix services github app)
   #:use-module ((gnutls) #:hide (base64-encode base64-decode))
   #:use-module ((guix base64) #:select (base64-encode base64url-alphabet))
   #:use-module ((ice-9 binary-ports) #:select (get-bytevector-all))
   #:use-module (ice-9 match)
   #:use-module (ice-9 textual-ports)
   #:use-module (json)
-  #:use-module (r0man guix github-api)
+  #:use-module (r0man guix services github api)
   #:use-module (rnrs bytevectors)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-11)
@@ -352,4 +352,4 @@ the replaced token is revoked after the new one is stored.  Return 'minted or
                                "yes" "no")))
             'minted)))))
 
-;;; github-app.scm ends here
+;;; app.scm ends here

@@ -2908,13 +2908,13 @@ Guix itself ships no git configuration service (only gitolite's), so the file
 is the configuration: =github-git-config=, any =plain-file= or
 =mixed-text-file=, or an absolute file name.
 
-All three live in =(r0man guix services github-token)=, which works from both
+All three live in =(r0man guix services github token)=, which works from both
 system and Home configurations.  The worked examples are
 =examples/gascity/github-app.scm= and =examples/gascity/github-machine-user.scm=.
 
 ** GitHub App
 
-=github-app-token-service-type= (=(r0man guix services github-app-token)=)
+=github-app-token-service-type= (=(r0man guix services github app-token)=)
 keeps an installation token on disk:
 
 #+begin_src scheme

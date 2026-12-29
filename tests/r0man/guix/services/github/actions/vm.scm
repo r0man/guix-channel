@@ -1,5 +1,5 @@
 ;;; Unit tests for the VM-backed GitHub Actions runner service: the
-;;; token minting machinery ((r0man guix services github-actions-vm))
+;;; token minting machinery ((r0man guix services github actions vm))
 ;;; is exercised against a stubbed-out HTTP layer (no sockets needed),
 ;;; and the ephemeral start script variants are lowered to the store
 ;;; and checked.
@@ -13,8 +13,9 @@
   #:use-module (guix store)
   #:use-module ((guix build syscalls) #:select (mkdtemp!))
   #:use-module ((guix build utils) #:select (delete-file-recursively))
-  #:use-module (r0man guix services github-actions)
-  #:use-module (r0man guix services github-actions-vm)
+  #:use-module (r0man guix services github actions)
+  #:use-module (r0man guix services github actions api)
+  #:use-module (r0man guix services github actions vm)
   #:use-module (ice-9 match)
   #:use-module (ice-9 textual-ports)
   #:use-module (srfi srfi-11)
