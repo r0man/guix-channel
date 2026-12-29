@@ -145,11 +145,13 @@ UNIT_TESTS = \
   tests/r0man/guix/services/gascity/records/operations.scm \
   tests/r0man/guix/services/gascity/records/services.scm \
   tests/r0man/guix/services/github/actions.scm \
+  tests/r0man/guix/services/github/actions/api.scm \
   tests/r0man/guix/services/github/actions/registration-token.scm \
   tests/r0man/guix/services/github/actions/runner-script.scm \
   tests/r0man/guix/services/github/actions/vm.scm \
   tests/r0man/guix/services/github/app.scm \
   tests/r0man/guix/services/github/app-token.scm \
+  tests/r0man/guix/services/github/home.scm \
   tests/r0man/guix/services/github/token.scm \
   tests/r0man/guix/services/smoke.scm \
   tests/r0man/guix/toml.scm \
@@ -199,6 +201,7 @@ EXTRA_DIST =					\
   tests/r0man/guix/services/gascity/stop-home.scm	\
   tests/r0man/guix/services/gascity/system-support.scm	\
   tests/r0man/guix/services/gascity/test-support.scm	\
+  tests/r0man/guix/services/github/test-support.scm	\
   tests/r0man/guix/toml/support.scm			\
   scripts/gascity/demo-lib.sh			\
   scripts/gascity/home-container			\

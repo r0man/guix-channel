@@ -1,5 +1,5 @@
 ;;; Unit tests for the multi-instance support of the github-actions-runner
-;;; service types: expansion of the `instances' field, the per-instance
+;;; service type: expansion of the `instances' field, the per-instance
 ;;; Shepherd service names, work directories and log files, the checks on
 ;;; the service value, and the accounts shared by instances.  Nothing is
 ;;; built or booted; the VM test in actions/system.scm covers the
@@ -11,7 +11,7 @@
   #:use-module (gnu system accounts)
   #:use-module (guix diagnostics)
   #:use-module (r0man guix services github actions)
-  #:use-module (r0man guix home services github)
+  #:use-module (tests r0man guix services github test-support)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-34)
   #:use-module (srfi srfi-64))
@@ -22,10 +22,6 @@
 (define runner-shepherd-services
   (@@ (r0man guix services github actions)
       github-actions-runner-shepherd-services))
-(define home-runner-shepherd-services
-  (@@ (r0man guix home services github)
-      home-github-actions-runner-shepherd-services))
-
 (define (error-message thunk)
   "Call THUNK and return the text of the formatted message it raises, or
 #f if it returns normally."
@@ -35,20 +31,6 @@
     (thunk)
     #f))
 
-(define (runner . fields)
-  ;; Shorthand for a configuration pointed at a repository.
-  (apply (lambda* (#:key (id #f) (instances 1) (name #f) (work-dir #f)
-                   (log-file #f) (user "github-actions-runner")
-                   (group "github-actions-runner")
-                   (supplementary-groups '()))
-           (github-actions-runner-configuration
-            (id id) (instances instances) (name name)
-            (work-dir work-dir) (log-file log-file)
-            (user user) (group group)
-            (supplementary-groups supplementary-groups)
-            (url "https://github.com/example/example")))
-         fields))
-
 (test-begin "github-actions-runner-instances")
 
 (test-equal "the default value is one instance without id"
@@ -56,13 +38,6 @@
   (map github-actions-runner-provision
        (github-actions-runner-configurations
         (service-type-default-value github-actions-runner-service-type))))
-
-(test-equal "the home default value is one instance without id"
-  '(github-actions-runner)
-  (map github-actions-runner-provision
-       (github-actions-runner-configurations
-        (service-type-default-value
-         home-github-actions-runner-service-type))))
 
 (test-equal "instances expand to suffixed ids"
   '("bs-1" "bs-2" "bs-3")
@@ -238,30 +213,3 @@
           (runner-accounts (list (runner #:user "root" #:group "root")))))
 
 (test-end "github-actions-runner-system-service")
-
-
-(test-begin "github-actions-runner-home-service")
-
-(test-equal "one home shepherd service per instance"
-  '((github-actions-runner) (github-actions-runner-a))
-  (map shepherd-service-provision
-       (home-runner-shepherd-services
-        (list (runner) (runner #:id "a")))))
-
-(test-equal "home log files live under XDG_STATE_HOME and derive from the id"
-  '("/state/github-actions-runner.log"
-    "/state/github-actions-runner-a.log"
-    "/tmp/runner.log")
-  (let ((state-home (getenv "XDG_STATE_HOME")))
-    (dynamic-wind
-      (lambda () (setenv "XDG_STATE_HOME" "/state"))
-      (lambda ()
-        (map home-github-actions-runner-log-file
-             (list (runner) (runner #:id "a")
-                   (runner #:id "b" #:log-file "/tmp/runner.log"))))
-      (lambda ()
-        (if state-home
-            (setenv "XDG_STATE_HOME" state-home)
-            (unsetenv "XDG_STATE_HOME"))))))
-
-(test-end "github-actions-runner-home-service")

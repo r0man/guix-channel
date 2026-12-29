@@ -6,25 +6,11 @@
 
 (define-module (test-r0man-guix-services-github-actions-runner-script)
   #:use-module (gnu packages bash)
-  #:use-module (guix derivations)
   #:use-module (guix gexp)
-  #:use-module (guix monads)
-  #:use-module (guix store)
-  #:use-module ((guix build syscalls) #:select (mkdtemp!))
-  #:use-module ((guix build utils) #:select (delete-file-recursively))
   #:use-module (r0man guix services github actions)
   #:use-module (ice-9 textual-ports)
+  #:use-module (tests r0man guix services github test-support)
   #:use-module (srfi srfi-64))
-
-(define %store (open-connection))
-
-(define (build obj)
-  "Lower OBJ to the store, build it, and return its output path."
-  (run-with-store %store
-    (mlet %store-monad ((drv (lower-object obj)))
-      (mbegin %store-monad
-        (built-derivations (list drv))
-        (return (derivation->output-path drv))))))
 
 ;; A stand-in for the actions-runner package: the two launchers the
 ;; start script invokes, replaced by scripts that record their command
@@ -59,17 +45,6 @@ exit \"${FAKE_RUN_STATUS:-0}\"
 ")))))
 
 (define %bash (build bash-minimal))
-
-(define (read-file file)
-  (call-with-input-file file get-string-all))
-
-(define (call-with-work-dir proc)
-  "Call PROC with a fresh, empty temporary directory, deleted on exit."
-  (let ((work-dir (mkdtemp! "/tmp/github-actions-runner-test-XXXXXX")))
-    (dynamic-wind
-      (const #t)
-      (lambda () (proc work-dir))
-      (lambda () (delete-file-recursively work-dir)))))
 
 (define (build-script work-dir . kwargs)
   "Build a start script for the work directory WORK-DIR and return its

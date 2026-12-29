@@ -6,12 +6,7 @@
 
 (define-module (test-r0man-guix-services-github-actions-registration-token)
   #:use-module (gnu packages bash)
-  #:use-module (guix derivations)
   #:use-module (guix gexp)
-  #:use-module (guix monads)
-  #:use-module (guix store)
-  #:use-module ((guix build syscalls) #:select (mkdtemp!))
-  #:use-module ((guix build utils) #:select (delete-file-recursively))
   #:use-module (r0man guix services github actions registration-token)
   #:use-module (ice-9 textual-ports)
   #:use-module (ice-9 threads)               ; call-with-new-thread
@@ -20,17 +15,8 @@
   #:use-module (web response)
   #:use-module (web server)
   #:use-module (web uri)                     ; request-uri/uri-path
+  #:use-module (tests r0man guix services github test-support)
   #:use-module (srfi srfi-64))
-
-(define %store (open-connection))
-
-(define (build obj)
-  "Lower OBJ to the store, build it, and return its output path."
-  (run-with-store %store
-    (mlet %store-monad ((drv (lower-object obj)))
-      (mbegin %store-monad
-        (built-derivations (list drv))
-        (return (derivation->output-path drv))))))
 
 (define %bash (build bash-minimal))
 
@@ -43,14 +29,6 @@ running the test."
   "The group name the chown in the mint script can target: the group
 running the test."
   (group:name (getgrgid (getgid))))
-
-(define (call-with-work-dir proc)
-  "Call PROC with a fresh, empty temporary directory, deleted on exit."
-  (let ((work-dir (mkdtemp! "/tmp/github-actions-runner-mint-XXXXXX")))
-    (dynamic-wind
-      (const #t)
-      (lambda () (proc work-dir))
-      (lambda () (delete-file-recursively work-dir)))))
 
 (define* (build-mint-script work-dir url pat-file
                             #:key (runner-dirs (list work-dir)))
@@ -84,9 +62,6 @@ if the program exited with zero."
                                        work-dir "/output.log\" 2>&1")
                         script script)))
       (lambda () (setenv "PATH" parent-path)))))
-
-(define (read-file file)
-  (call-with-input-file file get-string-all))
 
 (define (free-port)
   "Return a TCP port that is free right now on the loopback interface."

@@ -5,8 +5,6 @@
 (define-module (test-r0man-guix-services-github-app)
   #:use-module ((gnutls) #:hide (base64-encode base64-decode))
   #:use-module ((guix base64) #:select (base64-decode base64url-alphabet))
-  #:use-module ((guix build syscalls) #:select (mkdtemp!))
-  #:use-module ((guix build utils) #:select (delete-file-recursively))
   #:use-module (ice-9 exceptions)
   #:use-module (ice-9 ftw)
   #:use-module (ice-9 match)
@@ -14,6 +12,7 @@
   #:use-module (json)
   #:use-module (r0man guix services github app)
   #:use-module (rnrs bytevectors)
+  #:use-module (tests r0man guix services github test-support)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-11)
   #:use-module (srfi srfi-13)
@@ -21,14 +20,6 @@
   #:use-module (srfi srfi-64)
   #:use-module (web response)
   #:use-module (web uri))
-
-(define (call-with-work-dir proc)
-  "Call PROC with a fresh, empty temporary directory, deleted on exit."
-  (let ((work-dir (mkdtemp! "/tmp/github-app-test-XXXXXX")))
-    (dynamic-wind
-      (const #t)
-      (lambda () (proc work-dir))
-      (lambda () (delete-file-recursively work-dir)))))
 
 (define %x509-key
   (generate-x509-private-key pk-algorithm/rsa 2048 '()))
