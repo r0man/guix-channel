@@ -1,0 +1,816 @@
+#!/bin/sh
+# Smoke tests for the Gas City services in containers and VMs.
+#
+# Usage: scripts/gascity/container-smoke-test [MODE]
+#
+#   home         examples/gascity/home.scm in `guix home container': the
+#                generated files, `gc config show --validate', and a running
+#                supervisor with its socket and city registry.
+#   parity       tests/r0man/guix/services/gascity/parity-home.scm in
+#                `guix home container': genesis with a read-only git config,
+#                installed files and links, and rig initialization without
+#                `gc rig add'.
+#   system       tests/r0man/guix/services/gascity/container.scm, the
+#                machine-wide service, booted as a system container or, where
+#                the host cannot map a uid range (non-root), as a QEMU VM.
+#   split        examples/gascity/home-split.scm in `guix home container': a
+#                city whose infrastructure classes live in a SQLite store,
+#                which `gc storage status' must report converged.
+#   stop         tests/r0man/guix/services/gascity/stop-home.scm in `guix
+#                home container': `herd stop' stops the city's agent session,
+#                its tmux server and Dolt, without SIGKILL.
+#   stop-preserve  the same with `preserve-sessions-on-stop?': the session
+#                survives `herd stop', the next supervisor adopts it, and
+#                `herd stop-all' stops it.
+#   all          home, parity, split, system, stop and stop-preserve
+#                (the default).
+#   demo-home    scripts/gascity/home-container, driven through its login
+#                shell.
+#   demo-vm      scripts/gascity/system-container --vm, driven through its
+#                serial console.
+#   demos        demo-home, then demo-vm.
+#
+# The demo modes share none of the host's agent state.  Prints PASS or FAIL
+# and exits non-zero on failure.
+
+set -eu
+
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+root=$(CDPATH= cd -- "$script_dir/../.." && pwd)
+
+. "$script_dir/demo-lib.sh"
+
+usage() {
+    echo "usage: $0 [home|parity|split|system|stop|stop-preserve|all|demo-home|demo-vm|demos]" >&2
+}
+
+# The check programs run in the container's login shell, which has no grep.
+home_check_body() {
+    cat <<'CHECK'
+set -eu
+
+state="$HOME/.local/state"
+city="$state/gascity/swarm"
+gc_home="$HOME/.gc"
+fail() {
+    printf 'FAIL: %s\n' "$1" >&2
+    exit 1
+}
+
+echo "state directory:      $state/gascity"
+echo "city directory:       $city"
+echo "GC_HOME:              $gc_home"
+
+[ -d "$state/gascity" ] || fail "$state/gascity was not created"
+[ -f "$city/city.toml" ] || fail "$city/city.toml is missing"
+[ -f "$city/pack.toml" ] || fail "$city/pack.toml is missing"
+[ -f "$gc_home/supervisor.toml" ] || fail "$gc_home/supervisor.toml is missing"
+
+city_toml=$(cat "$city/city.toml")
+supervisor_toml=$(cat "$gc_home/supervisor.toml")
+
+case "$city_toml" in
+    *"[workspace]"*)        ;;
+    *) fail "city.toml has no [workspace] table" ;;
+esac
+# The workspace name belongs in .gc/site.toml, not city.toml.
+case "$city_toml" in
+    *'name = "swarm"'*) fail "city.toml carries the workspace name" ;;
+esac
+[ -f "$city/.gc/site.toml" ] || fail "$city/.gc/site.toml is missing"
+case "$(cat "$city/.gc/site.toml")" in
+    *'workspace_name = "swarm"'*) ;;
+    *) fail ".gc/site.toml has no workspace name" ;;
+esac
+case "$city_toml" in
+    *"[providers.claude]"*) ;;
+    *) fail "city.toml has no [providers.claude] table" ;;
+esac
+case "$city_toml" in
+    *"[daemon]"*)           ;;
+    *) fail "city.toml has no [daemon] table" ;;
+esac
+
+case "$supervisor_toml" in
+    *"[supervisor]"*)       ;;
+    *) fail "supervisor.toml has no [supervisor] table" ;;
+esac
+
+if command -v gc >/dev/null 2>&1; then
+    ( cd "$city" && gc config show --validate ) \
+        || fail "gc config show --validate failed in $city"
+    echo "gc config show --validate: OK"
+else
+    echo "SKIP: gc is not available in the container"
+fi
+
+i=0
+running=no
+while [ "$i" -lt 120 ]; do
+    status=$(herd status home-gascity-supervisor 2>&1 || true)
+    case "$status" in
+        *running*|*started*) running=yes; break ;;
+    esac
+    sleep 1
+    i=$((i + 1))
+done
+
+if [ "$running" != yes ]; then
+    echo "$status"
+    echo "----- $state/gascity/supervisor-provision.log -----"
+    cat "$state/gascity/supervisor-provision.log" 2>/dev/null || true
+    fail "home-gascity-supervisor did not reach Started"
+fi
+
+# Shepherd reports the service running before gc listens; wait until gc,
+# which finds the socket itself, sees the supervisor.
+i=0
+supervisor=
+while [ "$i" -lt 60 ]; do
+    supervisor=$(GC_HOME="$gc_home" gc supervisor status 2>&1) && break
+    supervisor=
+    sleep 1
+    i=$((i + 1))
+done
+if [ -z "$supervisor" ]; then
+    echo "----- $state/gascity/supervisor.log (tail) -----"
+    tail -n 40 "$state/gascity/supervisor.log" 2>/dev/null || true
+    fail "gc supervisor status does not see the supervisor"
+fi
+[ -f "$gc_home/cities.toml" ] || fail "$gc_home/cities.toml is missing"
+echo "home-gascity-supervisor: Started ($supervisor)"
+
+echo "PASS: home"
+CHECK
+}
+
+parity_check_body() {
+    cat <<'CHECK'
+set -eu
+
+state="$HOME/.local/state"
+city="$state/gascity/parity"
+rig="$state/rig"
+fail() {
+    printf 'FAIL: %s\n' "$1" >&2
+    echo "----- $state/gascity/supervisor-provision.log -----" >&2
+    cat "$state/gascity/supervisor-provision.log" >&2 2>/dev/null || true
+    echo "----- $state/gascity/supervisor.log (tail) -----" >&2
+    tail -n 40 "$state/gascity/supervisor.log" >&2 2>/dev/null || true
+    exit 1
+}
+
+# A directory source installs into the city root, 0644, and the manifest.
+[ -f "$city/formulas/parity-check.toml" ] \
+    || fail "the directory source's formula is missing"
+[ -f "$city/prompts/parity.md" ] || fail "the directory source's prompt is missing"
+[ "$(stat -c %a "$city/prompts/parity.md")" = 644 ] \
+    || fail "the installed prompt is not 0644"
+case "$(cat "$city/.gc/gascity-files.manifest")" in
+    *formulas/parity-check.toml*prompts/parity.md*) ;;
+    *) fail "the city manifest does not list the installed files" ;;
+esac
+echo "files: directory source installed"
+
+# An agent of the pack record: its agent.toml is generated next to the prompt
+# the directory source ships, and pack.toml has no [[agent]] table.
+[ -f "$city/agents/reviewer/prompt.template.md" ] \
+    || fail "the agent's prompt is missing"
+[ -f "$city/agents/reviewer/agent.toml" ] \
+    || fail "agents/reviewer/agent.toml was not generated"
+[ "$(cat "$city/agents/reviewer/agent.toml")" = 'dir = "app"
+provider = "claude"' ] \
+    || fail "agents/reviewer/agent.toml is not the agent record: $(cat "$city/agents/reviewer/agent.toml")"
+case "$(cat "$city/pack.toml")" in
+    *"[[agent]]"*) fail "pack.toml still has an [[agent]] table" ;;
+esac
+case "$(cat "$city/.gc/gascity-files.manifest")" in
+    *agents/reviewer/agent.toml*) ;;
+    *) fail "the city manifest does not list the generated agent.toml" ;;
+esac
+echo "agents: agents/reviewer/agent.toml generated"
+
+# A rig file, a rig symbolic link, and the site binding of the rig path.
+[ -f "$rig/README.md" ] || fail "the rig file is missing"
+[ "$(readlink "$rig/.gc/scripts/parity.md")" = "$city/prompts/parity.md" ] \
+    || fail "the rig symbolic link is missing or wrong"
+case "$(cat "$city/.gc/site.toml")" in
+    *"$rig"*) ;;
+    *) fail ".gc/site.toml does not bind the rig path" ;;
+esac
+echo "rig-files: file and symbolic link installed"
+
+# The supervisor starts only after a successful genesis.
+i=0
+running=no
+while [ "$i" -lt 180 ]; do
+    status=$(herd status home-gascity-supervisor 2>&1 || true)
+    case "$status" in
+        *running*|*started*) running=yes; break ;;
+    esac
+    sleep 1
+    i=$((i + 1))
+done
+[ "$running" = yes ] || fail "home-gascity-supervisor did not reach Started"
+echo "genesis with a read-only git-config: OK"
+
+i=0
+while [ ! -e "$rig/.beads/metadata.json" ] && [ "$i" -lt 180 ]; do
+    sleep 1
+    i=$((i + 1))
+done
+[ -e "$rig/.beads/metadata.json" ] \
+    || fail "the controller did not initialize the rig's beads store"
+echo "rig beads store: initialized"
+
+# gc writes `beads.role' into the global git config unless it is declared.
+# The container's store is writable, so check that the supervisor's
+# GIT_CONFIG_GLOBAL is still exactly what Guix generated.
+git_config=
+for p in /proc/[0-9]*; do
+    case "$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)" in
+        *"supervisor run"*)
+            for kv in $(tr '\0' '\n' < "$p/environ"); do
+                case "$kv" in
+                    GIT_CONFIG_GLOBAL=*) git_config=${kv#GIT_CONFIG_GLOBAL=} ;;
+                esac
+            done ;;
+    esac
+done
+[ -n "$git_config" ] || fail "the supervisor runs without GIT_CONFIG_GLOBAL"
+lines=0
+first=
+while IFS= read -r line; do
+    [ -n "$first" ] || first=$line
+    lines=$((lines + 1))
+done < "$git_config"
+[ "$first" = "[beads]" ] && [ "$lines" = 4 ] \
+    || fail "gc wrote into the read-only git config $git_config: $(cat "$git_config")"
+echo "beads.role: declared, never written"
+
+# What the activation and provision run against a live city.
+export GC_HOME="$HOME/.gc"
+gc import check --city "$city" || fail "gc import check failed"
+echo "gc import check: OK"
+
+# gc finds the agent in its directory and renders its prompt.
+case "$(gc prime --strict app/reviewer --city "$city" 2>&1)" in
+    *"# Parity Reviewer"*) ;;
+    *) fail "gc prime app/reviewer does not render the agent's prompt: $(gc prime --strict app/reviewer --city "$city" 2>&1)" ;;
+esac
+echo "gc prime app/reviewer: OK"
+i=0
+until gc reload --soft --async "$city"; do
+    [ "$i" -lt 120 ] \
+        || fail "gc reload --soft --async failed against the running controller"
+    sleep 1
+    i=$((i + 1))
+done
+echo "gc reload --soft: OK"
+
+echo "PASS: parity"
+CHECK
+}
+
+split_check_body() {
+    cat <<'CHECK'
+set -eu
+
+state="$HOME/.local/state"
+city="$state/gascity/split"
+fail() {
+    printf 'FAIL: %s\n' "$1" >&2
+    echo "----- $state/gascity/supervisor-provision.log -----" >&2
+    cat "$state/gascity/supervisor-provision.log" >&2 2>/dev/null || true
+    echo "----- $state/gascity/supervisor.log (tail) -----" >&2
+    tail -n 40 "$state/gascity/supervisor.log" >&2 2>/dev/null || true
+    exit 1
+}
+
+case "$(cat "$city/city.toml")" in
+    *'[storage.classes]'*'graph = "infra"'*'[storage.bindings.infra]'*'provider = "sqlite-beads"'*) ;;
+    *) fail "city.toml does not declare the split" ;;
+esac
+echo "city.toml: [storage] splits the infrastructure classes onto infra"
+
+i=0
+running=no
+while [ "$i" -lt 180 ]; do
+    case "$(herd status home-gascity-supervisor 2>&1 || true)" in
+        *"It is running since"*|*"It is started"*) running=yes; break ;;
+    esac
+    sleep 1
+    i=$((i + 1))
+done
+[ "$running" = yes ] || fail "home-gascity-supervisor did not reach Started"
+
+export GC_HOME="$HOME/.gc"
+
+# The controller creates the binding on the city's first start.
+i=0
+status=
+while [ "$i" -lt 180 ]; do
+    if status=$(cd "$city" && gc storage status 2>&1); then
+        case "$status" in
+            *"converged: yes"*) break ;;
+        esac
+    fi
+    sleep 1
+    i=$((i + 1))
+done
+echo "$status"
+case "$status" in
+    *"converged: yes"*) ;;
+    *) fail "gc storage status does not report the binding converged" ;;
+esac
+case "$status" in
+    *"source: 0 infrastructure bead(s) retained in the work store"*) ;;
+    *) fail "the work store holds infrastructure beads" ;;
+esac
+[ -f "$city/.gc/store/graph/beads.sqlite" ] \
+    || fail "the binding's SQLite store is missing"
+[ -f "$city/.gc/store/infra.migrated" ] \
+    || fail "the binding has no convergence marker"
+echo "binding infra: created and serving"
+
+# On a split city gc runs `gc bd' only through a bd whose build info it
+# trusts.
+( cd "$city" && gc bd create "split check" && gc bd list ) \
+    || fail "gc bd refuses the bd on PATH"
+while IFS= read -r line; do
+    case "$line" in
+        *"refused on this split city"*) fail "gc refused bd: $line" ;;
+    esac
+done < "$state/gascity/supervisor.log"
+echo "gc bd: served"
+
+echo "PASS: split"
+CHECK
+}
+
+# stop_check_body PRESERVE: the check of stop-home.scm; PRESERVE is 0 or 1.
+stop_check_body() {
+    printf 'preserve=%s\n' "$1"
+    cat <<'CHECK'
+set -eu
+
+# gc's bead shim is `#!/bin/sh'.
+PATH="$PATH:/bin"
+export PATH
+
+state="$HOME/.local/state"
+city="$state/gascity/stopper"
+service=home-gascity-supervisor
+shepherd_log="$state/shepherd/shepherd.log"
+fail() {
+    printf 'FAIL: %s\n' "$1" >&2
+    echo "----- $state/gascity/supervisor-provision.log (tail) -----" >&2
+    tail -n 20 "$state/gascity/supervisor-provision.log" >&2 2>/dev/null || true
+    echo "----- $state/gascity/supervisor.log (tail) -----" >&2
+    tail -n 60 "$state/gascity/supervisor.log" >&2 2>/dev/null || true
+    echo "----- $shepherd_log (tail) -----" >&2
+    tail -n 30 "$shepherd_log" >&2 2>/dev/null || true
+    echo "----- processes -----" >&2
+    for p in /proc/[0-9]*; do
+        c=$(tr '\0' ' ' 2>/dev/null < "$p/cmdline") || continue
+        [ -n "$c" ] && echo "${p#/proc/} $c" >&2
+    done
+    exit 1
+}
+
+# `guix home container' mounts /dev/pts with ptmxmode=000, so tmux cannot
+# allocate a PTY.  The container user owns the node and can chmod it.
+[ -e /dev/pts/ptmx ] && chmod 666 /dev/pts/ptmx 2>/dev/null || true
+
+# pids PATTERN: the PIDs whose command line matches the case PATTERN.
+pids() {
+    for p in /proc/[0-9]*; do
+        c=$(tr '\0' ' ' 2>/dev/null < "$p/cmdline") || continue
+        # Skip the shell running this check, whose command line holds the
+        # patterns too (stop_check_marker).
+        case "$c" in
+            *stop_check_marker*) ;;
+            $1) echo "${p#/proc/}" ;;
+        esac
+    done
+}
+
+# The PIDs on one line.  The core pack's agents use the city's provider too,
+# so there can be several sleeps.
+tmux_servers() { echo $(pids 'tmux *start-server*'); }
+dolt_servers() { echo $(pids '*dolt sql-server*'); }
+sleepers() { echo $(pids '/*/bin/sleep 100000 '); }
+
+wait_running() {
+    i=0
+    while [ "$i" -lt 240 ]; do
+        case "$(herd status "$service" 2>&1 || true)" in
+            *"It is running since"*|*"It is started"*) return 0 ;;
+        esac
+        sleep 1
+        i=$((i + 1))
+    done
+    fail "$service did not reach running"
+}
+
+# wait_for_agent: wait until the agent's sleep runs in a tmux server and gc
+# has finished starting it (the same sleep for 20s); print its PID.
+wait_for_agent() {
+    i=0
+    while [ "$i" -lt 240 ]; do
+        agent=$(sleepers)
+        if [ -n "$agent" ] && [ -n "$(tmux_servers)" ]; then
+            sleep 20
+            if [ "$(sleepers)" = "$agent" ]; then
+                echo "$agent"
+                return 0
+            fi
+        fi
+        sleep 1
+        i=$((i + 1))
+    done
+    fail "the agent session did not start"
+}
+
+alive() { [ -n "$1" ] && kill -0 $1 2>/dev/null; }
+
+wait_running
+agent=$(wait_for_agent)
+servers=$(tmux_servers)
+dolts=$(dolt_servers)
+[ -n "$servers" ] || fail "no tmux server runs the agent"
+[ -n "$dolts" ] || fail "no Dolt server runs"
+echo "agent session: sleep $agent, tmux $servers, dolt $dolts"
+
+# log_count PATTERN: the number of lines of the Shepherd log matching PATTERN.
+log_count() {
+    n=0
+    if [ -f "$shepherd_log" ]; then
+        while IFS= read -r line; do
+            case "$line" in $1) n=$((n + 1)) ;; esac
+        done < "$shepherd_log"
+    fi
+    echo "$n"
+}
+grace_messages() { log_count '*Grace period*'; }
+# The output of `gc supervisor stop --wait', which Shepherd logs as "[gc] ...".
+socket_stops() { log_count '*] Supervisor stopped.'; }
+
+grace_before=$(grace_messages)
+socket_before=$(socket_stops)
+start=$(date +%s)
+herd stop "$service" || fail "herd stop failed"
+echo "herd stop took $(( $(date +%s) - start ))s"
+case "$(herd status "$service" 2>&1 || true)" in
+    *"It is stopped"*) ;;
+    *) fail "$service is not stopped after herd stop" ;;
+esac
+[ "$(grace_messages)" = "$grace_before" ] \
+    || fail "Shepherd sent SIGKILL: $(tail -n 5 "$shepherd_log")"
+echo "no SIGKILL after the grace period"
+[ -z "$(pids '*gc supervisor run*')" ] || fail "gc supervisor run survived"
+
+if [ "$preserve" = 0 ]; then
+    [ "$(socket_stops)" -gt "$socket_before" ] \
+        || fail "herd stop did not stop the supervisor with gc supervisor stop"
+    echo "herd stop: gc supervisor stop --wait stopped the supervisor"
+    # Give the processes gc signalled a moment to be reaped.
+    sleep 2
+    [ -z "$(sleepers)" ] || fail "the agents' sleep $(sleepers) survived herd stop"
+    [ -z "$(tmux_servers)" ] || fail "a tmux server survived herd stop"
+    [ -z "$(dolt_servers)" ] || fail "Dolt survived herd stop"
+    echo "herd stop: no agent, tmux server or Dolt left"
+    echo "PASS: stop"
+    exit 0
+fi
+
+[ "$(socket_stops)" = "$socket_before" ] \
+    || fail "herd stop ran gc supervisor stop although sessions are preserved"
+alive "$agent" || fail "the agent's sleep $agent did not survive herd stop"
+alive "$servers" || fail "the tmux server $servers did not survive herd stop"
+echo "herd stop: the session survived"
+
+herd start "$service" || fail "herd start failed"
+wait_running
+# Let the new controller reconcile its sessions a few times.
+sleep 45
+alive "$agent" || fail "the new supervisor replaced the agent's sleep $agent"
+[ "$(sleepers)" = "$agent" ] \
+    || fail "the agents' sleeps changed after herd start: $(sleepers)"
+echo "herd start: the new supervisor adopted the session (sleep $agent)"
+
+grace_before=$(grace_messages)
+socket_before=$(socket_stops)
+herd stop-all "$service" || fail "herd stop-all failed"
+case "$(herd status "$service" 2>&1 || true)" in
+    *"It is stopped"*) ;;
+    *) fail "$service is not stopped after herd stop-all" ;;
+esac
+[ "$(grace_messages)" = "$grace_before" ] \
+    || fail "Shepherd sent SIGKILL on stop-all: $(tail -n 5 "$shepherd_log")"
+[ "$(socket_stops)" -gt "$socket_before" ] \
+    || fail "herd stop-all did not stop the supervisor with gc supervisor stop"
+sleep 2
+[ -z "$(sleepers)" ] || fail "the agents' sleep $(sleepers) survived herd stop-all"
+[ -z "$(tmux_servers)" ] || fail "a tmux server survived herd stop-all"
+[ -z "$(dolt_servers)" ] || fail "Dolt survived herd stop-all"
+echo "herd stop-all: no agent, tmux server or Dolt left"
+echo "PASS: stop-preserve"
+CHECK
+}
+
+run_stop() {
+    preserve=$1
+    file="$root/tests/r0man/guix/services/gascity/stop-home.scm"
+    check=$(stop_check_body "$preserve")
+
+    echo "building and running the stop Home container (preserve=$preserve)..."
+    GASCITY_SMOKE_PRESERVE=$preserve \
+        guix home container -L "$root/modules" "$(container_bin_expose)" \
+        "$file" -- "$check"
+}
+
+run_split() {
+    file="$root/examples/gascity/home-split.scm"
+    check=$(split_check_body)
+
+    echo "building and running the split-city Home container..."
+    guix home container -L "$root/modules" "$(container_bin_expose)" \
+        "$file" -- "$check"
+}
+
+run_parity() {
+    file="$root/tests/r0man/guix/services/gascity/parity-home.scm"
+    check=$(parity_check_body)
+
+    echo "building and running the parity Home container..."
+    guix home container -L "$root/modules" "$(container_bin_expose)" \
+        "$file" -- "$check"
+}
+
+run_home() {
+    # GASCITY_SMOKE_HOME_FILE runs another home configuration (with the city
+    # `swarm') through the same checks, e.g. one using the stable gc.
+    file="${GASCITY_SMOKE_HOME_FILE:-$root/examples/gascity/home.scm}"
+    [ -f "$file" ] || {
+        echo "FAIL: $file not found" >&2
+        exit 1
+    }
+
+    check=$(home_check_body)
+
+    echo "building and running the Home container ($file)..."
+    # container_bin_expose gives the container the /bin gc's `#!/bin/sh'
+    # bead shim needs.
+    guix home container -L "$root/modules" "$(container_bin_expose)" \
+        "$file" -- "$check"
+}
+
+image_pid=
+
+# Signal a process and all its descendants; QEMU runs in its own session.
+signal_tree() {
+    sig=$1
+    p=$2
+    for c in $(ps -o pid= --ppid "$p" 2>/dev/null); do
+        signal_tree "$sig" "$c"
+    done
+    kill "$sig" "-$p" 2>/dev/null || kill "$sig" "$p" 2>/dev/null || true
+}
+
+stop_image() {
+    [ -n "$image_pid" ] || return 0
+    signal_tree -TERM "$image_pid"
+    sleep 5
+    signal_tree -KILL "$image_pid"
+    wait "$image_pid" 2>/dev/null || true
+    image_pid=
+}
+
+# run_system_image LOG MODE LAUNCHER [ARG...]: run LAUNCHER in the
+# background until the test OS writes $shared/done (at most 900s), then stop
+# it and set $system_result.  MODE "tty" runs it under a pseudo-terminal,
+# which QEMU's -nographic serial console needs.
+run_system_image() {
+    system_log=$1
+    mode=$2
+    launcher=$3
+    shift 3
+    system_result=
+
+    if [ "$mode" = tty ] && command -v script >/dev/null 2>&1; then
+        cmd=$launcher
+        for a in "$@"; do
+            cmd="$cmd $a"
+        done
+        setsid script -qec "$cmd" "$system_log" &
+    else
+        "$launcher" "$@" >"$system_log" 2>&1 &
+    fi
+    image_pid=$!
+
+    deadline=$(( $(date +%s) + 900 ))
+    while [ ! -f "$shared/done" ]; do
+        if ! kill -0 "$image_pid" 2>/dev/null \
+                || [ "$(date +%s)" -ge "$deadline" ]; then
+            break
+        fi
+        sleep 1
+    done
+
+    stop_image
+
+    if [ -f "$shared/result" ]; then
+        system_result=$(cat "$shared/result")
+    fi
+}
+
+# Print the verdict; on failure keep the log, show it and exit.
+report_system_result() {
+    case "$system_result" in
+        PASS:*)
+            echo "$system_result"
+            return
+            ;;
+        '')
+            echo "FAIL: the system image wrote no result (timed out or exited early)" >&2
+            ;;
+        *)
+            echo "$system_result" >&2
+            ;;
+    esac
+    trap - EXIT INT TERM
+    echo "log preserved at $system_log" >&2
+    echo "----- /shared/progress.log -----" >&2
+    cat "$shared/progress.log" >&2 2>/dev/null || true
+    echo "----- system log (tail) -----" >&2
+    tail -n 100 "$system_log" >&2 || true
+    exit 1
+}
+
+run_system() {
+    file="$root/tests/r0man/guix/services/gascity/${1:-container.scm}"
+    [ -f "$file" ] || {
+        echo "FAIL: $file not found" >&2
+        exit 1
+    }
+
+    # The test OS writes its verdict into /shared, shared with the host.
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/gascity-system-smoke.XXXXXX")
+    trap 'stop_image; rm -rf "$tmp"' EXIT INT TERM
+    shared="$tmp/shared"
+    mkdir -p "$shared"
+
+    # A system container maps a 65536-uid range, which only root may do;
+    # otherwise, or if it does not boot, a VM runs the same OS instead.
+    if [ "$(id -u)" -eq 0 ]; then
+        echo "building the system container ($file)..."
+        if guix system container -L "$root/modules" -r "$tmp/container" \
+                --share="$shared=/shared" "$file"; then
+            echo "booting the container..."
+            run_system_image "$tmp/container.log" plain "$tmp/container"
+            if [ -f "$shared/done" ]; then
+                report_system_result
+                return
+            fi
+            echo "the container did not boot; falling back to 'guix system vm'" >&2
+        else
+            echo "the container could not be built; falling back to 'guix system vm'" >&2
+        fi
+    fi
+
+    rm -f "$shared/done" "$shared/result" "$shared/result.tmp" \
+          "$shared/progress.log"
+    echo "building the system VM (guix system vm --no-graphic)..."
+    guix system vm -L "$root/modules" -r "$tmp/vm" \
+         --no-graphic --share="$shared=/shared" "$file"
+    echo "booting the VM..."
+    # shellcheck disable=SC2046
+    run_system_image "$tmp/vm.log" tty "$tmp/vm" $(vm_qemu_args)
+    report_system_result
+}
+
+# Type commands into the Home demo's login shell.
+run_demo_home() {
+    echo "running scripts/gascity/home-container with a typed command..."
+    marker="DEMO-SHELL-OK-$$"
+    out=$(cat <<TYPED | GASCITY_DEMO_NO_SHARE=1 "$root/scripts/gascity/home-container" 2>&1 || true
+gc status >/dev/null 2>&1 && echo $marker-STATUS
+shopt -oq posix && echo DEMO-SHELL-IS-POSIX
+cd ~/my-project && echo $marker-PREFIX-\$(bd config get issue_prefix 2>/dev/null)
+gc sling my-project/claude "demo smoke bead $marker" >/dev/null 2>&1 && echo $marker-SLING
+bd list 2>/dev/null | grep -q "demo smoke bead $marker" && echo $marker-BEAD
+exit
+TYPED
+)
+    fail_demo() {
+        printf '%s\n' "$out" | tail -n 30
+        echo "FAIL: demo-home: $1" >&2
+        exit 1
+    }
+    case "$out" in *DEMO-SHELL-IS-POSIX*) fail_demo "the login shell runs in POSIX mode" ;; esac
+    case "$out" in *"$marker-STATUS"*) ;; *) fail_demo "the login shell did not run 'gc status'" ;; esac
+    case "$out" in *"$marker-PREFIX-mp"*) ;; *) fail_demo "the rig has no bead prefix (issue_prefix)" ;; esac
+    case "$out" in *"$marker-SLING"*) ;; *) fail_demo "gc sling my-project/claude failed" ;; esac
+    case "$out" in *"$marker-BEAD"*) ;; *) fail_demo "the sling created no bead in the rig" ;; esac
+    echo "PASS: demo-home"
+}
+
+# Log in on the system demo VM's serial console and run the banner's
+# commands.
+run_demo_vm() {
+    echo "running scripts/gascity/system-container --vm with typed commands..."
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/gascity-demo-vm-smoke.XXXXXX")
+    marker="DEMO-SHELL-OK-$$"
+    mkfifo "$tmp/in"
+    # QEMU's serial console needs a terminal; `script' provides one.
+    command -v script >/dev/null 2>&1 || {
+        echo "FAIL: demo-vm needs script(1) from util-linux" >&2
+        exit 1
+    }
+    GASCITY_DEMO_NO_SHARE=1 \
+        script -qfec "'$root/scripts/gascity/system-container' --vm" /dev/null \
+        < "$tmp/in" > "$tmp/console.log" 2>&1 &
+    demo_pid=$!
+    exec 3> "$tmp/in"
+    trap 'kill "$demo_pid" 2>/dev/null || true; rm -rf "$tmp"' EXIT INT TERM
+
+    # Wait for the guest's "HOST login:" prompt.
+    at_login_prompt() {
+        sed -e 's/\x1b\[[?0-9;]*[A-Za-z]//g' -e 's/\r//g' \
+            "$tmp/console.log" 2>/dev/null \
+            | grep -q '^[A-Za-z0-9-]* login: *$'
+    }
+    waited=0
+    until at_login_prompt; do
+        if ! kill -0 "$demo_pid" 2>/dev/null || [ "$waited" -ge 1500 ]; then
+            tail -n 30 "$tmp/console.log" || true
+            echo "FAIL: demo-vm: the VM did not reach a login prompt" >&2
+            exit 1
+        fi
+        sleep 5
+        waited=$((waited + 5))
+    done
+    # The serial console drops the first character typed after it idles, so
+    # every burst starts with an empty line.
+    sleep 5
+    printf '\nroot\n' >&3
+    sleep 8
+    # The banner's commands; the supervisor may still be provisioning.
+    cat >&3 <<TYPED
+
+export GC_HOME=/var/lib/gascity/.gc
+cd /var/lib/gascity/bright-lights
+i=0; until gc status >/dev/null 2>&1 || [ \$i -ge 60 ]; do sleep 5; i=\$((i+1)); done
+gc status >/dev/null 2>&1 && echo $marker-STATUS
+test -x /run/current-system/profile/bin/bash && echo $marker-BASH
+i=0; until [ "\$(cd /var/lib/gascity/my-project && bd config get issue_prefix 2>/dev/null)" = mp ] || [ \$i -ge 60 ]; do sleep 2; i=\$((i+1)); done
+echo $marker-PREFIX-\$(cd /var/lib/gascity/my-project && bd config get issue_prefix 2>/dev/null)
+su gascity -s /bin/sh -c 'export GC_HOME=/var/lib/gascity/.gc; cd /var/lib/gascity/my-project && gc sling my-project/claude "demo smoke bead $marker" >/dev/null 2>&1 && echo $marker-SLING; bd list 2>/dev/null | grep -q "demo smoke bead $marker" && echo $marker-BEAD'
+echo $marker-END
+halt
+TYPED
+    # Strip control sequences and CRs so the match can be anchored and
+    # skip the echo of the typed command.
+    console_has() {
+        sed -e 's/\x1b\[[?0-9;]*[A-Za-z]//g' -e 's/\r//g' \
+            "$tmp/console.log" 2>/dev/null | grep -q "^$1"
+    }
+    waited=0
+    until console_has "$marker-END"; do
+        if ! kill -0 "$demo_pid" 2>/dev/null || [ "$waited" -ge 600 ]; then
+            tail -n 30 "$tmp/console.log" || true
+            echo "FAIL: demo-vm: the typed commands did not finish" >&2
+            exit 1
+        fi
+        sleep 5
+        waited=$((waited + 5))
+    done
+    for check in STATUS BASH PREFIX-mp SLING BEAD; do
+        console_has "$marker-$check" || {
+            grep "$marker" "$tmp/console.log" | tail -n 12 || true
+            echo "FAIL: demo-vm: missing $check (gc status / profile bash /" \
+                 "rig bead prefix / sling / bead)" >&2
+            exit 1
+        }
+    done
+    echo "PASS: demo-vm"
+}
+
+action=${1:-all}
+case "$action" in
+    demo-home) require_guix; run_demo_home ;;
+    demo-vm)   require_guix; run_demo_vm ;;
+    demos)     require_guix; run_demo_home; run_demo_vm ;;
+    home)   require_guix; run_home ;;
+    parity) require_guix; run_parity ;;
+    split)  require_guix; run_split ;;
+    system) require_guix; run_system ;;
+    stop)   require_guix; run_stop 0 ;;
+    stop-preserve)
+            require_guix; run_stop 1 ;;
+    all)    require_guix; run_home; run_parity; run_split; run_system
+            run_stop 0; run_stop 1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage; exit 2 ;;
+esac

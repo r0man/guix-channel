@@ -87,6 +87,17 @@ EOF
 sudo chmod 664 \
     /etc/systemd/system/gnu-store.mount \
     /etc/systemd/system/guix-daemon.service
+
+# The daemon of Guix 1.5.0 copies /etc/resolv.conf into the network sandbox
+# of fixed-output builds as is.  With systemd-resolved it is a symlink into
+# /run, which dangles there, so builders such as git-fetch/lfs cannot resolve
+# host names.  Make it a regular file.  Fixed in Guix commit 82f84f5e7fb;
+# remove this once the installed release has it.
+if [ -L /etc/resolv.conf ]; then
+    sudo cp --remove-destination "$(readlink -f /etc/resolv.conf)" \
+        /etc/resolv.conf
+fi
+
 sudo systemctl daemon-reload
 sudo systemctl enable gnu-store.mount guix-daemon.service
 # Mount the store read-only first: the privileged daemon then captures

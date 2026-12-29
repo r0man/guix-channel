@@ -1,0 +1,284 @@
+#+TITLE: Writing a TOML-configured Guix service
+#+OPTIONS: toc:2
+
+This channel has two modules for services whose program reads a TOML file:
+
+| Module | What it provides |
+|--------+------------------|
+| =(r0man guix toml)= | TOML values and nodes, and an emitter that turns a document into a gexp |
+| =(r0man guix toml configuration)= | serializers for =define-configuration= records, error context, the =extra-config= merge |
+
+The Gas City service (=(r0man guix services gascity)=) is built on them.  This
+document is for the author of the next one.
+
+* A complete small service
+
+A proxy with listeners, each with routes.  Nothing below is written by hand
+except the field declarations.
+
+#+begin_src scheme
+(define-module (my services proxy)
+  #:use-module (gnu services configuration)
+  #:use-module (guix gexp)
+  #:use-module (r0man guix toml)
+  #:use-module (r0man guix toml configuration))
+
+;; 1. The conventions of the service: the name that starts its error
+;;    messages, the keys that are not derived from the field name, and the
+;;    fields that name an element of an array of tables in an error.
+(define proxy-conventions
+  (toml-conventions
+   #:name "proxy"
+   #:keys '((routes . "route")
+            ((proxy-configuration . listeners) . "listener"))
+   #:identity-fields '(name path)))
+
+;; 2. The serializers `define-configuration' looks for under the prefix:
+;;    proxy-serialize-string, proxy-serialize-maybe-string, ...
+(define-toml-serializers proxy- proxy-conventions)
+
+;; 3. Field types of the service's own.
+(define-toml-enumeration proxy-action ("allow" "deny" "forward")
+  (prefix proxy-)
+  (conventions proxy-conventions))
+
+(define-toml-bounded-integer proxy-port 1 65535
+  (prefix proxy-)
+  (conventions proxy-conventions))
+
+;; 4. The records, innermost first.
+(define-configuration proxy-route-configuration
+  (path    required-string "The path prefix the route matches.")
+  (action  maybe-proxy-action "What to do with a request.")
+  (backend maybe-string-or-gexp "The backend a request is forwarded to.")
+  (prefix proxy-))
+
+(define-toml-record proxy-route-configuration
+  (prefix proxy-)
+  (conventions proxy-conventions))
+
+(define-configuration proxy-listener-configuration
+  (name   required-string "The name of the listener.")
+  (port   proxy-port "The port to listen on.")
+  (routes (list-of-proxy-route-configuration '()) "The routes, in order.")
+  (prefix proxy-))
+
+(define-toml-record proxy-listener-configuration
+  (prefix proxy-)
+  (conventions proxy-conventions))
+
+(define-configuration proxy-configuration
+  (name         required-string "The name of the proxy.")
+  (workers      (integer 4) "The number of workers.")
+  (debug?       (boolean #f) "Whether to log every request.")
+  (listeners    (list-of-proxy-listener-configuration '()) "The listeners.")
+  (extra-config (toml-extra-config '()) "TOML nodes for other keys.")
+  (prefix proxy-))
+
+(define-toml-record proxy-configuration
+  (prefix proxy-)
+  (conventions proxy-conventions))
+
+;; 5. The file.
+(define (proxy-configuration-file config)
+  (computed-file
+   "proxy.toml"
+   #~(call-with-output-file #$output
+       (lambda (port)
+         (display #$(toml-document->string
+                     (apply toml-document
+                            (proxy-configuration->toml config)))
+                  port)))))
+#+end_src
+
+#+begin_src scheme
+(proxy-configuration
+ (name "edge")
+ (listeners
+  (list (proxy-listener-configuration
+         (name "web")
+         (port 443)
+         (routes (list (proxy-route-configuration
+                        (path "/")
+                        (action "forward")
+                        (backend (file-append app "/run/app.sock")))))))))
+#+end_src
+
+#+begin_src toml
+name = "edge"
+workers = 4
+debug = false
+
+[[listener]]
+name = "web"
+port = 443
+
+[[listener.route]]
+path = "/"
+action = "forward"
+backend = "/gnu/store/…-app/run/app.sock"
+#+end_src
+
+The same service, with its tests, is in
+=tests/r0man/guix/toml/configuration.scm=.
+
+* Values and nodes
+
+=(r0man guix toml)= is usable on its own.  A document is a list of nodes; a
+node holds values.
+
+| Constructor | TOML |
+|-------------+------|
+| =(toml-field KEY VALUE)= | =KEY = VALUE= |
+| =(toml-table KEY NODE ...)= | =[KEY]=, then the nodes |
+| =(toml-array-of-tables KEY ELEMENT ...)= | one =[[KEY]]= per element, a list of nodes |
+| =(toml-document NODE ...)= | the whole file |
+
+A key is a string or a symbol.  Within a table the fields come first, then
+the tables, then the arrays of tables, so the order of the nodes you pass
+does not have to follow TOML's rules.
+
+| Value | TOML |
+|-------+------|
+| string | a basic string, escaped |
+| =#t=, =#f= | =true=, =false= |
+| exact integer | an integer; it must fit in 64 bits |
+| inexact real | a float; =(inf)= is =inf=, =(nan)= is =nan= |
+| gexp, file-like object | a string known when the file is built, escaped then |
+| =(toml-raw STRING-OR-GEXP)= | the text as it is: for a gexp that produces a number or a boolean |
+| =(toml-array VALUE ...)= | =[a, b]= |
+| =(toml-inline-table (KEY . VALUE) ...)= | ={ a = 1 }= |
+| =(toml-offset-date-time X)= | =1979-05-27T07:32:00Z= |
+| =(toml-local-date-time X)= | =1979-05-27T07:32:00= |
+| =(toml-local-date X)= | =1979-05-27= |
+| =(toml-local-time X)= | =07:32:00= |
+| SRFI-19 date or time | an offset date-time |
+
+The date and time constructors take an SRFI-19 date, or a string in the
+RFC 3339 form of that kind, which is checked.
+
+=toml-document->string= returns a gexp that lowers to the text.  Put it in a
+=computed-file=, a =mixed-text-file= or an activation gexp.
+
+Nodes and values are checked when they are built, and the emitter refuses
+what would not be TOML: a key used twice in a table (by two fields, two
+tables, or a field and a table).  Errors are =formatted-message= conditions,
+so =guix system reconfigure= prints them like any configuration error.
+
+Not provided, because they change the spelling of a file and not its
+meaning: comments, literal and multi-line strings, hexadecimal, octal and
+binary integers, dotted keys.
+
+* Field types
+
+=define-configuration= names the predicate of a field type =TYPE= =TYPE?= and,
+with =(prefix foo-)=, its serializer =foo-serialize-TYPE=.  The predicates
+below are exported by =(r0man guix toml configuration)=;
+=define-toml-serializers= defines the serializers for your prefix.
+
+| Type | Value | Emits |
+|------+-------+-------|
+| =string= | string | a string |
+| =required-string= | string that is not blank | a string |
+| =required-string-or-gexp= | the same, or a gexp or file-like object | a string |
+| =maybe-string= | string | a string, or nothing |
+| =maybe-string-or-gexp= | string, gexp or file-like object | a string, or nothing |
+| =boolean=, =maybe-boolean= | boolean | =true= or =false= |
+| =integer=, =maybe-integer= | exact integer | an integer |
+| =real=, =maybe-real= | real number; an exact one is converted | a float |
+| =maybe-list-of-strings= | list of strings; the empty list is emitted | an array |
+| =maybe-list-of-strings-or-gexps= | list of strings, gexps and file-like objects | an array |
+| =maybe-list-of-string-lists= | list of lists of strings | an array of arrays |
+| =maybe-string-map= | alist of strings to strings or gexps | an inline table |
+| =toml-extra-config= | list of TOML nodes | see [[*The escape hatch]] |
+
+A =maybe-= field without a default is unset and emits nothing.  The symbol
+='unset= is accepted for an unset value too; test with =toml-unset?=.
+
+=define-toml-record STEM= makes a configuration usable as a field of another,
+and defines =STEM->toml=:
+
+| Type | Value | Emits |
+|------+-------+-------|
+| =STEM=, =maybe-STEM= | a record | a =[key]= table |
+| =list-of-STEM=, =maybe-list-of-STEM= | list of records | a =[[key]]= array of tables |
+| =alist-of-STEM=, =maybe-alist-of-STEM= | alist of names to records | =[key.NAME]= tables |
+
+An unset value, an empty list and a record whose fields are all unset emit
+nothing.  =define-toml-record= takes three more options:
+
+- =(validate PROC)= :: PROC is called with the record before it is
+  serialized, for the rules that span several fields.  It raises a
+  =formatted-message= that starts with the name of the service.
+- =(serializer PROC)= :: for a record that is serialized by hand; =STEM->toml=
+  is then not defined and PROC is used in its place.
+- =(export? #t)= :: export everything the form defines, and =STEM-fields=,
+  which a module that holds STEM records in its own configurations needs.
+
+A record must be defined before the configuration that holds it:
+=define-configuration= looks the serializer up when the outer record is
+defined.
+
+For one field, =(serializer PROC)= in the field declaration replaces the
+serializer of the type; PROC takes the field name and the value and returns
+a list of nodes.  =toml-empty-serializer= (=foo-empty-serializer=) is for a
+field that owns no key.
+
+* Keys
+
+The key of a field is its name with every =-= turned into =_= and a trailing
+=?= dropped: =max-size= is =max_size=, =enabled?= is =enabled=.  The =#:keys=
+of the conventions list the exceptions, as an alist of the field to the key.
+An entry =((RECORD . FIELD) . KEY)= applies to one record only.
+
+=(toml-configuration-keys 'STEM STEM-fields)= returns the keys of a record,
+which is what a generated reference needs.
+
+* Errors
+
+A value of the wrong type is refused by =define-configuration= when the
+record is built, with Guix's message and the location of the value:
+
+#+begin_example
+proxy.scm:12:9: error: invalid value "443" for field 'port'
+#+end_example
+
+What a predicate cannot say well is checked when the record is serialized,
+and the message says where in the configuration the value is:
+
+#+begin_example
+proxy: listener[1] 'web': route[0] '/x': proxy-route-configuration: field
+'action' must be one of "allow", "deny", "forward", got "drop"
+#+end_example
+
+The path is built by the serializers of nested records.  To add a segment
+yourself, call =toml-call-with-context LABEL THUNK=.  An element of an array
+of tables is named by its index and by the first of the conventions'
+=#:identity-fields= that holds a string.
+
+* The escape hatch
+
+A field of type =toml-extra-config= holds TOML nodes the user writes for the
+keys the records do not model.  =STEM->toml= layers them over the generated
+nodes: a field replaces the generated field of the same key, a table is
+merged with the generated table, and anything else replaces the node of the
+same key.
+
+#+begin_src scheme
+(proxy-configuration
+ (name "edge")
+ (extra-config
+  (list (toml-field 'workers 16)
+        (toml-table 'limits (toml-field 'requests 100)))))
+#+end_src
+
+=toml-merge-extra-config NODES EXTRA= does the merge, for a service that
+needs to do it at another point.
+
+* Documentation
+
+Each field declaration has a docstring.  The =STEM-fields= list keeps it,
+with the name and the type of the field (=configuration-field-name=,
+=configuration-field-type=, =configuration-field-documentation=), and
+=toml-configuration-keys= gives the keys, so a reference can be generated.
+=build-aux/update-gascity-field-reference.scm= does that for Gas City.
