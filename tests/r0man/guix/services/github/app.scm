@@ -1,378 +1,236 @@
-;;; Unit tests for (r0man guix services github app): the RS256 JWT, installation
-;;; token narrowing, the REST calls against a stubbed `%http-request', and
-;;; the token storage.
+;;; Unit tests for (r0man guix services github app): validation, the
+;;; account and activation, and the Shepherd services.
 
 (define-module (test-r0man-guix-services-github-app)
-  #:use-module ((gnutls) #:hide (base64-encode base64-decode))
-  #:use-module ((guix base64) #:select (base64-decode base64url-alphabet))
-  #:use-module (ice-9 exceptions)
-  #:use-module (ice-9 ftw)
-  #:use-module (ice-9 match)
-  #:use-module (ice-9 textual-ports)
-  #:use-module (json)
+  #:use-module (gnu services)
+  #:use-module (gnu services shepherd)
+  #:use-module (gnu system accounts)
+  #:use-module (guix gexp)
   #:use-module (r0man guix services github app)
-  #:use-module (rnrs bytevectors)
-  #:use-module (tests r0man guix services github test-support)
   #:use-module (srfi srfi-1)
-  #:use-module (srfi srfi-11)
   #:use-module (srfi srfi-13)
   #:use-module (srfi srfi-34)
-  #:use-module (srfi srfi-64)
-  #:use-module (web response)
-  #:use-module (web uri))
+  #:use-module (srfi srfi-64))
 
-(define %x509-key
-  (generate-x509-private-key pk-algorithm/rsa 2048 '()))
+(define %config
+  (github-app-token-configuration
+   (name "gascity")
+   (client-id "Iv23liTEST")
+   (installation-id 12345678)
+   (private-key-file "/run/secrets/gascity-app.pem")
+   (reader-group "gascity")
+   (repositories '("guix-channel"))
+   (permissions '((contents . "write") (pull_requests . "write")
+                  (checks . "read") (statuses . "read") (actions . "read")))
+   (shepherd-requirement '(sops-secret-gascity-app-pem))))
 
-(define %private-key
-  (x509-private-key->private-key %x509-key (list privkey/import-copy)))
-
-(define (write-key-file directory)
-  "Write the test key as a PEM file in DIRECTORY and return its name."
-  (let ((file (string-append directory "/app.pem")))
-    (call-with-output-file file
-      (lambda (port)
-        (put-string port
-                    (utf8->string
-                     (export-x509-private-key %x509-key
-                                              x509-certificate-format/pem)))))
-    file))
-
-(define (base64url-decode string)
-  "Decode the unpadded base64url STRING."
-  (let ((padding (modulo (- 4 (modulo (string-length string) 4)) 4)))
-    (base64-decode (string-append string (make-string padding #\=))
-                   base64url-alphabet)))
-
-(define (jwt-parts jwt)
-  (string-split jwt #\.))
-
-(define (jwt-json part)
-  (json-string->scm (utf8->string (base64url-decode part))))
-
-(define %permissions
-  '((contents . "write") (pull_requests . "write") (checks . "read")))
-
-(define (raises? thunk)
+(define (rejected? thunk)
   (guard (c (#t #t))
     (thunk)
     #f))
 
-(define (stub-http routes)
-  "Return a stand-in for `http-request' answering from ROUTES, a list of
-(METHOD PATH CODE BODY) entries, and recording each request as (METHOD PATH
-HEADERS BODY) in the returned box (a list in a one-element vector)."
-  (let ((calls (vector '())))
-    (values
-     (lambda* (uri #:key method headers body #:allow-other-keys)
-       (let ((path (uri-path uri)))
-         (vector-set! calls 0
-                      (append (vector-ref calls 0)
-                              (list (list method path headers body))))
-         (match (find (match-lambda
-                        ((m p _ _) (and (eq? m method) (string=? p path))))
-                      routes)
-           ((_ _ code response-body)
-            (values (build-response #:code code) response-body))
-           (#f
-            (values (build-response #:code 404) "{}")))))
-     calls)))
+(define (source gexp)
+  "Return the approximate source of GEXP as a string, for inspection."
+  (format #f "~s" (gexp->approximate-sexp gexp)))
 
-(test-begin "github-app")
+(test-begin "github-app-token")
 
 
 ;;;
-;;; JWT.
+;;; Validation.
 ;;;
 
-(test-group "JWT"
-  (define now 1700000000)
-  (define jwt (github-app-jwt %private-key "Iv23liTEST" #:now now))
+(test-group "validation"
+  (test-assert "the example record is valid"
+    (github-app-token-validate (list %config)))
 
-  (test-equal "three dot-separated parts"
-    3 (length (jwt-parts jwt)))
+  (test-assert "a repository instead of an installation id is valid"
+    (github-app-token-validate
+     (list (github-app-token-configuration
+            (inherit %config)
+            (installation-id #f)
+            (repository "r0man/guix-channel")))))
 
-  (test-equal "the header announces RS256"
-    '("RS256" "JWT")
-    (let ((header (jwt-json (first (jwt-parts jwt)))))
-      (list (assoc-ref header "alg") (assoc-ref header "typ"))))
+  (test-assert "both installation-id and repository are rejected"
+    (rejected?
+     (lambda ()
+       (github-app-token-validate
+        (list (github-app-token-configuration
+               (inherit %config) (repository "r0man/guix-channel")))))))
 
-  (test-assert "iss is the client ID as a JSON string, iat is backdated"
-    (let ((payload (jwt-json (second (jwt-parts jwt)))))
-      (and (equal? "Iv23liTEST" (assoc-ref payload "iss"))
-           (= (- now 60) (assoc-ref payload "iat"))
-           (= (+ now 480) (assoc-ref payload "exp")))))
-
-  (test-assert "the lifetime stays within GitHub's 10-minute maximum"
-    (let ((payload (jwt-json (second (jwt-parts jwt)))))
-      (<= (- (assoc-ref payload "exp") (assoc-ref payload "iat")) 600)))
-
-  (test-assert "no base64url padding or non-URL characters"
-    (string-every (lambda (c)
-                    (or (char-alphabetic? c) (char-numeric? c)
-                        (memv c '(#\- #\_ #\.))))
-                  jwt))
-
-  (test-assert "the signature verifies with the public key"
-    (match (jwt-parts jwt)
-      ((header payload signature)
-       (begin
-         (public-key-verify-data
-          (private-key->public-key %private-key '())
-          sign-algorithm/rsa-sha256
-          (string->utf8 (string-append header "." payload))
-          (base64url-decode signature))
-         #t))))
-
-  (test-assert "a tampered payload does not verify"
-    (match (jwt-parts jwt)
-      ((header payload signature)
-       (raises?
-        (lambda ()
-          (public-key-verify-data
-           (private-key->public-key %private-key '())
-           sign-algorithm/rsa-sha256
-           (string->utf8 (string-append header "." payload "x"))
-           (base64url-decode signature)))))))
-
-  (test-assert "a PEM key file round-trips through read-github-app-private-key"
-    (call-with-work-dir
-     (lambda (directory)
-       (let* ((key (read-github-app-private-key (write-key-file directory)))
-              (jwt (github-app-jwt key "Iv23liTEST" #:now now)))
-         (match (jwt-parts jwt)
-           ((header payload signature)
-            (begin
-              (public-key-verify-data
-               (private-key->public-key %private-key '())
-               sign-algorithm/rsa-sha256
-               (string->utf8 (string-append header "." payload))
-               (base64url-decode signature))
-              #t))))))))
-
-
-;;;
-;;; Narrowing.
-;;;
-
-(test-group "narrowing"
-  (test-assert "repositories and permissions are accepted"
-    (github-app-validate-narrowing '("guix-channel") %permissions))
+  (test-assert "neither installation-id nor repository is rejected"
+    (rejected?
+     (lambda ()
+       (github-app-token-validate
+        (list (github-app-token-configuration
+               (inherit %config) (installation-id #f)))))))
 
   (test-assert "empty repositories are rejected"
-    (raises? (lambda () (github-app-validate-narrowing '() %permissions))))
+    (rejected?
+     (lambda ()
+       (github-app-token-validate
+        (list (github-app-token-configuration
+               (inherit %config) (repositories '())))))))
 
-  (test-assert "missing permissions are rejected"
-    (raises? (lambda () (github-app-validate-narrowing '("r") '()))))
+  (test-assert "empty permissions are rejected"
+    (rejected?
+     (lambda ()
+       (github-app-token-validate
+        (list (github-app-token-configuration
+               (inherit %config) (permissions '())))))))
 
   (for-each
    (lambda (permission)
-     (test-assert (format #f "~a is forbidden" permission)
-       (raises? (lambda ()
-                  (github-app-validate-narrowing '("r") (list permission))))))
+     (test-assert (format #f "~a is rejected" permission)
+       (rejected?
+        (lambda ()
+          (github-app-token-validate
+           (list (github-app-token-configuration
+                  (inherit %config)
+                  (permissions (list '(contents . "write") permission)))))))))
    '((workflows . "write") (administration . "read") (secrets . "read")
-     (environments . "write") (pages . "write") (actions . "write")
-     ("workflows" . "read")))
+     (actions . "write") (environments . "read") (pages . "write")))
 
-  (test-assert "actions: read is allowed"
-    (github-app-validate-narrowing '("r") '((actions . "read"))))
+  (test-assert "a root reader group is rejected"
+    (rejected?
+     (lambda ()
+       (github-app-token-validate
+        (list (github-app-token-configuration
+               (inherit %config) (reader-group "root")))))))
 
-  (test-assert "the mint refuses an un-narrowed request without calling GitHub"
-    (let-values (((stub calls) (stub-http '())))
-      (and (parameterize ((%http-request stub))
-             (raises? (lambda ()
-                        (mint-installation-token "jwt" 1
-                                                 #:repositories '()
-                                                 #:permissions %permissions))))
-           (null? (vector-ref calls 0))))))
+  (test-assert "a name with a slash is rejected"
+    (rejected?
+     (lambda ()
+       (github-app-token-validate
+        (list (github-app-token-configuration
+               (inherit %config) (name "../etc")))))))
 
-
-;;;
-;;; REST API.
-;;;
-
-(test-group "REST API"
-  (test-equal "the installation is looked up on the repository"
-    '(42 GET "/repos/r0man/guix-channel/installation")
-    (let-values (((stub calls)
-                  (stub-http '((GET "/repos/r0man/guix-channel/installation"
-                               200 "{\"id\": 42}")))))
-      (parameterize ((%http-request stub)
-                     (%github-api-base "https://api.example"))
-        (let ((id (github-app-installation-id "jwt" "r0man/guix-channel")))
-          (match (vector-ref calls 0)
-            (((method path _ _)) (list id method path)))))))
-
-  (test-assert "a failed lookup raises without the response body"
-    (let-values (((stub calls) (stub-http '())))
-      (parameterize ((%http-request stub))
-        (guard (c ((error? c)
-                   (not (any (lambda (irritant)
-                               (and (string? irritant)
-                                    (string-contains irritant "{}")))
-                             (exception-irritants c)))))
-          (github-app-installation-id "jwt" "r0man/guix-channel")
-          #f))))
-
-  (let-values (((stub calls)
-                (stub-http
-                 '((POST "/app/installations/42/access_tokens" 201
-                         "{\"token\": \"ghs_minted\", \"expires_at\": \"2026-10-08T12:00:00Z\"}")))))
-    (define result
-      (parameterize ((%http-request stub))
-        (call-with-values
-            (lambda ()
-              (mint-installation-token "the-jwt" 42
-                                       #:repositories '("guix-channel")
-                                       #:permissions %permissions))
-          list)))
-    (define request (car (vector-ref calls 0)))
-
-    (test-equal "the mint returns the token and its expiry"
-      '("ghs_minted" "2026-10-08T12:00:00Z")
-      result)
-
-    (test-assert "the request is authenticated with the JWT and versioned"
-      (match request
-        ((_ _ headers _)
-         (and (equal? '(bearer the-jwt) (assq-ref headers 'authorization))
-              (equal? "2022-11-28" (assq-ref headers 'x-github-api-version))
-              (assq-ref headers 'user-agent)))))
-
-    (test-equal "the body narrows repositories and permissions"
-      '(#("guix-channel") "write")
-      (match request
-        ((_ _ _ body)
-         (let ((json (json-string->scm body)))
-           (list (assoc-ref json "repositories")
-                 (assoc-ref (assoc-ref json "permissions") "contents"))))))))
+  (test-assert "duplicate names are rejected"
+    (rejected?
+     (lambda ()
+       (github-app-token-validate (list %config %config))))))
 
 
 ;;;
-;;; Storage.
+;;; Accounts and activation.
 ;;;
 
-(define %expires-at "2026-10-08T12:00:00Z")
-(define %expiry (parse-github-timestamp %expires-at))
+(test-group "accounts"
+  (define accounts (github-app-token-accounts (list %config)))
+  (define account (find user-account? accounts))
 
-(define (mint-routes token)
-  `((POST "/app/installations/42/access_tokens" 201
-          ,(string-append "{\"token\": \"" token
-                          "\", \"expires_at\": \"" %expires-at "\"}"))
-    (DELETE "/installation/token" 204 "")))
+  (test-equal "one system account and group"
+    '("github-app-token" "github-app-token")
+    (list (user-account-name account)
+          (user-group-name (find user-group? accounts))))
 
-(define* (store! directory key-file #:key now (token "ghs_new")
-                 (revoke-previous? #f))
-  "Run the mint-and-store procedure in DIRECTORY at time NOW against a stub
-minting TOKEN; return its result and the recorded calls."
-  (let-values (((stub calls) (stub-http (mint-routes token))))
-    (let ((result
-           (parameterize ((%http-request stub))
-             (mint-and-store-installation-token
-              #:private-key-file key-file
-              #:client-id "Iv23liTEST"
-              #:installation-id 42
-              #:token-directory directory
-              #:reader-group (getgid)
-              #:repositories '("guix-channel")
-              #:permissions %permissions
-              #:revoke-previous? revoke-previous?
-              #:now now))))
-      (values result (vector-ref calls 0)))))
+  (test-assert "the account cannot log in and has no home"
+    (and (user-account-system? account)
+         (string=? "/var/empty" (user-account-home-directory account))
+         (equal? '("/sbin/nologin")
+                 (file-append-suffix (user-account-shell account)))))
 
-(test-group "storage"
-  (test-equal "timestamps parse as UTC"
-    1759924800
-    (parse-github-timestamp "2025-10-08T12:00:00Z"))
+  (test-assert "the account is in no reader group"
+    (null? (user-account-supplementary-groups account)))
 
-  (test-equal "a garbage timestamp is #f"
-    #f
-    (parse-github-timestamp "soon"))
+  (test-equal "no records, no account"
+    '()
+    (github-app-token-accounts '())))
 
-  (test-equal "the fingerprint is a 12-digit hex prefix"
-    "ba7816bf8f01"
-    (token-fingerprint "abc"))
+(test-group "activation"
+  (define activation (source (github-app-token-activation (list %config))))
 
-  (test-assert "the first run mints and writes token and sidecar 0640"
-    (call-with-work-dir
-     (lambda (directory)
-       (let-values (((result calls)
-                     (store! directory (write-key-file directory)
-                             #:now (- %expiry 3600))))
-         (let ((token (string-append directory "/token"))
-               (sidecar (string-append directory "/token.expires_at")))
-           (and (eq? 'minted result)
-                (= 1 (length calls))
-                (equal? "ghs_new" (call-with-input-file token get-string-all))
-                (equal? (string-append %expires-at "\n")
-                        (call-with-input-file sidecar get-string-all))
-                (= #o640 (stat:perms (stat token)))
-                (= #o640 (stat:perms (stat sidecar)))
-                (= (getgid) (stat:gid (stat token)))
-                (equal? '("." ".." "app.pem" "token" "token.expires_at")
-                        (sort (scandir directory) string<?))))))))
+  (test-equal "the default token directory"
+    "/run/github-app-token/gascity"
+    (github-app-token-directory %config))
 
-  (test-assert "a token valid for more than 30 minutes is kept"
-    (call-with-work-dir
-     (lambda (directory)
-       (let ((key-file (write-key-file directory)))
-         (store! directory key-file #:now (- %expiry 3600))
-         (let-values (((result calls)
-                       (store! directory key-file #:now (- %expiry 1801)
-                               #:token "ghs_other")))
-           (and (eq? 'skipped result)
-                (null? calls)
-                (equal? "ghs_new"
-                        (call-with-input-file (string-append directory "/token")
-                          get-string-all))))))))
+  (test-equal "the token file consumers read"
+    "/run/github-app-token/gascity/token"
+    (github-app-token-file %config))
 
-  (test-assert "a token expiring within 30 minutes is re-minted"
-    (call-with-work-dir
-     (lambda (directory)
-       (let ((key-file (write-key-file directory)))
-         (store! directory key-file #:now (- %expiry 3600))
-         (let-values (((result calls)
-                       (store! directory key-file #:now (- %expiry 1799)
-                               #:token "ghs_other")))
-           (and (eq? 'minted result)
-                (equal? "ghs_other"
-                        (call-with-input-file (string-append directory "/token")
-                          get-string-all))))))))
+  (test-assert "the token root is root-owned 0755"
+    (string-contains activation
+                     "(ensure-directory \"/run/github-app-token\" 0 0 493)"))
 
-  (test-assert "a leftover token.tmp does not block the write"
-    (call-with-work-dir
-     (lambda (directory)
-       (call-with-output-file (string-append directory "/token.tmp")
-         (lambda (port) (display "stale" port)))
-       (let-values (((result calls)
-                     (store! directory (write-key-file directory)
-                             #:now (- %expiry 3600))))
-         (eq? 'minted result)))))
+  (test-assert "token directories are setgid 2750 for the reader group"
+    (and (string-contains activation "1512")
+         (string-contains activation
+                          "(\"/run/github-app-token/gascity\" . \"gascity\")")))
 
-  (test-assert "the previous token is revoked when asked"
-    (call-with-work-dir
-     (lambda (directory)
-       (let ((key-file (write-key-file directory)))
-         (store! directory key-file #:now (- %expiry 3600))
-         (let-values (((result calls)
-                       (store! directory key-file #:now %expiry
-                               #:token "ghs_other" #:revoke-previous? #t)))
-           (match (last calls)
-             ((method path headers _)
-              (and (eq? 'DELETE method)
-                   (equal? '(bearer ghs_new)
-                           (assq-ref headers 'authorization))))))))))
+  (test-assert "a missing reader group does not abort activation"
+    (string-contains activation "(false-if-exception (group:gid (getgrnam group)))"))
 
-  (test-assert "the log never shows the token"
-    (call-with-work-dir
-     (lambda (directory)
-       (let ((output
-              (call-with-output-string
-                (lambda (port)
-                  (parameterize ((current-error-port port))
-                    (store! directory (write-key-file directory)
-                            #:now (- %expiry 3600)))))))
-         (and (string-contains output "expires")
-              (not (string-contains output "ghs_new"))))))))
+  (test-assert "symlinks are removed, not followed"
+    (string-contains activation "lstat"))
 
-(test-end "github-app")
+  (test-assert "the log file is root-owned 0640"
+    (and (string-contains activation "/var/log/github-app-token.log")
+         (string-contains activation "416"))))
+
+
+;;;
+;;; Shepherd services.
+;;;
+
+(test-group "shepherd services"
+  (define services (github-app-token-shepherd-services (list %config)))
+  (define one-shot (find shepherd-service-one-shot? services))
+  (define timer (find (negate shepherd-service-one-shot?) services))
+
+  (test-equal "a one-shot and a refresh timer per record"
+    '((github-app-token-gascity) (github-app-token-gascity-refresh))
+    (map shepherd-service-provision services))
+
+  (test-equal "the consumer-facing service name"
+    'github-app-token-gascity
+    (github-app-token-shepherd-service-name %config))
+
+  (test-equal "the one-shot requires networking and the key's provider"
+    '(user-processes networking sops-secret-gascity-app-pem)
+    (shepherd-service-requirement one-shot))
+
+  (test-assert "the one-shot runs as github-app-token, in boot mode"
+    (let ((start (source (shepherd-service-start one-shot))))
+      (and (string-contains start "spawn-command")
+           (string-contains start "#:user \"github-app-token\"")
+           (string-contains start "\"--boot\""))))
+
+  (test-equal "the timer does not require the one-shot"
+    '(user-processes networking sops-secret-gascity-app-pem)
+    (shepherd-service-requirement timer))
+
+  (test-assert "the timer runs its command as github-app-token"
+    (let ((start (source (shepherd-service-start timer))))
+      (and (string-contains start "make-timer-constructor")
+           (string-contains start "(cron-string->calendar-event \"*/15 * * * *\")")
+           (string-contains start "#:user \"github-app-token\"")
+           (string-contains start "#:log-file \"/var/log/github-app-token.log\"")
+           (not (string-contains start "--boot")))))
+
+  (test-assert "the timer can be triggered by hand"
+    (equal? '(trigger)
+            ;; The accessor is not exported.
+            (map shepherd-action-name
+                 ((@@ (gnu services shepherd) shepherd-service-actions)
+                  timer))))
+
+  (test-equal "the timer loads the timer module"
+    '((shepherd service timer))
+    (shepherd-service-modules timer))
+
+  (test-assert "the program narrows and imports the minter library"
+    (let ((program (source (program-file-gexp
+                            (github-app-token-program %config)))))
+      (and (string-contains program "mint-and-store-installation-token")
+           (string-contains program "(quote (\"guix-channel\"))")
+           (string-contains program "(contents . \"write\")")
+           (string-contains program "/run/github-app-token/gascity"))))
+
+  (test-assert "an invalid record fails when the services are built"
+    (rejected?
+     (lambda ()
+       (github-app-token-shepherd-services
+        (list (github-app-token-configuration
+               (inherit %config) (repositories '()))))))))
+
+(test-end "github-app-token")

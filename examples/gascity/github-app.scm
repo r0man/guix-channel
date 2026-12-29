@@ -54,7 +54,7 @@
              (gnu system)
              (gnu tests)
              (r0man guix services gascity)
-             (r0man guix services github app-token)
+             (r0man guix services github app)
              (r0man guix services github token))
 
 ;;; The minimal-city helper.

@@ -27,7 +27,7 @@
                    github-actions-runner-vm-service-type)
 
 (test-load-service "github-app-token"
-                   (r0man guix services github app-token)
+                   (r0man guix services github app)
                    github-app-token-service-type)
 
 ;; The facade re-exports every service, but not the REST API clients.

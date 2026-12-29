@@ -1,4 +1,4 @@
-;;; app.scm --- Mint GitHub App installation tokens
+;;; app.scm --- Mint GitHub App installation tokens periodically
 ;;; Copyright © 2026 Roman Scherer <roman@burningswell.com>
 ;;;
 ;;; This file is part of the r0man Guix channel.
@@ -18,72 +18,171 @@
 
 ;;; Commentary:
 ;;;
-;;; Mint short-lived GitHub App installation tokens in pure Guile.
+;;; A system service that keeps a short-lived GitHub App installation token
+;;; on disk for a consumer, typically one Gas City supervisor running as its
+;;; own Unix user.  The consumer never sees the App's private key: a
+;;; dedicated `github-app-token' system account reads the key, mints a token
+;;; narrowed to explicit repositories and permissions (see
+;;; (r0man guix services github app api)), and writes it into a per-record
+;;; directory that only the consumer's group can read:
 ;;;
-;;; A GitHub App signs a JSON Web Token (RS256) with its private key and
-;;; exchanges it for an installation token that lives one hour, narrowed here
-;;; to explicit repositories and permissions.
-;;; `mint-and-store-installation-token' writes two files, mode 0640 and owned
-;;; by the reader group, into TOKEN-DIRECTORY:
+;;;   /run/github-app-token/<name>/token             the token, 0640
+;;;   /run/github-app-token/<name>/token.expires_at  its ISO 8601 expiry
 ;;;
-;;;   token             the installation token, no trailing newline;
-;;;   token.expires_at  its ISO 8601 UTC expiry as GitHub reports it, such as
-;;;                     "2026-10-08T12:00:00Z", followed by a newline.
+;;; Each record yields two Shepherd services:
 ;;;
-;;; The module loads (gnutls), so it is only imported into store programs,
-;;; never with `#:use-module' from a service module.  The JWT, the token and
-;;; GitHub's error bodies are never logged; the log shows a short SHA-256
-;;; fingerprint of the token instead.
+;;;   - the one-shot `github-app-token-<name>', which mints at boot, retrying
+;;;     for about two minutes (`networking' is often up before the machine is
+;;;     online), and always succeeds so that its dependents start anyway;
+;;;   - the timer `github-app-token-<name>-refresh', which re-mints whenever
+;;;     the stored token expires within 30 minutes, independently of the
+;;;     one-shot.
+;;;
+;;; Consumers list `github-app-token-<name>' in their Shepherd requirements.
 ;;;
 ;;; Code:
 
 (define-module (r0man guix services github app)
-  #:use-module ((gnutls) #:hide (base64-encode base64-decode))
-  #:use-module ((guix base64) #:select (base64-encode base64url-alphabet))
-  #:use-module ((ice-9 binary-ports) #:select (get-bytevector-all))
+  #:use-module (gnu packages admin)
+  #:use-module (gnu packages guile)
+  #:use-module (gnu packages tls)
+  #:use-module (gnu services)
+  #:use-module (gnu services shepherd)
+  #:use-module (gnu system accounts)
+  #:use-module (gnu system shadow)
+  #:use-module (guix diagnostics)
+  #:use-module (guix gexp)
+  #:use-module (guix i18n)
+  #:use-module (guix records)
   #:use-module (ice-9 match)
-  #:use-module (ice-9 textual-ports)
-  #:use-module (json)
-  #:use-module (r0man guix services github api)
-  #:use-module (rnrs bytevectors)
+  #:use-module ((r0man guix services github api)
+                #:select (%github-app-forbidden-permissions
+                          github-permission-name))
   #:use-module (srfi srfi-1)
-  #:use-module (srfi srfi-11)
   #:use-module (srfi srfi-13)
-  #:use-module (web response)
-  #:use-module (web uri)
-  #:re-export (%github-api-base
-               %http-request
-               %github-app-forbidden-permissions)
-  #:export (github-app-validate-narrowing
-            read-github-app-private-key
-            github-app-jwt
-            github-app-installation-id
-            mint-installation-token
-            revoke-installation-token
-            parse-github-timestamp
-            token-fingerprint
-            mint-and-store-installation-token))
+  #:use-module (srfi srfi-34)
+  #:export (%github-app-token-user
+            %github-app-token-root
+            %github-app-token-log-file
+
+            github-app-token-configuration
+            github-app-token-configuration?
+            github-app-token-configuration-name
+            github-app-token-configuration-client-id
+            github-app-token-configuration-installation-id
+            github-app-token-configuration-repository
+            github-app-token-configuration-private-key-file
+            github-app-token-configuration-token-directory
+            github-app-token-configuration-reader-group
+            github-app-token-configuration-repositories
+            github-app-token-configuration-permissions
+            github-app-token-configuration-schedule
+            github-app-token-configuration-revoke-previous?
+            github-app-token-configuration-shepherd-requirement
+
+            github-app-token-directory
+            github-app-token-file
+            github-app-token-shepherd-service-name
+            github-app-token-validate
+            github-app-token-program
+            github-app-token-accounts
+            github-app-token-activation
+            github-app-token-shepherd-services
+            github-app-token-service-type))
 
 
 ;;;
-;;; Narrowing.
+;;; Defaults.
 ;;;
 
-(define (github-app-validate-narrowing repositories permissions)
-  "Raise an error unless REPOSITORIES is a non-empty list of repository
-names and PERMISSIONS a non-empty alist of (PERMISSION . LEVEL) pairs, none
-of which is in `%github-app-forbidden-permissions'.  Return #t otherwise.
-Both are mandatory because GitHub grants everything the App has when they
-are omitted."
-  (unless (and (pair? repositories) (every string? repositories)
-               (every (negate string-null?) repositories))
-    (error "github-app: a non-empty list of repository names is required"))
+(define %github-app-token-user
+  ;; The account that reads the App private keys and writes the tokens.
+  "github-app-token")
+
+(define %github-app-token-root
+  ;; Root-owned 0755; each record's token directory lives below it.
+  "/run/github-app-token")
+
+(define %github-app-token-log-file
+  "/var/log/github-app-token.log")
+
+
+;;;
+;;; Configuration.
+;;;
+
+(define-record-type* <github-app-token-configuration>
+  github-app-token-configuration
+  make-github-app-token-configuration
+  github-app-token-configuration?
+  (name              github-app-token-configuration-name)  ;string
+  (client-id         github-app-token-configuration-client-id) ;string
+  (installation-id   github-app-token-configuration-installation-id
+                     (default #f))                 ;integer or #f
+  (repository        github-app-token-configuration-repository
+                     (default #f))                 ;"OWNER/NAME" or #f
+  (private-key-file  github-app-token-configuration-private-key-file) ;string
+  (token-directory   github-app-token-configuration-token-directory
+                     (default #f))                 ;string or #f
+  (reader-group      github-app-token-configuration-reader-group) ;string
+  (repositories      github-app-token-configuration-repositories) ;strings
+  (permissions       github-app-token-configuration-permissions) ;alist
+  (schedule          github-app-token-configuration-schedule
+                     (default "*/15 * * * *"))     ;cron string or gexp
+  (revoke-previous?  github-app-token-configuration-revoke-previous?
+                     (default #f))                 ;boolean
+  (shepherd-requirement
+   github-app-token-configuration-shepherd-requirement
+   (default '())))                                 ;list of symbols
+
+(define (github-app-token-directory config)
+  "Return the directory holding the token of CONFIG: its `token-directory'
+field, `/run/github-app-token/<name>' otherwise."
+  (or (github-app-token-configuration-token-directory config)
+      (string-append %github-app-token-root "/"
+                     (github-app-token-configuration-name config))))
+
+(define (github-app-token-file config)
+  "Return the token file of CONFIG, the file consumers read."
+  (string-append (github-app-token-directory config) "/token"))
+
+(define (github-app-token-shepherd-service-name config)
+  "Return the name of the one-shot Shepherd service of CONFIG, the service
+consumers require: `github-app-token-<name>'."
+  (string->symbol
+   (string-append "github-app-token-"
+                  (github-app-token-configuration-name config))))
+
+(define (github-app-token-refresh-service-name config)
+  (symbol-append (github-app-token-shepherd-service-name config) '-refresh))
+
+
+;;;
+;;; Validation.
+;;;
+
+(define (valid-name? name)
+  (and (string? name)
+       (not (string-null? name))
+       (not (member name '("." "..")))
+       (string-every (lambda (c)
+                       (or (char-alphabetic? c) (char-numeric? c)
+                           (memv c '(#\- #\_ #\.))))
+                     name)))
+
+(define-syntax-rule (invalid message argument ...)
+  (raise (formatted-message message argument ...)))
+
+(define (validate-permissions name permissions)
   (unless (and (pair? permissions)
                (every (match-lambda
                         (((or (? symbol?) (? string?)) . (? string?)) #t)
                         (_ #f))
                       permissions))
-    (error "github-app: an explicit, non-empty permissions alist is required"))
+    (invalid (G_ "github-app-token: ~a: 'permissions' must be a non-empty alist of \
+(PERMISSION . LEVEL) pairs; an empty one would grant every permission the \
+App has")
+             name))
   (for-each
    (match-lambda
      ((permission . level)
@@ -91,265 +190,330 @@ are omitted."
                    %github-app-forbidden-permissions)
         (#f #t)
         ((_ . #t)
-         (error "github-app: forbidden permission" permission))
+         (invalid (G_ "github-app-token: ~a: the '~a' permission is forbidden for agent \
+tokens")
+                  name permission))
         ((_ . levels)
          (when (member level levels)
-           (error "github-app: forbidden permission level"
-                  permission level))))))
-   permissions)
-  #t)
+           (invalid (G_ "github-app-token: ~a: '~a: ~a' is forbidden for agent tokens")
+                    name permission level))))))
+   permissions))
+
+(define (validate-configuration config)
+  (match-record config <github-app-token-configuration>
+    (name client-id installation-id repository private-key-file
+     token-directory reader-group repositories permissions schedule
+     shepherd-requirement)
+    (unless (valid-name? name)
+      (invalid (G_ "github-app-token: invalid name ~s (expected letters, digits, '.', '_' \
+and '-')")
+               name))
+    (unless (and (string? client-id) (not (string-null? client-id)))
+      (invalid (G_ "github-app-token: ~a: 'client-id' must be a non-empty string") name))
+    (unless (or (and installation-id (not repository)
+                     (exact-integer? installation-id)
+                     (positive? installation-id))
+                (and repository (not installation-id)
+                     (string? repository)
+                     (= 2 (length (string-split repository #\/)))
+                     (every (negate string-null?)
+                            (string-split repository #\/))))
+      (invalid (G_ "github-app-token: ~a: set exactly one of 'installation-id' (a positive \
+integer) and 'repository' (\"OWNER/NAME\")")
+               name))
+    (unless (and (string? private-key-file)
+                 (string-prefix? "/" private-key-file))
+      (invalid (G_ "github-app-token: ~a: 'private-key-file' must be an absolute file name")
+               name))
+    (unless (or (not token-directory)
+                (and (string? token-directory)
+                     (string-prefix? "/" token-directory)))
+      (invalid (G_ "github-app-token: ~a: 'token-directory' must be an absolute file name")
+               name))
+    (unless (and (string? reader-group) (not (string-null? reader-group))
+                 (not (string=? reader-group "root")))
+      (invalid (G_ "github-app-token: ~a: 'reader-group' must name the consumer's own group")
+               name))
+    (unless (and (pair? repositories)
+                 (every (lambda (repository)
+                          (and (string? repository)
+                               (not (string-null? repository))
+                               (not (string-index repository #\/))))
+                        repositories))
+      (invalid (G_ "github-app-token: ~a: 'repositories' must be a non-empty list of \
+repository names (without the owner); an empty one would cover every \
+repository the App is installed on")
+               name))
+    (validate-permissions name permissions)
+    (unless (or (string? schedule) (gexp? schedule))
+      (invalid (G_ "github-app-token: ~a: 'schedule' must be a cron string or a calendar-event \
+gexp")
+               name))
+    (unless (and (list? shepherd-requirement)
+                 (every symbol? shepherd-requirement))
+      (invalid (G_ "github-app-token: ~a: 'shepherd-requirement' must be a list of symbols")
+               name))
+    config))
+
+(define (github-app-token-validate value)
+  "Return VALUE, a list of <github-app-token-configuration> records, after
+validating every record and checking that names and token directories are
+unique.  Raise a `formatted-message' otherwise."
+  (unless (and (list? value) (every github-app-token-configuration? value))
+    (invalid (G_ "github-app-token: the service value must be a list of \
+<github-app-token-configuration> records, got ~s")
+             value))
+  (for-each validate-configuration value)
+  (let loop ((seen '())
+             (keys (append (map github-app-token-configuration-name value)
+                           (map github-app-token-directory value))))
+    (match keys
+      (() #t)
+      ((key . rest)
+       (when (member key seen)
+         (invalid (G_ "github-app-token: ~s is used by more than one record") key))
+       (loop (cons key seen) rest))))
+  value)
 
 
 ;;;
-;;; JSON Web Token.
+;;; Program.
 ;;;
 
-(define (base64url-encode bv)
-  "Return the unpadded base64url encoding of the bytevector BV."
-  (base64-encode bv 0 (bytevector-length bv) #f #t base64url-alphabet))
+(define (github-app-token-program config)
+  "Return a Guile program, as a file-like object, that mints and stores the
+installation token of CONFIG as the `github-app-token' user.  With
+`--boot' it retries for about two minutes and always exits 0; otherwise it
+tries once and exits 1 on failure."
+  (match-record config <github-app-token-configuration>
+    (name client-id installation-id repository private-key-file reader-group
+     repositories permissions revoke-previous?)
+    (program-file
+     (string-append "github-app-token-" name)
+     ;; Shepherd runs programs with a clean environment, so gnutls's
+     ;; extension path has to be set by hand.
+     (with-extensions (list guile-json-4 guile-gnutls)
+       (with-imported-modules '((guix base64)
+                                (r0man guix services github api)
+                                (r0man guix services github app api))
+         #~(begin
+             (use-modules (r0man guix services github app api))
 
-(define (read-github-app-private-key file)
-  "Return the GitHub App private key stored in FILE, a PEM file as GitHub
-generates it (PKCS#1 \"RSA PRIVATE KEY\"), as a gnutls private key."
-  (let ((pem (call-with-input-file file get-bytevector-all #:binary #t)))
-    ;; Without `privkey/import-copy' the private key borrows the x509 key,
-    ;; which the GC may free while it is still in use.
-    (x509-private-key->private-key
-     (import-x509-private-key pem x509-certificate-format/pem)
-     (list privkey/import-copy))))
+             (define (log fmt . args)
+               (apply format (current-error-port)
+                      (string-append "github-app-token[" #$name "]: " fmt "~%")
+                      args))
 
-(define* (github-app-jwt private-key client-id #:key (now (current-time)))
-  "Return a JSON Web Token, as a string, that authenticates the GitHub App
-CLIENT-ID (its client ID, or its numeric App ID as a string) and is signed
-(RS256) with PRIVATE-KEY, a gnutls private key.
+             (setenv "GUILE_EXTENSIONS_PATH"
+                     #$(file-append guile-gnutls "/lib/guile/3.0/extensions"))
+             (unless (getenv "SSL_CERT_DIR")
+               (setenv "SSL_CERT_DIR" "/etc/ssl/certs"))
 
-The token is backdated 60 seconds to absorb clock drift and expires 8
-minutes after NOW, under GitHub's 10-minute maximum."
-  (let* ((header (scm->json-string '((alg . "RS256") (typ . "JWT"))))
-         (payload (scm->json-string
-                   `((iat . ,(- now 60))
-                     (exp . ,(+ now 480))
-                     (iss . ,client-id))))
-         (signing-input (string-append
-                         (base64url-encode (string->utf8 header))
-                         "."
-                         (base64url-encode (string->utf8 payload))))
-         (signature (private-key-sign-data private-key
-                                           sign-algorithm/rsa-sha256
-                                           (string->utf8 signing-input)
-                                           '())))
-    (string-append signing-input "." (base64url-encode signature))))
+             (define token-directory #$(github-app-token-directory config))
 
+             ;; Activation creates it; this only covers running before it.
+             (unless (file-exists? token-directory)
+               (false-if-exception (mkdir token-directory #o750)))
 
-;;;
-;;; REST API.
-;;;
+             (define (attempt)
+               ;; Safe to log: the library's error irritants are status
+               ;; codes, never response bodies, tokens or the JWT.
+               (catch #t
+                 (lambda ()
+                   ;; Guile's HTTP client has no timeout: a stalled
+                   ;; connection would otherwise hang the boot one-shot and
+                   ;; every later run of the refresh timer.
+                   (sigaction SIGALRM
+                     (lambda _ (throw 'timeout)))
+                   (alarm 90)
+                   (mint-and-store-installation-token
+                    #:private-key-file #$private-key-file
+                    #:client-id #$client-id
+                    #:installation-id #$installation-id
+                    #:repository #$repository
+                    #:token-directory token-directory
+                    #:reader-group #$reader-group
+                    #:repositories '#$repositories
+                    #:permissions '#$permissions
+                    #:revoke-previous? #$revoke-previous?)
+                   (alarm 0)
+                   #t)
+                 (lambda (key . args)
+                   (alarm 0)
+                   (log "minting failed: ~a"
+                        (if (and (memq key '(misc-error system-error))
+                                 (= 4 (length args)))
+                            (apply format #f (cadr args) (caddr args))
+                            key))
+                   #f)))
 
-(define (api-request method path bearer body)
-  "Perform the GitHub API request METHOD on PATH (relative to
-`%github-api-base') authenticated with BEARER (a JWT or an installation
-token), sending BODY.  Return two values: the response code and the
-response body as a string."
-  (let-values (((response response-body)
-                ((%http-request) (string->uri
-                                  (string-append (%github-api-base) path))
-                                 #:method method
-                                 #:headers (github-api-headers
-                                            bearer
-                                            "r0man-guix-github-app-token"
-                                            #:api-version "2022-11-28")
-                                 #:body body)))
-    (values (response-code response)
-            (github-response-body->string response-body))))
-
-(define (github-app-installation-id jwt repository)
-  "Return the numeric ID of the installation of the GitHub App
-authenticated by JWT on REPOSITORY, an \"OWNER/NAME\" string.  Raise an
-error, carrying only the status code, when the lookup fails."
-  (let-values (((code body)
-                (api-request 'GET
-                             (string-append "/repos/" repository
-                                            "/installation")
-                             jwt "")))
-    (if (eqv? code 200)
-        (or (assoc-ref (json-string->scm body) "id")
-            (error "github-app: installation response has no id" repository))
-        (error "github-app: installation lookup failed" repository code))))
-
-(define* (mint-installation-token jwt installation-id
-                                  #:key repositories permissions)
-  "Mint an installation token for INSTALLATION-ID with the GitHub App
-authenticated by JWT, narrowed to REPOSITORIES (a non-empty list of
-repository names, without the owner) and PERMISSIONS (an alist such as
-'((contents . \"write\"))).  Return two values: the token and its expiry
-timestamp string.  Raise an error, carrying only the status code, when
-GitHub refuses."
-  (github-app-validate-narrowing repositories permissions)
-  (let-values (((code body)
-                (api-request
-                 'POST
-                 (string-append "/app/installations/"
-                                (if (number? installation-id)
-                                    (number->string installation-id)
-                                    installation-id)
-                                "/access_tokens")
-                 jwt
-                 (scm->json-string
-                  `((repositories . ,(list->vector repositories))
-                    (permissions
-                     . ,(map (match-lambda
-                               ((permission . level)
-                                (cons (github-permission-name permission)
-                                      level)))
-                             permissions)))))))
-    (if (eqv? code 201)
-        (let* ((json (json-string->scm body))
-               (token (assoc-ref json "token"))
-               (expires-at (assoc-ref json "expires_at")))
-          (unless (and (string? token) (string? expires-at))
-            (error "github-app: access-token response lacks token or expiry"))
-          (values token expires-at))
-        (error "github-app: minting the installation token failed"
-               installation-id code))))
-
-(define (revoke-installation-token token)
-  "Revoke the installation token TOKEN.  Return #t when GitHub revoked it
-and #f otherwise (an expired token cannot be revoked, which is fine)."
-  (let-values (((code body)
-                (api-request 'DELETE "/installation/token" token "")))
-    (eqv? code 204)))
+             (if (member "--boot" (command-line))
+                 ;; Back off for about two minutes, then leave it to the
+                 ;; refresh timer.
+                 (let loop ((delays '(5 10 15 20 30 40)))
+                   (cond ((attempt) (exit 0))
+                         ((null? delays)
+                          (log "giving up at boot; the refresh timer retries")
+                          (exit 0))
+                         (else
+                          (sleep (car delays))
+                          (loop (cdr delays)))))
+                 (exit (if (attempt) 0 1)))))))))
 
 
 ;;;
-;;; Storage.
+;;; Accounts, activation and Shepherd services.
 ;;;
 
-(define (parse-github-timestamp string)
-  "Return the number of seconds since the epoch of STRING, an ISO 8601 UTC
-timestamp as GitHub returns it (\"2026-10-08T12:00:00Z\"), or #f when STRING
-does not parse."
-  (false-if-exception
-   (car (mktime (car (strptime "%Y-%m-%dT%H:%M:%SZ" (string-trim-both string)))
-                "UTC"))))
+(define (github-app-token-accounts value)
+  "Return the `github-app-token' account and group, when VALUE has records."
+  (if (null? value)
+      '()
+      (list (user-group (name %github-app-token-user) (system? #t))
+            (user-account
+             (name %github-app-token-user)
+             (group %github-app-token-user)
+             (system? #t)
+             (comment "GitHub App token minter")
+             (home-directory "/var/empty")
+             (create-home-directory? #f)
+             (shell (file-append shadow "/sbin/nologin"))))))
 
-(define (read-token-expiry token-directory)
-  "Return the expiry, in seconds since the epoch, of the token stored in
-TOKEN-DIRECTORY, or #f when there is no token or no parseable sidecar."
-  (let ((token (string-append token-directory "/token"))
-        (sidecar (string-append token-directory "/token.expires_at")))
-    (and (file-exists? token)
-         (file-exists? sidecar)
-         (parse-github-timestamp
-          (call-with-input-file sidecar get-string-all)))))
+(define (github-app-token-activation value)
+  "Return the activation gexp of VALUE.  It runs as root and only touches
+root-owned paths: the root-owned 0755 token root, each record's token
+directory (setgid 2750, owned by `github-app-token' and the record's reader
+group, so the tokens written into it inherit that group), and the log file.
+A symlink planted at any of them is removed, never followed."
+  (if (null? value)
+      #~#t
+      #~(begin
+          (define (log fmt . args)
+            (apply format (current-error-port)
+                   (string-append "github-app-token: " fmt "~%") args))
 
-(define (token-fingerprint token)
-  "Return a short, non-reversible fingerprint of TOKEN for the logs: the
-first 12 hex digits of its SHA-256."
-  (let ((digest (hash-direct digest/sha256 (string->utf8 token))))
-    (string-take
-     (string-concatenate
-      (map (lambda (byte)
-             (string-pad (number->string byte 16) 2 #\0))
-           (bytevector->u8-list digest)))
-     12)))
+          (define (remove-symlink file)
+            (let ((st (false-if-exception (lstat file))))
+              (when (and st (eq? 'symlink (stat:type st)))
+                (log "removing the symlink ~a" file)
+                (delete-file file))))
 
-(define (group-id group)
-  "Return the GID of GROUP, a name or a number, or #f when it is unknown."
-  (cond ((integer? group) group)
-        ((string? group)
-         (false-if-exception (group:gid (getgrnam group))))
-        (else #f)))
+          (define (ensure-directory directory uid gid mode)
+            (remove-symlink directory)
+            (unless (file-exists? directory)
+              (mkdir directory))
+            (chown directory uid gid)
+            (chmod directory mode))
 
-(define* (write-file-atomically file content #:key group (mode #o640))
-  "Write the string CONTENT to FILE atomically: create a uniquely named
-temporary file next to it under a 077 umask, set MODE and the group GROUP
-(when given and resolvable), flush it to disk, and rename it over FILE.  A
-reader thus sees either the previous complete file or the new one, never a
-partial or world-readable one, even when two runs write at once."
-  (let ((gid (and group (group-id group)))
-        (old-umask (umask #o077)))
-    (dynamic-wind
-      (const #t)
-      (lambda ()
-        (let* ((port (mkstemp! (string-append file ".tmp-XXXXXX") "w"))
-               (temporary (port-filename port)))
-          (catch #t
-            (lambda ()
-              (dynamic-wind
-                (const #t)
-                (lambda ()
-                  (chmod port mode)
-                  (when (and gid (not (= gid (stat:gid (stat port)))))
-                    ;; Inside a setgid directory the group is already right;
-                    ;; otherwise this needs membership in GROUP.
-                    (chown port -1 gid))
-                  (put-string port content)
-                  (force-output port)
-                  (fsync port))
-                (lambda ()
-                  (close-port port)))
-              (rename-file temporary file))
-            (lambda args
-              (false-if-exception (delete-file temporary))
-              (apply throw args)))))
-      (lambda ()
-        (umask old-umask)))))
+          (define (mkdir-parents directory)
+            (let ((parent (dirname directory)))
+              (unless (or (string=? parent directory) (file-exists? parent))
+                (mkdir-parents parent)
+                (mkdir parent #o755))))
 
-(define (log-message fmt . args)
-  (apply format (current-error-port)
-         (string-append "github-app-token: " fmt "~%")
-         args))
+          (let* ((account (getpwnam #$%github-app-token-user))
+                 (uid (passwd:uid account))
+                 (fallback-gid (passwd:gid account)))
+            (when (file-exists? #$(dirname %github-app-token-log-file))
+              (remove-symlink #$%github-app-token-log-file)
+              (unless (file-exists? #$%github-app-token-log-file)
+                (close-port (open-file #$%github-app-token-log-file "a")))
+              (chown #$%github-app-token-log-file 0 0)
+              (chmod #$%github-app-token-log-file #o640))
+            (mkdir-parents #$%github-app-token-root)
+            (ensure-directory #$%github-app-token-root 0 0 #o755)
+            (for-each
+             (lambda (entry)
+               (let* ((directory (car entry))
+                      (group (cdr entry))
+                      ;; A missing reader group must not abort activation;
+                      ;; fall back to the minter's group (token stays private).
+                      (gid (or (false-if-exception (group:gid (getgrnam group)))
+                               (begin
+                                 (log "reader group ~a does not exist; ~a \
+stays private"
+                                      group directory)
+                                 fallback-gid))))
+                 (mkdir-parents directory)
+                 (ensure-directory directory uid gid #o2750)))
+             '#$(map (lambda (config)
+                       (cons (github-app-token-directory config)
+                             (github-app-token-configuration-reader-group
+                              config)))
+                     value))))))
 
-(define* (mint-and-store-installation-token
-          #:key private-key-file client-id installation-id repository
-          token-directory reader-group repositories permissions
-          (refresh-margin 1800) (revoke-previous? #f) (now (current-time))
-          force?)
-  "Mint an installation token of the GitHub App CLIENT-ID, whose private key
-is in PRIVATE-KEY-FILE, and store it in TOKEN-DIRECTORY (see the
-commentary), readable by READER-GROUP.  The installation is INSTALLATION-ID
-or, when that is #f, the one on REPOSITORY (\"OWNER/NAME\").  The token is
-narrowed to REPOSITORIES and PERMISSIONS (see `mint-installation-token').
+(define (github-app-token-one-shot config)
+  "Return the boot-time one-shot Shepherd service of CONFIG."
+  (shepherd-service
+   (documentation "Mint a GitHub App installation token at boot.")
+   (provision (list (github-app-token-shepherd-service-name config)))
+   (requirement `(user-processes networking
+                  ,@(github-app-token-configuration-shepherd-requirement
+                     config)))
+   (one-shot? #t)
+   (start #~(lambda _
+              (spawn-command (list #$(github-app-token-program config)
+                                   "--boot")
+                             #:user #$%github-app-token-user
+                             #:group #$%github-app-token-user)
+              #t))
+   (stop #~(const #f))))
 
-Unless FORCE? is true, nothing is minted while the stored token is valid for
-more than REFRESH-MARGIN seconds after NOW.  When REVOKE-PREVIOUS? is true,
-the replaced token is revoked after the new one is stored.  Return 'minted or
-'skipped."
-  (github-app-validate-narrowing repositories permissions)
-  (let ((expiry (read-token-expiry token-directory))
-        (token-file (string-append token-directory "/token"))
-        (sidecar (string-append token-directory "/token.expires_at")))
-    (if (and (not force?) expiry (> (- expiry now) refresh-margin))
-        (begin
-          (log-message "token for ~a still valid for ~a s; skipping"
-                       client-id (- expiry now))
-          'skipped)
-        (let* ((key (read-github-app-private-key private-key-file))
-               (jwt (github-app-jwt key client-id #:now now))
-               (installation (or installation-id
-                                 (github-app-installation-id jwt repository)))
-               (previous (and revoke-previous?
-                              (file-exists? token-file)
-                              (string-trim-both
-                               (call-with-input-file token-file
-                                 get-string-all)))))
-          (let-values (((token expires-at)
-                        (mint-installation-token
-                         jwt installation
-                         #:repositories repositories
-                         #:permissions permissions)))
-            (write-file-atomically token-file token #:group reader-group)
-            (write-file-atomically sidecar (string-append expires-at "\n")
-                                   #:group reader-group)
-            (log-message "minted token sha256:~a for installation ~a, expires ~a"
-                         (token-fingerprint token) installation expires-at)
-            (when (and previous (not (string-null? previous))
-                       (not (string=? previous token)))
-              (log-message "revoked previous token sha256:~a: ~a"
-                           (token-fingerprint previous)
-                           (if (false-if-exception
-                                (revoke-installation-token previous))
-                               "yes" "no")))
-            'minted)))))
+(define (github-app-token-refresh-timer config)
+  "Return the refresh timer Shepherd service of CONFIG.  It is built by hand
+rather than with `shepherd-timer', which cannot run its command as another
+user, and it does not require the one-shot."
+  (let ((schedule (github-app-token-configuration-schedule config)))
+    (shepherd-service
+     (documentation "Refresh a GitHub App installation token before it
+expires.")
+     (provision (list (github-app-token-refresh-service-name config)))
+     (requirement `(user-processes networking
+                    ,@(github-app-token-configuration-shepherd-requirement
+                       config)))
+     (modules '((shepherd service timer)))
+     (start #~(make-timer-constructor
+               #$(if (string? schedule)
+                     #~(cron-string->calendar-event #$schedule)
+                     schedule)
+               (command (list #$(github-app-token-program config))
+                        #:user #$%github-app-token-user
+                        #:group #$%github-app-token-user)
+               #:log-file #$%github-app-token-log-file
+               #:wait-for-termination? #t))
+     (stop #~(make-timer-destructor))
+     (actions (list shepherd-trigger-action)))))
+
+(define (github-app-token-shepherd-services value)
+  "Return the Shepherd services of VALUE: for each record, the boot-time
+one-shot and the refresh timer."
+  (append-map (lambda (config)
+                (list (github-app-token-one-shot config)
+                      (github-app-token-refresh-timer config)))
+              (github-app-token-validate value)))
+
+(define github-app-token-service-type
+  (service-type
+   (name 'github-app-token)
+   (extensions
+    (list (service-extension account-service-type
+                             github-app-token-accounts)
+          (service-extension activation-service-type
+                             (compose github-app-token-activation
+                                      github-app-token-validate))
+          (service-extension shepherd-root-service-type
+                             github-app-token-shepherd-services)))
+   (compose concatenate)
+   (extend append)
+   (default-value '())
+   (description
+    "Keep short-lived GitHub App installation tokens on disk.  The value is
+a list of @code{github-app-token-configuration} records.  For each, a
+dedicated @code{github-app-token} account reads the App's private key, mints
+an installation token narrowed to explicit repositories and permissions,
+and writes it to @file{/run/github-app-token/@var{name}/token}, readable
+only by the record's reader group.  A boot-time one-shot,
+@code{github-app-token-@var{name}}, mints the first token, and the timer
+@code{github-app-token-@var{name}-refresh} re-mints before it expires.")))
 
 ;;; app.scm ends here

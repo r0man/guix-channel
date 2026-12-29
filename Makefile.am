@@ -87,7 +87,7 @@ SOURCES = \
   modules/r0man/guix/services/github/actions/vm.scm \
   modules/r0man/guix/services/github/api.scm \
   modules/r0man/guix/services/github/app.scm \
-  modules/r0man/guix/services/github/app-token.scm \
+  modules/r0man/guix/services/github/app/api.scm \
   modules/r0man/guix/services/github/token.scm \
   modules/r0man/guix/toml.scm \
   modules/r0man/guix/toml/configuration.scm
@@ -128,7 +128,7 @@ github_sources = \
   modules/r0man/guix/services/github/actions/vm.scm \
   modules/r0man/guix/services/github/api.scm \
   modules/r0man/guix/services/github/app.scm \
-  modules/r0man/guix/services/github/app-token.scm \
+  modules/r0man/guix/services/github/app/api.scm \
   modules/r0man/guix/services/github/token.scm
 
 $(github_sources:.scm=.go): $(github_sources)
@@ -150,7 +150,7 @@ UNIT_TESTS = \
   tests/r0man/guix/services/github/actions/runner-script.scm \
   tests/r0man/guix/services/github/actions/vm.scm \
   tests/r0man/guix/services/github/app.scm \
-  tests/r0man/guix/services/github/app-token.scm \
+  tests/r0man/guix/services/github/app/api.scm \
   tests/r0man/guix/services/github/home.scm \
   tests/r0man/guix/services/github/token.scm \
   tests/r0man/guix/services/smoke.scm \

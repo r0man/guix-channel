@@ -22,13 +22,13 @@
 ;;; names of the modules below `(r0man guix services github ...)':
 ;;;
 ;;;   token                       git and gh credentials from a token file
-;;;   app-token                   mint GitHub App installation tokens
+;;;   app                         mint GitHub App installation tokens
 ;;;   actions                     self-hosted GitHub Actions runners
 ;;;   actions registration-token  mint runner registration tokens
 ;;;   actions vm                  runners in disposable virtual machines
 ;;;
-;;; `api', `app' and `actions api' are not re-exported: they are the REST API
-;;; clients the generated programs import.  `app' in particular loads
+;;; `api', `app api' and `actions api' are not re-exported: they are the REST
+;;; API clients the generated programs import.  `app api' in particular loads
 ;;; (gnutls), so no service module may import it.
 ;;;
 ;;; Code:
@@ -37,7 +37,7 @@
   #:use-module (r0man guix services github actions)
   #:use-module (r0man guix services github actions registration-token)
   #:use-module (r0man guix services github actions vm)
-  #:use-module (r0man guix services github app-token)
+  #:use-module (r0man guix services github app)
   #:use-module (r0man guix services github token))
 
 (for-each (lambda (name)
@@ -47,7 +47,7 @@
           '((r0man guix services github actions)
             (r0man guix services github actions registration-token)
             (r0man guix services github actions vm)
-            (r0man guix services github app-token)
+            (r0man guix services github app)
             (r0man guix services github token)))
 
 ;;; github.scm ends here

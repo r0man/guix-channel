@@ -2914,7 +2914,7 @@ system and Home configurations.  The worked examples are
 
 ** GitHub App
 
-=github-app-token-service-type= (=(r0man guix services github app-token)=)
+=github-app-token-service-type= (=(r0man guix services github app)=)
 keeps an installation token on disk:
 
 #+begin_src scheme
