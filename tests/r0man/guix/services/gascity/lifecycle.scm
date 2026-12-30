@@ -857,18 +857,16 @@ exit 0
         (list status (read-file log) (read-file args)
               (read-file environment)))))
 
-  (test-assert "it loads valid secrets, skips bad lines and logs no secrets"
+  (test-assert "it loads valid secrets without leaking values"
     (let* ((secrets (path "wrapper-secrets.env"))
            (content (string-append
                      "DOTENV_ONE=first\n"
                      "export DOTENV_TWO=\"second=#value\"\n"
-                     "DOTENV_LAST=one\n"
                      "DOTENV_LAST=two\n"
-                     "MALFORMED LINE s3cr3t-raw\n"
-                     "DOTENV_SECRET=\"s3cr3t-unterminated\n"
                      "DOTENV_AFTER=kept\n")))
       (call-with-output-file secrets
         (lambda (port) (display content port)))
+      (chmod secrets #o400)
       (let* ((result (run-supervisor secrets "custom"))
              (status (list-ref result 0))
              (log (list-ref result 1))
@@ -878,14 +876,29 @@ exit 0
              (string=? (string-trim-right args) "supervisor run")
              (string=? (string-trim-right environment)
                        "first|second=#value|two|kept")
-             (string-contains log "loading secrets from")
-             (string-contains log "line 5: missing '='")
-             (string-contains
-              log
-              "line 6: unterminated quote in value for \"DOTENV_SECRET\"; \
-skipped")
+             (string-contains log "loading secrets from")))))
+
+  (test-assert "malformed or hazardous secrets fail closed without leaking values"
+    (let* ((secrets (path "bad-secrets.env"))
+           (content (string-append
+                     "DOTENV_ONE=first\n"
+                     "MALFORMED LINE s3cr3t-raw\n"
+                     "DOTENV_HAZARD=$(s3cr3t-command)\n"
+                     "DOTENV_DUP=s3cr3t-one\n"
+                     "DOTENV_DUP=s3cr3t-two\n")))
+      (call-with-output-file secrets
+        (lambda (port) (display content port)))
+      (chmod secrets #o400)
+      (let* ((result (run-supervisor secrets "custom"))
+             (status (list-ref result 0))
+             (log (list-ref result 1)))
+        (and (not (zero? status))
+             (string-contains log "line 2: missing '='")
+             (string-contains log "line 3: hazardous input")
+             (string-contains log "line 5: duplicate key DOTENV_DUP")
              (not (string-contains log "s3cr3t-raw"))
-             (not (string-contains log "s3cr3t-unterminated"))))))
+             (not (string-contains log "s3cr3t-command"))
+             (not (string-contains log "s3cr3t-one"))))))
 
   (test-assert "it ignores variables the service sets itself"
     (let ((secrets (path "reserved-secrets.env")))
@@ -893,6 +906,7 @@ skipped")
         (lambda (port)
           (display "PATH=/nowhere\nGC_HOME=/elsewhere\nDOTENV_ONE=first\n"
                    port)))
+      (chmod secrets #o400)
       (let* ((result (run-supervisor secrets "custom"))
              (log (list-ref result 1)))
         (and (zero? (list-ref result 0))
@@ -901,7 +915,7 @@ skipped")
              (string-contains log "ignoring PATH")
              (string-contains log "ignoring GC_HOME")))))
 
-  (test-assert "a missing default file is created empty with mode 0600"
+  (test-assert "a missing default file is created empty with mode 0400"
     (let* ((secrets (path "default-home/secrets.env"))
            (result (run-supervisor secrets "default")))
       (and (zero? (list-ref result 0))
@@ -910,17 +924,14 @@ skipped")
            (string-contains (list-ref result 1)
                             "creating empty secrets file")
            (file-exists? secrets)
-           (= (logand (stat:perms (stat secrets)) #o777) #o600)
+           (= (logand (stat:perms (stat secrets)) #o777) #o400)
            (string=? (read-file secrets) ""))))
 
-  (test-assert "a missing custom file is only reported"
+  (test-assert "a missing custom file fails closed"
     (let* ((secrets (path "custom-missing/secrets.env"))
            (result (run-supervisor secrets "custom")))
-      (and (zero? (list-ref result 0))
-           (string=? (string-trim-right (list-ref result 2))
-                     "supervisor run")
-           (string-contains (list-ref result 1)
-                            "does not exist; continuing")
+      (and (not (zero? (list-ref result 0)))
+           (string-contains (list-ref result 1) "missing file")
            (not (file-exists? secrets))
            (not (file-exists? (path "custom-missing")))))))
 

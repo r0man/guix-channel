@@ -87,6 +87,8 @@
             gascity-supervisor-dolt-configuration-extra-settings
             gascity-supervisor-configuration-cities
             gascity-supervisor-configuration-shepherd-requirement
+            gascity-supervisor-configuration-provision-shepherd-requirement
+            gascity-supervisor-configuration-supervisor-shepherd-requirement
             gascity-supervisor-configuration-git-config
             gascity-supervisor-configuration-preserve-sessions-on-stop?
             gascity-supervisor-configuration-stop-timeout
@@ -403,8 +405,16 @@ Dolt's global configuration file (not a city's `[dolt]' table).")
    "The list of <gascity-city-configuration> records the supervisor runs.")
   (shepherd-requirement
    (list-of-symbols '())
-   "Extra Shepherd services the provisioning and the supervisor require, such
-as the one that decrypts the secrets file.")
+   "Extra Shepherd services both the provisioning and the supervisor require,
+such as the one that decrypts the secrets file.")
+  (provision-shepherd-requirement
+   (list-of-symbols '())
+   "Extra Shepherd services only the provisioning one-shot requires, in
+addition to `shepherd-requirement'.")
+  (supervisor-shepherd-requirement
+   (list-of-symbols '())
+   "Extra Shepherd services only the supervisor requires, in addition to
+`shepherd-requirement'.")
   (git-config
    maybe-git-config
    "A read-only git configuration, a file-like object or an absolute file name,
