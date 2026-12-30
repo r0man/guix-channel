@@ -711,7 +711,7 @@ without extra-config"
                       (string<? (car left) (car right))))
               errors))))
 
-  (test-equal "core syntax, comments, export, quotes, empty and literal values"
+  (test-equal "core syntax, comments, export, quotes, escapes and literals"
     '((("ANTHROPIC_AUTH_TOKEN" . "sk-live-123")
        ("EMPTY_VALUE" . "")
        ("GC_DOLT_PASSWORD" . "secret with spaces")
@@ -725,12 +725,41 @@ without extra-config"
              "ANTHROPIC_AUTH_TOKEN=sk-live-123\n"
              "\n"
              "export OPENAI_API_KEY=sk-openai-456\n"
-             "GC_DOLT_PASSWORD = secret with spaces\n"
+             "GC_DOLT_PASSWORD = \"secret with spaces\"\n"
              "QUOTED_DOUBLE=\"value with = and # inside\"\n"
              "QUOTED_SINGLE='single value'\n"
              "   # indented comment\n"
              "EMPTY_VALUE=\n"
              "TRAILING_INLINE=keep#notacomment\n")))
+
+  (test-equal "double and single quoted escape lists are frozen"
+    '((("A" . "line one\nline two")
+       ("B" . "tab\there")
+       ("C" . "quote\"and\\slash")
+       ("D" . "it's")
+       ("E" . "back\\slash"))
+      ())
+    (parsed (string-append
+             "A=\"line one\\nline two\"\n"
+             "B=\"tab\\there\"\n"
+             "C=\"quote\\\"and\\\\slash\"\n"
+             "D='it\\'s'\n"
+             "E='back\\\\slash'\n")))
+
+  (test-equal "unknown escapes and hazardous input fail closed"
+    '((("SAFE" . "ok"))
+      ("line 2: hazardous input for HAZARD"
+       "line 3: hazardous input for BACKTICK"
+       "line 4: hazardous input for CMD"
+       "line 5: hazardous input for DANGER"
+       "line 6: unknown escape sequence for BAD"))
+    (parsed (string-append
+             "SAFE=ok\n"
+             "HAZARD=$(id)\n"
+             "BACKTICK=`id`\n"
+             "CMD=echo;rm\n"
+             "DANGER=\"$(touch /tmp/x)\"\n"
+             "BAD=\"\\q\"\n")))
 
   (test-equal "empty content yields no entries and no errors"
     '(() ())
@@ -745,26 +774,12 @@ without extra-config"
              "exportFLEX=no\n"
              "export\tTABBED=no\n")))
 
-  (test-equal "quotes unquote one layer and literals keep = and #"
-    '((("A" . "a=b#c")
-       ("B" . "d=e#f")
-       ("C" . "'inner'")
-       ("D" . "\"inner\"")
-       ("E" . "\"a\"b'"))
-      ())
-    (parsed (string-append
-             "A=\"a=b#c\"\n"
-             "B='d=e#f'\n"
-             "C=\"'inner'\"\n"
-             "D='\"inner\"'\n"
-             "E=\"a\"b'\n")))
-
-  (test-equal "last duplicate key wins"
-    '((("KEY" . "second"))
-      ())
+  (test-equal "duplicate keys are rejected and keep the first binding"
+    '((("KEY" . "first"))
+      ("line 2: duplicate key KEY"))
     (parsed "KEY=first\nKEY=second\n"))
 
-  (test-equal "malformed lines are reported individually and keep valid entries"
+  (test-equal "malformed lines are reported individually"
     '((("GOOD_ONE" . "first")
        ("GOOD_TWO" . "second"))
       ("line 2: missing '='"
@@ -795,153 +810,58 @@ without extra-config"
              "export HAS SPACE=x\n"
              "_ok_2=y\n")))
 
-  (test-equal "a multi-line quoted value skips the whole block"
+  (test-equal "multiline quoted values are rejected without skipping later lines"
     '((("AFTER" . "kept-after")
        ("BEFORE" . "kept-before"))
-      ("lines 2-3: multi-line quoted value for \"GC_NOMAD_AGENT_LAUNCH_SCRIPT\" is not supported; skipped"))
+      ("line 2: unterminated quote in value for GC_NOMAD_AGENT_LAUNCH_SCRIPT"
+       "line 3: hazardous input for CODEX_HOME"))
     (parsed (string-append
              "BEFORE=kept-before\n"
-             "GC_NOMAD_AGENT_LAUNCH_SCRIPT=\"export PATH=/mnt/nomad/gc/bin/current:$PATH\n"
+             "GC_NOMAD_AGENT_LAUNCH_SCRIPT=\"export PATH=/mnt/nomad/gc/bin/current\n"
              "export CODEX_HOME=$NOMAD_SECRETS_DIR/codex-home\"\n"
              "AFTER=kept-after\n")))
 
-  (test-equal "a multi-line PEM or JSON paste is skipped as one block"
-    '((("ANTHROPIC_AUTH_TOKEN" . "sk-after-block"))
-      ("lines 1-3: multi-line quoted value for \"PEM_KEY\" is not supported; skipped"
-       "lines 4-6: multi-line quoted value for \"CODEX_AUTH_JSON\" is not supported; skipped"))
-    (parsed (string-append
-             "PEM_KEY=\"-----BEGIN PRIVATE KEY-----\n"
-             "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC==\n"
-             "-----END PRIVATE KEY-----\"\n"
-             "CODEX_AUTH_JSON='{\n"
-             "  \"token\": \"eyJhbGciOi\"\n"
-             "}'\n"
-             "ANTHROPIC_AUTH_TOKEN=sk-after-block\n")))
-
-  (test-equal "a double-quoted JSON paste is one block"
-    '((("AFTER" . "kept"))
-      ("lines 1-7: multi-line quoted value for \"CODEX_AUTH_JSON\" is not supported; skipped"))
-    (parsed (string-append
-             "CODEX_AUTH_JSON=\"{\n"
-             "  \"tokens\": {\n"
-             "    \"access\": \"at-SECRET\",\n"
-             "    \"refresh_token\": \"rt-SECRET=\"\n"
-             "  },\n"
-             "  \"last\": \"x\"\n"
-             "}\"\n"
-             "AFTER=kept\n")))
-
-  (test-equal "a script block closed by a quoted assignment is one block"
-    '((("AFTER" . "kept"))
-      ("lines 1-3: multi-line quoted value for \"S\" is not supported; skipped"))
-    (parsed (string-append
-             "S=\"export PATH=/x:$PATH\n"
-             "export CODEX_HOME=/c\n"
-             "export FOO=\"bar\"\"\n"
-             "AFTER=kept\n")))
-
-  (test-equal "an unclosed quote at EOF skips only its opening line"
-    '((("GOOD_ONE" . "first")
-       ("GOOD_TWO" . "second"))
-      ("line 2: unterminated quote in value for \"BROKEN\"; skipped"))
-    (parsed "GOOD_ONE=first\nBROKEN=\"never closed\nGOOD_TWO=second\n"))
-
-  (test-equal "an unclosed quote does not swallow later valid assignments"
-    '((("GITHUB_TOKEN" . "ghp_plain")
-       ("LAST" . "z")
-       ("OPENAI_API_KEY" . "sk-o"))
-      ("line 1: unterminated quote in value for \"ANTHROPIC_API_KEY\"; skipped"))
-    (parsed (string-append
-             "ANTHROPIC_API_KEY=\"sk-ant-1\n"
-             "GITHUB_TOKEN=ghp_plain\n"
-             "OPENAI_API_KEY=\"sk-o\"\n"
-             "LAST=z\n")))
-
-  (test-equal "a lone opening quote does not close on a balanced assignment"
-    '((("B" . "sk-b"))
-      ("line 1: unterminated quote in value for \"A\"; skipped"))
-    (parsed "A=\"\nB=\"sk-b\"\n"))
-
-  (test-equal "an apostrophe-opened value keeps later apostrophes literal"
-    '((("GREETING" . "hello")
-       ("LAST" . "z")
-       ("SAY" . "it's"))
-      ("line 1: unterminated quote in value for \"NOTE\"; skipped"))
-    (parsed (string-append
-             "NOTE='it\n"
-             "SAY=it's\n"
-             "GREETING='hello'\n"
-             "LAST=z\n")))
-
-  (test-equal "a quoted value with trailing text stays literal"
-    '((("CONCAT" . "\"a\"'b'c")
-       ("OPENAI_API_KEY" . "\"sk-o\" # work key"))
-      ())
-    (parsed (string-append
-             "OPENAI_API_KEY=\"sk-o\" # work key\n"
-             "CONCAT=\"a\"'b'c\n")))
-
-  (test-equal "CRLF line endings work for quoted values and skipped blocks"
+  (test-equal "CRLF and a UTF-8 BOM are accepted"
     '((("AFTER" . "after")
        ("DOUBLE" . "double value")
        ("SINGLE" . "single value"))
-      ("lines 3-4: multi-line quoted value for \"BLOCK\" is not supported; skipped"))
+      ())
     (parsed (string-append
+             (string #\xFEFF)
              "DOUBLE=\"double value\"\r\n"
              "SINGLE='single value'\r\n"
-             "BLOCK=\"first\r\n"
-             "export STRAY=second\"\r\n"
              "AFTER=after\r\n")))
 
-  (test-assert "malformed and skipped lines never leak secret material"
+  (test-equal "size bounds are enforced"
+    '(() ("file too large: 65540 bytes (maximum 65536)"))
+    (parsed (string-append "A=" (make-string 65538 #\x))))
+
+  (test-equal "line count bound is enforced"
+    '(() ("file has too many lines: 4098 (maximum 4096)"))
+    (parsed (make-string 4097 #\newline)))
+
+  (test-equal "key length bound is enforced"
+    '(() ("line 1: key too long"))
+    (parsed (string-append (make-string 129 #\K) "=x\n")))
+
+  (test-assert "malformed and hazardous lines never leak secret material"
     (let* ((content (string-append
                      "  \"token\": \"s3cr3t-no-equals\"\n"
                      "=s3cr3t-empty-key\n"
-                     "BLOCK_KEY=\"s3cr3t-block-open\n"
-                     "s3cr3t-block-mid\n"
-                     "s3cr3t-block-close\"\n"
-                     "EOF_KEY='s3cr3t-eof\n"))
+                     "HAZARD=$(s3cr3t-command)\n"
+                     "DUP=s3cr3t-one\n"
+                     "DUP=s3cr3t-two\n"))
            (errors (cadr (parsed content)))
            (secrets '("s3cr3t-no-equals"
                       "s3cr3t-empty-key"
-                      "s3cr3t-block-open"
-                      "s3cr3t-block-mid"
-                      "s3cr3t-block-close"
-                      "s3cr3t-eof")))
+                      "s3cr3t-command"
+                      "s3cr3t-one"
+                      "s3cr3t-two")))
       (and (= (length errors) 4)
-           (string-prefix? "line 1:" (list-ref errors 0))
-           (string-prefix? "line 2:" (list-ref errors 1))
-           (string-prefix? "lines 3-5:" (list-ref errors 2))
-           (string-prefix? "line 6:" (list-ref errors 3))
            (every (lambda (error)
                     (every (lambda (secret)
                              (not (string-contains error secret)))
                            secrets))
-                  errors))))
-
-  (test-assert "an unquoted JSON paste reports no secret material"
-    (let* ((content (string-append
-                     "CODEX_AUTH_JSON={\n"
-                     "  \"refresh_token\": \"rt-SECRET=\"\n"
-                     "}\n"))
-           (result (parsed content))
-           (errors (cadr result)))
-      (and (= (length errors) 2)
-           (every (lambda (error)
-                    (not (or (string-contains error "rt-SECRET")
-                             (string-contains error "refresh_token"))))
-                  errors))))
-
-  (test-assert "a double-quoted JSON paste reports no secret material"
-    (let* ((content (string-append
-                     "CODEX_AUTH_JSON=\"{\n"
-                     "  \"access\": \"at-SECRET\"\n"))
-           (result (parsed content))
-           (errors (cadr result)))
-      (and (= (length errors) 2)
-           (every (lambda (error)
-                    (not (or (string-contains error "at-SECRET")
-                             (string-contains error "access"))))
                   errors))))
 
   (test-assert "an invalid key is not named in its error"
@@ -961,8 +881,29 @@ without extra-config"
                                  "_ok_2=y\n")))))
       (every (lambda (entry)
                (gascity-environment-variable-name? (car entry)))
-             entries))))
+             entries)))
 
+  (test-assert "env file metadata checks fail closed"
+    (let* ((missing (string-append "/tmp/gascity-env-missing-"
+                                   (number->string (getpid))))
+           (file (string-append "/tmp/gascity-env-mode-"
+                                (number->string (getpid)))))
+      (catch #t
+        (lambda ()
+          (call-with-output-file file
+            (lambda (port) (display "A=1\n" port)))
+          (chmod file #o644)
+          (let ((missing-errors (gascity-env-file-errors missing))
+                (mode-errors (gascity-env-file-errors file)))
+            (and (= (length missing-errors) 1)
+                 (string-contains (car missing-errors) "missing file")
+                 (= (length mode-errors) 1)
+                 (string-contains (car mode-errors) "wrong mode 644")
+                 (string-contains (car mode-errors) "expected 400"))))
+        (lambda _
+          (false-if-exception (delete-file file))
+          #f))
+      (false-if-exception (delete-file file)))))
 
 ;;;
 ;;; Optional Gas City validation.
@@ -2043,6 +1984,26 @@ what it called: a command or the name of a service."
          (gascity-supervisor-shepherd-services
           (list (gascity-supervisor-configuration
                  (shepherd-requirement '(sops-secret-gascity)))))))
+
+  (test-equal "separate provision and supervisor requirements extend only their service"
+    '((user-processes networking shared provision-only)
+      (user-processes networking gascity-provision shared supervisor-only))
+    (map shepherd-service-requirement
+         (gascity-supervisor-shepherd-services
+          (list (gascity-supervisor-configuration
+                 (shepherd-requirement '(shared))
+                 (provision-shepherd-requirement '(provision-only))
+                 (supervisor-shepherd-requirement '(supervisor-only)))))))
+
+  (test-assert "new requirement fields must be lists of symbols"
+    (string-contains
+     (error-message
+      (lambda ()
+        (gascity-supervisor-configurations
+         (list (gascity-supervisor-configuration
+                (provision-shepherd-requirement "dotenv")
+                (supervisor-shepherd-requirement "gate"))))))
+     "for field 'provision-shepherd-requirement'"))
 
   (test-assert "shepherd-requirement must be a list of symbols"
     (string-contains

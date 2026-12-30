@@ -1690,12 +1690,14 @@ The program body lives in `(r0man guix services gascity provision)'."
 (define (gascity-supervisor-program config)
   "Return a Guile program, as a file-like object, that loads the dotenv
 `secrets-file' of the supervisor instance CONFIG into its environment (mode
-0600, owned by the service user, or a decrypted path such as a sops-guix
+0400, owned by the service user, or a decrypted path such as a sops-guix
 output) and then execs `gc supervisor run', so no secret enters the store.
 It takes the secrets file as its first argument, since it may be a runtime
 file name that Shepherd resolves, and `default' as its second when that file
-is the default one, which it creates empty when missing.  Parse errors are
-logged by line number without line text or values; valid entries still load."
+is the default one, which it creates empty when missing.  Metadata and parse
+errors are logged by file/line without line text or values and fail closed:
+the supervisor does not start and no partial environment is loaded.  With
+`--check' it validates the file and exits without starting gc."
   (let ((package (gascity-supervisor-configuration-package config)))
     (program-file
      "gascity-supervisor"
@@ -1715,6 +1717,15 @@ logged by line number without line text or values; valid entries still load."
            (define secrets-file (cadr (command-line)))
            (define default-secrets-file?
              (string=? (caddr (command-line)) "default"))
+           (define check?
+             (and (>= (length (command-line)) 4)
+                  (string=? (cadddr (command-line)) "--check")))
+           (define expected-user
+             #$(let ((user (gascity-supervisor-user config)))
+                 (if (eq? user 'current) #f user)))
+           (define expected-group
+             #$(let ((group (gascity-supervisor-group config)))
+                 (if (eq? group 'current) #f group)))
 
            ;; Variables the service controls: a secrets file setting one
            ;; would make the supervisor disagree with the activation.
@@ -1722,16 +1733,30 @@ logged by line number without line text or values; valid entries still load."
              '#$(cons* "XDG_STATE_HOME" "USER" "LOGNAME"
                        (map car %gascity-reserved-environment-variables)))
 
+           (define (fail-metadata errors)
+             (for-each (lambda (error) (log "~a" error)) errors)
+             (exit 1))
+
            (define (load-secrets file)
+             (let ((metadata-errors
+                    (gascity-env-file-errors
+                     file
+                     #:user expected-user
+                     #:group expected-group
+                     #:mode #o400)))
+               (unless (null? metadata-errors)
+                 (fail-metadata metadata-errors)))
              (call-with-values
                  (lambda ()
                    (gascity-parse-env-file
                     (call-with-input-file file get-string-all
                       #:encoding "UTF-8")))
                (lambda (entries errors)
-                 (for-each (lambda (error)
-                             (log "secrets file ~a: ~a" file error))
-                           errors)
+                 (unless (null? errors)
+                   (for-each (lambda (error)
+                               (log "secrets file ~a: ~a" file error))
+                             errors)
+                   (exit 1))
                  (for-each (lambda (entry)
                              (if (member (car entry) reserved-variables)
                                  (log "secrets file ~a: ignoring ~a, which \
@@ -1740,6 +1765,13 @@ the service sets itself" file (car entry))
                            entries))))
 
            (cond
+            (check?
+             (unless (file-exists? secrets-file)
+               (log "secrets file ~a: missing file" secrets-file)
+               (exit 1))
+             (load-secrets secrets-file)
+             (log "secrets file ~a: ok" secrets-file)
+             (exit 0))
             ((file-exists? secrets-file)
              (log "loading secrets from ~a" secrets-file)
              (load-secrets secrets-file))
@@ -1749,9 +1781,10 @@ the service sets itself" file (car entry))
              (log "creating empty secrets file ~a" secrets-file)
              (mkdir-p (dirname secrets-file))
              (call-with-output-file secrets-file (lambda (port) #t))
-             (chmod secrets-file #o600))
+             (chmod secrets-file #o400))
             (else
-             (log "secrets file ~a does not exist; continuing" secrets-file)))
+             (log "secrets file ~a: missing file" secrets-file)
+             (exit 1)))
 
            ;; A secret reaches agent sessions only when GC_SUPERVISOR_ENV,
            ;; gc's allowlist of forwarded variables, names it.
@@ -1809,7 +1842,9 @@ packs and registry."
      (provision (list (gascity-supervisor-provision config #:home? home?)))
      (requirement
       (append (if home? '() '(user-processes networking))
-              (gascity-supervisor-configuration-shepherd-requirement config)))
+              (gascity-supervisor-configuration-shepherd-requirement config)
+              (gascity-supervisor-configuration-provision-shepherd-requirement
+               config)))
      (one-shot? #t)
      (start #~(lambda args
                 (zero? (spawn-command
@@ -1965,7 +2000,9 @@ HOME?, it is the Home service, run as the current user."
      (requirement
       (append (if home? '() '(user-processes networking))
               (list (gascity-supervisor-provision config #:home? home?))
-              (gascity-supervisor-configuration-shepherd-requirement config)))
+              (gascity-supervisor-configuration-shepherd-requirement config)
+              (gascity-supervisor-configuration-supervisor-shepherd-requirement
+               config)))
      (start #~(make-forkexec-constructor
                #$(gascity-supervisor-command config)
                #$@account

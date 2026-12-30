@@ -36,8 +36,10 @@
 
 (define-module (r0man guix services gascity script)
   #:use-module (srfi srfi-1)
+  #:use-module (ice-9 iconv)
   #:use-module (ice-9 popen)
   #:use-module (ice-9 textual-ports)
+  #:use-module (rnrs bytevectors)
   #:export (gascity-toml-quote-string
             gascity-cities-toml-entries
             gascity-cities-toml-merge
@@ -47,6 +49,7 @@
             gascity-relative-file-name?
             gascity-environment-variable-name?
             gascity-parse-env-file
+            gascity-env-file-errors
             gascity-gc-init-supports?
             gascity-add-builtin-imports
             gascity-soft-reload
@@ -95,59 +98,106 @@ by ASCII letters, digits and `_'."
 ;;;
 ;;; Dotenv secrets files.
 ;;;
-;;; `gc' parses an EnvironmentFile / docker --env-file subset.  Errors name
-;;; only line numbers and valid identifier keys, never line contents,
-;;; values or invalid keys, because the input holds secrets.
+;;; The parser implements a strict, non-shell dotenv grammar.  It never
+;;; evaluates shell syntax, never expands variables or backticks and never
+;;; echoes values in diagnostics.  A file is used only when it has the
+;;; expected regular-file type, owner and mode and parses without errors.
 ;;;
 
-(define (gascity-env-unquote-value value)
-  "Strip one layer of matching surrounding single or double quotes from
-VALUE; otherwise return VALUE unchanged."
-  (let ((length (string-length value)))
-    (if (and (>= length 2)
-             (let ((first (string-ref value 0))
-                   (last (string-ref value (- length 1))))
-               (and (or (char=? first #\")
-                        (char=? first #\'))
-                    (char=? first last))))
-        (substring value 1 (- length 1))
-        value)))
+(define %gascity-env-max-bytes 65536)
+(define %gascity-env-max-lines 4096)
+(define %gascity-env-max-key-length 128)
 
-(define (gascity-env-unclosed-quote value)
-  "Return the quote character opening VALUE when it does not appear again in
-VALUE, #f otherwise.  Such a value continues past the end of its line."
-  (and (not (string-null? value))
-       (let ((quote (string-ref value 0)))
-         (and (or (char=? quote #\")
-                  (char=? quote #\'))
-              (not (string-index (substring value 1) quote))
-              quote))))
+(define (gascity-env-char-hazardous? character)
+  "Return true when CHARACTER is a shell metacharacter forbidden in bare or
+quoted dotenv values."
+  (memv character '(#\$ #\` #\; #\& #\| #\< #\> #\( #\) #\{ #\}
+                    #\* #\? #\! #\~ #\[ #\])))
 
-(define (gascity-env-quote-count string quote)
-  "Return the number of occurrences of QUOTE in STRING."
-  (let loop ((index 0)
-             (count 0))
-    (if (= index (string-length string))
-        count
-        (loop (1+ index)
-              (if (char=? (string-ref string index) quote)
-                  (1+ count)
-                  count)))))
+(define (gascity-env-safe-escape? quote-char character)
+  "Return the replacement string for CHARACTER escaped inside a value quoted
+with QUOTE, or #f when the escape is not in the frozen escape list."
+  (cond
+   ((char=? quote-char #\")
+    (case character
+      ((#\\) "\\")
+      ((#\") "\"")
+      ((#\n) "\n")
+      ((#\t) "\t")
+      ((#\r) "\r")
+      (else #f)))
+   ((char=? quote-char #\')
+    (case character
+      ((#\\) "\\")
+      ((#\') "'")
+      (else #f)))
+   (else #f)))
 
-(define (gascity-env-multiline-quote-end lines from quote)
-  "Return the index of the first line at or after FROM whose trimmed text
-ends with QUOTE and holds an odd number of QUOTE, or #f if no line does."
-  (let ((count (vector-length lines)))
-    (let loop ((index from))
-      (if (>= index count)
-          #f
-          (let* ((line (string-trim-both (vector-ref lines index)))
-                 (length (string-length line)))
-            (if (and (> length 0)
-                     (char=? (string-ref line (- length 1)) quote)
-                     (odd? (gascity-env-quote-count line quote)))
-                index
-                (loop (1+ index))))))))
+(define (gascity-env-parse-quoted value)
+  "Parse VALUE, a non-empty string starting with a single or double quote.
+Return two values: the decoded string, or #f, and an error reason string or
+#f."
+  (let ((quote-char (string-ref value 0))
+        (length (string-length value)))
+    (if (not (or (char=? quote-char #\") (char=? quote-char #\')))
+        (values #f "malformed line")
+        (let loop ((index 1)
+                   (chars '()))
+          (if (>= index length)
+              (values #f "unterminated quote in value")
+              (let ((character (string-ref value index)))
+                (cond
+                 ((char=? character quote-char)
+                  (if (= index (1- length))
+                      (values (list->string (reverse chars)) #f)
+                      (values #f "unexpected text after closing quote")))
+                 ((char=? character #\\)
+                  (if (>= (1+ index) length)
+                      (values #f "unterminated escape in value")
+                      (let ((escaped (string-ref value (1+ index))))
+                        (if (and (char=? quote-char #\')
+                                 (char=? escaped #\'))
+                            (loop (+ index 2)
+                                  (cons #\' chars))
+                            (let ((replacement
+                                   (gascity-env-safe-escape? quote-char escaped)))
+                              (if replacement
+                                  (loop (+ index 2)
+                                        (append (reverse (string->list replacement))
+                                                chars))
+                                  (values #f "unknown escape sequence")))))))
+                 ((and (char=? character #\$)
+                       (< (1+ index) length)
+                       (memv (string-ref value (1+ index)) '(#\( #\{)))
+                  (values #f "hazardous input"))
+                 ((char=? character #\`)
+                  (values #f "hazardous input"))
+                 (else
+                  (loop (1+ index) (cons character chars))))))))))
+
+(define (gascity-env-parse-bare value)
+  "Parse VALUE, a bare dotenv value.  Return two values: the value, or #f,
+and an error reason string or #f."
+  (cond
+   ((string-null? value) (values "" #f))
+   ((string-any char-whitespace? value)
+    (values #f "bare value must not contain whitespace"))
+   ((string-any gascity-env-char-hazardous? value)
+    (values #f "hazardous input"))
+   ((string-any (lambda (c) (memv c '(#\" #\'))) value)
+    (values #f "malformed value"))
+   (else (values value #f))))
+
+(define (gascity-env-parse-value value)
+  "Parse VALUE as a dotenv value (bare, single-quoted or double-quoted).
+Return two values: the decoded value, or #f, and an error reason string or
+#f."
+  (cond
+   ((string-null? value) (values "" #f))
+   ((or (char=? (string-ref value 0) #\")
+        (char=? (string-ref value 0) #\'))
+    (gascity-env-parse-quoted value))
+   (else (gascity-env-parse-bare value))))
 
 (define (gascity-env-set entries key value)
   "Return ENTRIES with KEY bound to VALUE, replacing any previous binding."
@@ -171,6 +221,8 @@ a trimmed raw value.  Return three values KEY, VALUE and REASON; REASON is
           (cond
            ((string-null? key)
             (values #f #f "empty key"))
+           ((> (string-length key) %gascity-env-max-key-length)
+            (values #f #f "key too long"))
            ((not (gascity-environment-variable-name? key))
             (values #f #f "invalid key"))
            (else
@@ -178,61 +230,134 @@ a trimmed raw value.  Return three values KEY, VALUE and REASON; REASON is
 
 (define (gascity-parse-env-file content)
   "Parse CONTENT, the text of a dotenv secrets file, into two values: an alist
-of (KEY . VALUE) entries with the last duplicate key winning, and a list of
-error strings.  The accepted format mirrors `gc': one KEY=VALUE assignment
-per line, blank lines and comments ignored, an optional exact `export '
-prefix, surrounding whitespace trimmed, one layer of matching quotes removed
-from a fully quoted value, and values otherwise literal (no interpolation,
-no inline-comment stripping).  A quote opened on a line without a matching
-quote on that line starts an unsupported multi-line value: the block through
-the closing line is skipped and reported once.  Malformed lines and skipped
-blocks are reported by line number, and identifier key where one is valid,
-never by value or raw line content; other entries survive."
-  (let* ((lines (string-split (or content "") #\newline))
-         (vector (list->vector lines))
-         (count (vector-length vector)))
-    (let loop ((index 0)
-               (entries '())
-               (errors '()))
-      (if (>= index count)
-          (values entries (reverse errors))
-          (let* ((line-number (1+ index))
-                 (line (string-trim-both (vector-ref vector index))))
-            (if (or (string-null? line)
-                    (string-prefix? "#" line))
-                (loop (1+ index) entries errors)
-                (call-with-values
-                    (lambda () (gascity-env-assignment line))
-                  (lambda (key value reason)
-                    (if reason
-                        (loop (1+ index)
-                              entries
-                              (cons (format #f "line ~a: ~a"
-                                            line-number reason)
-                                    errors))
-                        (let ((quote (gascity-env-unclosed-quote value)))
-                          (if quote
-                              (let ((end (gascity-env-multiline-quote-end
-                                          vector (1+ index) quote)))
-                                (if end
-                                    (loop (1+ end)
-                                          entries
-                                          (cons (format #f "lines ~a-~a: \
-multi-line quoted value for ~s is not supported; skipped"
-                                                        line-number (1+ end) key)
-                                                errors))
-                                    (loop (1+ index)
-                                          entries
-                                          (cons (format #f "line ~a: \
-unterminated quote in value for ~s; skipped"
-                                                        line-number key)
-                                                errors))))
-                              (loop (1+ index)
-                                    (gascity-env-set
-                                     entries key
-                                     (gascity-env-unquote-value value))
-                                    errors))))))))))))
+of (KEY . VALUE) entries and a list of error strings.  The grammar is strict
+and non-shell:
+  - blank lines, `#` comments and an optional exact `export ' prefix;
+  - KEY=VALUE with KEY an ASCII identifier of at most 128 characters;
+  - bare values contain no whitespace or shell metacharacters;
+  - single-quoted values are literal except `\\\\` and `\\'`;
+  - double-quoted values support `\\\\`, `\\\"`, `\\n`, `\\t` and `\\r`;
+  - duplicate keys, multiline quotes, unknown escapes and hazardous
+    `$(...)`, `${...}` or backtick forms are rejected;
+  - CRLF is accepted and a leading UTF-8 BOM is stripped;
+  - files are limited to 65536 bytes, 4096 lines and 128-character keys.
+Values are never expanded, sourced or echoed in errors; errors name only a
+line number and a fixed reason."
+  (define (bom-stripped text)
+    (if (and (> (string-length text) 0)
+             (char=? (string-ref text 0) #\xFEFF))
+        (substring text 1)
+        text))
+  (define (content-bytes text)
+    (bytevector-length (string->utf8 text)))
+  (let ((text (bom-stripped (or content ""))))
+    (if (> (content-bytes text) %gascity-env-max-bytes)
+        (values '() (list (format #f "file too large: ~a bytes (maximum ~a)"
+                                  (content-bytes text)
+                                  %gascity-env-max-bytes)))
+        (let* ((lines (string-split text #\newline))
+               (count (length lines)))
+          (if (> count %gascity-env-max-lines)
+              (values '() (list (format #f "file has too many lines: ~a \
+(maximum ~a)"
+                                        count %gascity-env-max-lines)))
+              (let loop ((index 0)
+                         (entries '())
+                         (errors '())
+                         (seen '()))
+                (if (>= index count)
+                    (values entries (reverse errors))
+                    (let* ((line-number (1+ index))
+                           (line (string-trim-both (list-ref lines index))))
+                      (if (or (string-null? line)
+                              (string-prefix? "#" line))
+                          (loop (1+ index) entries errors seen)
+                          (call-with-values
+                              (lambda () (gascity-env-assignment line))
+                            (lambda (key value reason)
+                              (cond
+                               (reason
+                                (loop (1+ index)
+                                      entries
+                                      (cons (format #f "line ~a: ~a"
+                                                    line-number reason)
+                                            errors)
+                                      seen))
+                               ((member key seen)
+                                (loop (1+ index)
+                                      entries
+                                      (cons (format #f "line ~a: duplicate key ~a"
+                                                    line-number key)
+                                            errors)
+                                      seen))
+                               (else
+                                (call-with-values
+                                    (lambda () (gascity-env-parse-value value))
+                                  (lambda (parsed parse-error)
+                                    (if parse-error
+                                        (loop (1+ index)
+                                              entries
+                                              (cons (format #f "line ~a: ~a for ~a"
+                                                            line-number
+                                                            parse-error
+                                                            key)
+                                                    errors)
+                                              seen)
+                                        (loop (1+ index)
+                                              (gascity-env-set
+                                               entries key parsed)
+                                              errors
+                                              (cons key seen))))))))))))))))))
 
+(define* (gascity-env-file-errors file
+                                   #:key (user #f) (group #f) (mode #o400))
+  "Return the list of metadata and parse errors of the dotenv FILE.  USER and
+GROUP, when given, are expected account names; MODE is the exact expected
+permission bits.  The checks are fail-closed: a missing file, symlink or
+non-regular file, unreadable file, wrong owner/group/mode, or any parse error
+is reported.  Messages name only the file, fixed reasons and metadata; they
+never include line contents or values."
+  (let* ((st (false-if-exception (lstat file))))
+    (cond
+     ((not st)
+      (list (format #f "secrets file ~a: missing file" file)))
+     ((not (eq? 'regular (stat:type st)))
+      (list (format #f "secrets file ~a: ~a; expected regular file"
+                    file
+                    (if (eq? 'symlink (stat:type st)) "symlink" "non-regular"))))
+     ((not (false-if-exception (call-with-input-file file
+                                  (lambda (port) #t))))
+      (list (format #f "secrets file ~a: unreadable" file)))
+     (else
+      (let ((errors '()))
+        (when user
+          (let ((expected (false-if-exception
+                           (passwd:uid (getpwnam user)))))
+            (when expected
+              (unless (= (stat:uid st) expected)
+                (set! errors
+                      (cons (format #f "secrets file ~a: wrong owner uid ~a; \
+expected ~a"
+                                    file (stat:uid st) expected)
+                            errors))))))
+        (when group
+          (let ((expected (false-if-exception
+                           (group:gid (getgrnam group)))))
+            (when expected
+              (unless (= (stat:gid st) expected)
+                (set! errors
+                      (cons (format #f "secrets file ~a: wrong group gid ~a; \
+expected ~a"
+                                    file (stat:gid st) expected)
+                            errors))))))
+        (unless (= (logand (stat:perms st) #o7777) mode)
+          (set! errors
+                (cons (format #f "secrets file ~a: wrong mode ~a; expected ~a"
+                              file
+                              (number->string (logand (stat:perms st) #o7777) 8)
+                              (number->string mode 8))
+                      errors)))
+        (reverse errors))))))
 
 ;;;
 ;;; `cities.toml' read-merge-write.
