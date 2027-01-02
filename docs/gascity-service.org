@@ -3283,7 +3283,7 @@ order:
 1. =package= (the =gc= package) and everything it propagates: =bd=, =dolt=,
    =tmux=, =jq=, coreutils, grep, procps, util-linux, lsof and the Python =gc=
    uses.  =gascity= propagates =beads= and =dolt=; =gascity-next= propagates
-   =beads-for-gascity-next= and =dolt-next=.  These are the versions that =gc=
+   =beads-for-gascity-next= and =dolt=.  These are the versions that =gc=
    was packaged and tested with, and they always win;
 2. =packages=, in the order you list them;
 3. the helpers =gc='s scripts call by name: coreutils, git, sed, gawk, which,
@@ -3301,9 +3301,9 @@ configuration is evaluated -- =(package gascity-next)= with the stable =beads=
 or =dolt= in =packages=, say:
 
 #+begin_example
-gascity: gascity-supervisor: 'packages' lists beads@1.3.2, but 'package'
-(gascity-next@…) already puts beads-for-gascity-next@1.3.4 first on PATH, so
-beads@1.3.2 would never run; drop it from 'packages' …
+gascity: gascity-supervisor: 'packages' lists beads@1.4.0, but 'package'
+(gascity-next@…) already puts beads-for-gascity-next@1.5.1 first on PATH, so
+beads@1.4.0 would never run; drop it from 'packages' …
 #+end_example
 
 The stable one would be shadowed, never run, and suggest a pairing that does

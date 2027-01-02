@@ -334,12 +334,11 @@ and utility functions needed to interact with Beads databases.")
   ;; The beads release the main branch of Gas City pins (BD_VERSION in its
   ;; deps.env and the library version in its go.mod).  Upstream wants the bd
   ;; on PATH and the linked library to be the same beads, so gascity-next
-  ;; propagates this instead of the stable beads CLI package, which is now
-  ;; 1.4.0.  The library linked into stable Gas City 1.5.2 stays at 1.3.2.
+  ;; propagates this instead of the stable beads CLI package.
   (package
     (inherit beads)
     (name "beads-for-gascity-next")
-    (version "1.3.4")
+    (version "1.5.1")
     (source
      (origin
        (method git-fetch)
@@ -348,7 +347,12 @@ and utility functions needed to interact with Beads databases.")
              (commit (string-append "v" version))))
        (file-name (git-file-name "beads" version))
        (sha256
-        (base32 "1ap909d3jw4b7mi24iyi99wmvf8x8ly2yav93q3l767axa2c1wwx"))))))
+        (base32 "1i4w1mj40z9wbkiq7dxlfla5mk80fahz4c3hbvirkvcin0l61hz8"))))
+    (native-inputs
+     (modify-inputs (package-native-inputs beads)
+       ;; bd 1.5 can keep remote credentials in the system keyring.
+       (append go-github-com-godbus-dbus-v5
+               go-github-com-zalando-go-keyring)))))
 
 (define-public go-github-com-steveyegge-beads-for-gascity-next
   ;; Library variant of beads-for-gascity-next, linked into gascity-next.
@@ -856,12 +860,12 @@ runtime backends including tmux, subprocess, exec, ACP, and Kubernetes.")
 
 (define-public gascity-next
   ;; Tracks the main branch of Gas City.
-  (let ((commit "37b7b762edba99b21e62b6d73af109e40fd563c8")
-        (revision "1"))
+  (let ((commit "cf4b41f9bd54e1444b2fe86a52aa160fe59bab63")
+        (revision "0"))
     (package
       (inherit gascity)
       (name "gascity-next")
-      (version (git-version "1.5.1" revision commit))
+      (version (git-version "1.6.2" revision commit))
       (source
        (origin
          (method git-fetch)
@@ -870,9 +874,11 @@ runtime backends including tmux, subprocess, exec, ACP, and Kubernetes.")
                (commit commit)))
          (file-name (git-file-name name version))
          (sha256
-          (base32 "0nd1zxb3ddzckksfasydywv4k3apf582dwgcx8w0swl2il49kzqs"))))
+          (base32 "0mk0cjllqycw83gvjndbvhr3hx2v3qgpligh6w8j57v8a7x256zb"))))
       (arguments
        (substitute-keyword-arguments (package-arguments gascity)
+         ;; Main and the beads 1.5 library require Go 1.27.
+         ((#:go _) go-1.27)
          ;; `package-arguments' evaluates gascity's `this-package', so
          ;; stamp this package's version again.
          ((#:build-flags _)
@@ -919,9 +925,15 @@ runtime backends including tmux, subprocess, exec, ACP, and Kubernetes.")
          ;; embeds the June 2026 content, so each line gets its own pack
          ;; package.
          (delete "go-github-com-gastownhall-gascity-packs")
-         ;; Main links beads 1.3.4; the stable release links 1.3.2.
-         (delete "go-github-com-steveyegge-beads-next")
-         (prepend go-github-com-gastownhall-gascity-packs-next
+         ;; Main links beads 1.5.1 and Dolt 2.6; the stable release links
+         ;; beads 1.3.2 and Dolt 2.4.
+         (delete "go-github-com-dolthub-dolt-go-v2"
+                 "go-github-com-steveyegge-beads-next")
+         (prepend go-github-com-dolthub-dolt-go-v2-next
+                  go-github-com-dolthub-go-mysql-server-for-dolt-next
+                  go-github-com-dolthub-vitess-for-dolt-next
+                  go-github-com-gastownhall-gascity-packs-next
+                  go-github-com-gowebpki-jcs
                   go-github-com-steveyegge-beads-for-gascity-next
                   ;; internal/genshell interprets generated shell scripts
                   ;; and jq filters in-process.
